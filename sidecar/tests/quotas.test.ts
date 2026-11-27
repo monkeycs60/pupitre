@@ -144,6 +144,51 @@ test("fusionne les fenêtres par label sans perdre les précédentes", () => {
   expect(updated!.windows[1]!.usedPercent).toBe(55);
 });
 
+test("lit les pourcentages du rate_limit_event dans unifiedWindows, publiés en fraction", () => {
+  // Event réel du 27/11/2026, tel que le parser claude le transmet.
+  const state = tracker.ingest({
+    type: "rate-limit",
+    provider: "claude",
+    payload: {
+      status: "allowed",
+      resetsAt: 1796212800,
+      rateLimitType: "seven_day",
+      unifiedWindows: {
+        five_hour: { utilization: 0.13, resetsAt: 1796200000 },
+        seven_day: { utilization: 0.29, resetsAt: 1796212800, status: "allowed" },
+      },
+    },
+  });
+  expect(state!.windows).toEqual([
+    { label: "five_hour", usedPercent: 13, resetsAt: new Date(1796200000 * 1000).toISOString(), windowDurationMins: 300 },
+    { label: "seven_day", usedPercent: 29, resetsAt: "2026-12-02T12:00:00.000Z", windowDurationMins: 10_080 },
+  ]);
+});
+
+test("un relevé OAuth complet sans pourcentage garde l'usage connu de la même fenêtre", () => {
+  const limits = (percent: number | null) => ({
+    limits: [
+      { kind: "weekly_all", percent, resets_at: "2026-12-02T12:00:00.252377+00:00", scope: null },
+      { kind: "weekly_scoped", percent: 1, resets_at: "2026-12-02T12:00:00.252538+00:00", scope: { model: { display_name: "Fable" } } },
+    ],
+  });
+  tracker.ingestPayload("claude", limits(29));
+  const state = tracker.ingestPayload("claude", limits(null));
+  expect(state!.windows.find((window) => window.label === "seven_day")?.usedPercent).toBe(29);
+
+  // L'heure de reset publiée par OAuth varie de plus d'une seconde d'un relevé à l'autre.
+  tracker.ingestPayload("claude", {
+    limits: [{ kind: "weekly_all", percent: 29, resets_at: "2026-12-02T12:00:01.300Z", scope: null }],
+  });
+  // Le flux sans pourcentage de la même fenêtre ne l'efface pas non plus.
+  const afterTurn = tracker.ingest({
+    type: "rate-limit",
+    provider: "claude",
+    payload: { status: "allowed", resetsAt: 1796212800, rateLimitType: "seven_day" },
+  });
+  expect(afterTurn!.windows.find((window) => window.label === "seven_day")?.usedPercent).toBe(29);
+});
+
 test("ignore les events non rate-limit et les payloads inexploitables", () => {
   expect(tracker.ingest({ type: "text-delta", text: "x" })).toBeNull();
   expect(tracker.ingestPayload("claude", { status: "allowed" })).toBeNull();

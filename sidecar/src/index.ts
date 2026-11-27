@@ -179,6 +179,7 @@ if (process.argv.includes("--pupitre-mcp")) {
     const suspension = time.heartbeat();
     if (suspension) {
       console.log(`[temps] suspension de ${Math.round((suspension.end - suspension.start) / 60_000)} min retranchée des tours`);
+      quotaRefresher.afterWake();
     }
   }, HEARTBEAT_MS).unref?.();
   const integrationsRefresher = new IntegrationsRefresher(

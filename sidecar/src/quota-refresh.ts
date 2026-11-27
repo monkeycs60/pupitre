@@ -14,6 +14,9 @@ import { codexAppServer } from "./adapters/codex-app-server";
 /** Cadence de la relève de fond. Trois lectures gratuites : rien à économiser. */
 export const QUOTA_POLL_MS = 5 * 60 * 1000;
 
+/** Nouveaux essais après une sortie de veille, le temps que le réseau revienne. */
+export const WAKE_RETRY_MS = [15_000, 60_000] as const;
+
 interface QuotaRefreshDeps {
   readCodexRateLimits?: () => Promise<unknown>;
   readClaudeUsage?: () => Promise<unknown | null>;
@@ -34,6 +37,8 @@ export class QuotaRefresher {
   private timer: ReturnType<typeof setInterval> | null = null;
   private claudeRetryAt: number | null = null;
   private claudeRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private claudeUnreachable = false;
+  private wakeTimer: ReturnType<typeof setTimeout> | null = null;
   private now: () => number;
   private readCodex: () => Promise<unknown>;
   private readClaude: () => Promise<unknown | null>;
@@ -70,9 +75,27 @@ export class QuotaRefresher {
     this.timer.unref?.();
   }
 
+  /**
+   * Le minuteur de la relève de fond suit l'horloge monotone, figée pendant la
+   * veille : sans relève immédiate, la jauge resterait périmée jusqu'à 5 min.
+   */
+  afterWake(retryDelaysMs: readonly number[] = WAKE_RETRY_MS): void {
+    if (this.timer === null) return;
+    if (this.wakeTimer !== null) clearTimeout(this.wakeTimer);
+    this.wakeTimer = null;
+    void this.refresh().catch(() => {}).then(() => {
+      const [delay, ...rest] = retryDelaysMs;
+      if (!this.claudeUnreachable || delay === undefined || this.timer === null) return;
+      this.wakeTimer = setTimeout(() => this.afterWake(rest), delay);
+      this.wakeTimer.unref?.();
+    });
+  }
+
   stop(): void {
     if (this.claudeRetryTimer !== null) clearTimeout(this.claudeRetryTimer);
     this.claudeRetryTimer = null;
+    if (this.wakeTimer !== null) clearTimeout(this.wakeTimer);
+    this.wakeTimer = null;
     if (this.timer === null) return;
     clearInterval(this.timer);
     this.timer = null;
@@ -83,9 +106,14 @@ export class QuotaRefresher {
     try {
       const usage = await this.readClaude();
       this.claudeRetryAt = null;
+      this.claudeUnreachable = usage === null;
       return usage;
     } catch (error) {
-      if (!(error instanceof ClaudeUsageRateLimitedError)) throw error;
+      if (!(error instanceof ClaudeUsageRateLimitedError)) {
+        this.claudeUnreachable = true;
+        throw error;
+      }
+      this.claudeUnreachable = false;
       this.claudeRetryAt = error.retryAt;
       this.scheduleClaudeRetry(error.retryAt);
       return null;
