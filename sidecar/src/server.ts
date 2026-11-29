@@ -137,6 +137,7 @@ import {
 import type { McpHub } from "./mcp-hub";
 import { UI_EVENT_RETENTION_DAYS, validUiEvents, type UiEventStore } from "./stores/ui-events";
 import type { JarvisService } from "./jarvis";
+import { refreshProjectPointers } from "./project-pointers";
 
 type EventListener = (conversationId: string, event: StoredEvent) => void;
 
@@ -1603,6 +1604,7 @@ export function createServer(deps: ServerDeps) {
             project = deps.projects.get(project.id)!;
           }
           deps.skills.refresh();
+          refreshProjectPointers(deps.projects);
           return json(project, 201);
         }
 
@@ -2470,6 +2472,7 @@ export function createServer(deps: ServerDeps) {
             if (body.groupId !== undefined) deps.projects.setGroup(appearanceProjectId, body.groupId as string | null);
           }
           catch (error) { throw new HttpError(400, error instanceof Error ? error.message : "modification invalide"); }
+          refreshProjectPointers(deps.projects);
           return json(deps.projects.get(appearanceProjectId));
         }
 
@@ -2522,6 +2525,7 @@ export function createServer(deps: ServerDeps) {
           if (!deps.projects.get(removedProjectId)) throw new HttpError(404, "projet inconnu");
           if (deps.conversations.listByProject(removedProjectId).some((conversation) => deps.runner.isRunning(conversation.id))) throw new HttpError(409, "Arrête les agents de ce projet avant de le retirer.");
           deps.projects.remove(removedProjectId);
+          refreshProjectPointers(deps.projects);
           return empty(204);
         }
 

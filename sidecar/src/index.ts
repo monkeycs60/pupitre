@@ -1,4 +1,5 @@
 import { applyPersonalProjectPresets } from "./personal-project-presets";
+import { refreshProjectPointers } from "./project-pointers";
 import { AutomaticCalls } from "./automatic-calls";
 import { TelegramCapture } from "./telegram-capture";
 import { PersonalEnvironments } from "./personal-environments";
@@ -261,6 +262,7 @@ if (process.argv.includes("--pupitre-mcp")) {
   if (backgroundJobsEnabled()) setInterval(() => { void coverage.scan().catch(console.error); }, 300000).unref();
   const launches = new ProjectLaunchService(db, projects, instance.dataDir);
   applyPersonalProjectPresets(db, projects, launches, personalEnvironments);
+  refreshProjectPointers(projects);
   const todos = new TodoService(new TodoStore(db), projects, conversations, runner, git, tickets, quotas);
   const activityReports = new ActivityReportService(
     new ActivityStore(db),
