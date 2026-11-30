@@ -236,6 +236,12 @@ class ClaudeSession {
     if (this.idle) this.armIdle();
   }
 
+  /** Conversation rangée : plus de suivi, et le process part s'il ne travaille pas. */
+  retire(): void {
+    this.disableRemote();
+    if (this.idle && this.backgroundTasks === 0) this.destroy();
+  }
+
   private notifyRemoteGone(): void {
     const remote = this.remote;
     this.remote = null;
@@ -496,6 +502,10 @@ class ClaudeSessionPool {
 
   disableRemoteControl(cliSessionId: string): void {
     this.byCliSession.get(cliSessionId)?.disableRemote();
+  }
+
+  retire(cliSessionId: string): void {
+    this.byCliSession.get(cliSessionId)?.retire();
   }
 
   private index(session: ClaudeSession): void {

@@ -395,6 +395,17 @@ describe("suivi depuis le téléphone", () => {
     expect(controles().map((controle) => controle.enabled)).toEqual([true, false, true]);
   });
 
+  test("une conversation rangée libère son process inoccupé", async () => {
+    await rattacher();
+    const pid = Number(lignes(pidsFile)[0]);
+
+    claudeSessions.retire("S-distant");
+
+    expect(claudeSessions.size()).toBe(0);
+    await attendre(() => !vivant(pid), 3_000);
+    expect(vivant(pid)).toBe(false);
+  }, 10_000);
+
   test("arrêter le suivi désinscrit la session et rend le délai ordinaire", async () => {
     process.env.PUPITRE_CLAUDE_REMOTE_IDLE_MS = "60000";
     await rattacher();

@@ -167,6 +167,10 @@ export function disableClaudeRemoteControl(cliSessionId: string): void {
   claudeSessions.disableRemoteControl(cliSessionId);
 }
 
+export function retireClaudeSession(cliSessionId: string): void {
+  claudeSessions.retire(cliSessionId);
+}
+
 /** Lance d'avance le process d'un premier tour sans reprise ; le tour suivant de même forme le reprend. */
 export function prewarmClaudeTurn(opts: TurnOptions): void {
   if (!persistenceEnabled() || opts.cliSessionId) return;

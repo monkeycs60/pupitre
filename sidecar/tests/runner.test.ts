@@ -716,3 +716,20 @@ test("une conversation suivie demande l'inscription à chaque tour Claude", asyn
     claudeSessions.shutdown();
   }
 });
+
+test("archiver une conversation suivie coupe le suivi et arrête son process", async () => {
+  process.env.PUPITRE_CLAUDE_BIN = join(import.meta.dir, "fake-bins/fake-claude-remote");
+  const c = convs.create({ projectId, provider: "claude", model: "haiku", firstMessage: "x" });
+  convs.setCliSessionId(c.id, "S-distant");
+  try {
+    expect((await runner.setRemoteControl(c.id, true))?.live).toBe(true);
+    expect(claudeSessions.size()).toBe(1);
+
+    runner.retireConversation(c.id);
+
+    expect(runner.remoteControlStatus(c.id)).toMatchObject({ enabled: false, live: false });
+    expect(claudeSessions.size()).toBe(0);
+  } finally {
+    claudeSessions.shutdown();
+  }
+});

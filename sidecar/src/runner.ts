@@ -14,7 +14,7 @@ import { claudeServerDefinitions } from "./mcp-inventory";
 import type { ActionFormat } from "./response-format";
 import { conversationCwd, conversationWorktrees } from "./workspace";
 import type { AutonomousTurnControls, EmitFn, RemoteControlHooks, RemoteControlState, SteerFn } from "./adapters/types";
-import { disableClaudeRemoteControl, enableClaudeRemoteControl } from "./adapters/claude";
+import { disableClaudeRemoteControl, enableClaudeRemoteControl, retireClaudeSession } from "./adapters/claude";
 import { remoteIdleMs } from "./adapters/claude-session";
 import { withToolMentions } from "./tool-mentions";
 import { withConversationMentions } from "./conversation-references";
@@ -516,6 +516,18 @@ export class ConversationRunner {
       this.remoteControlHooks(conversationId),
     );
     return this.remoteControlStatus(conversationId);
+  }
+
+  /**
+   * Archivée ou mise à la corbeille : la conversation quitte le téléphone et
+   * son process Claude s'arrête, sauf s'il travaille encore.
+   */
+  retireConversation(conversationId: string): void {
+    const conv = this.convs.get(conversationId);
+    if (!conv || conv.provider !== "claude") return;
+    if (conv.remote_control) this.convs.setRemoteControl(conversationId, false);
+    this.remoteStates.delete(conversationId);
+    if (conv.cli_session_id) retireClaudeSession(conv.cli_session_id);
   }
 
   /** Après un redémarrage du sidecar : rattache les conversations suivies encore récentes. */

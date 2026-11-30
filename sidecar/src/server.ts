@@ -3994,6 +3994,7 @@ export function createServer(deps: ServerDeps) {
           if (typeof body.archived !== "boolean") {
             throw new HttpError(400, "champ archived invalide");
           }
+          if (body.archived) deps.runner.retireConversation(conversationArchiveId);
           return json(deps.conversations.setArchived(conversationArchiveId, body.archived));
         }
 
@@ -4015,6 +4016,7 @@ export function createServer(deps: ServerDeps) {
           if (typeof body.deleted !== "boolean") {
             throw new HttpError(400, "champ deleted invalide");
           }
+          if (body.deleted) deps.runner.retireConversation(conversationTrashId);
           const updated = deps.conversations.setDeleted(conversationTrashId, body.deleted);
           return json(updated);
         }
