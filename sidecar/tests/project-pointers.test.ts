@@ -59,3 +59,11 @@ test("retire l'identifiant d'une URL https", () => {
   expect(publicRemote("https://oauth2:secret@gitlab.com/acme/api.git")).toBe("https://gitlab.com/acme/api.git");
   expect(publicRemote("git@github.com:acme/api.git")).toBe("git@github.com:acme/api.git");
 });
+
+test("remplit aussi le CLAUDE.local.md propre à la machine", () => {
+  const { maison, projects, deps } = setup();
+  writeFileSync(join(maison, "CLAUDE.md"), "# Maison\n");
+  writeFileSync(join(maison, "CLAUDE.local.md"), `${POINTERS_START}\n${POINTERS_END}\n`);
+  expect(syncProjectPointers(projects, deps)).toEqual([join(maison, "CLAUDE.local.md")]);
+  expect(readFileSync(join(maison, "CLAUDE.local.md"), "utf8")).toContain("- **api** : `~/Desktop/api`.");
+});

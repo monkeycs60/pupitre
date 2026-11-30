@@ -6,6 +6,7 @@ import type { Project } from "./stores/projects";
 export const POINTERS_START = "<!-- pupitre:projets -->";
 export const POINTERS_END = "<!-- /pupitre:projets -->";
 const INSTRUCTION_FILES = ["CLAUDE.md", "AGENTS.md"] as const;
+const POINTER_FILES = [...INSTRUCTION_FILES, "CLAUDE.local.md"] as const;
 
 type PointerProject = Pick<Project, "id" | "name" | "path" | "archived_at">;
 
@@ -70,7 +71,7 @@ export function syncProjectPointers(projects: PointerProject[], deps: PointerDep
   };
   for (const project of projects) {
     if (project.archived_at) continue;
-    for (const name of INSTRUCTION_FILES) {
+    for (const name of POINTER_FILES) {
       const file = join(project.path, name);
       if (!existsSync(file) || !statSync(file).isFile()) continue;
       const real = realpathSync(file);
