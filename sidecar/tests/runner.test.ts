@@ -652,3 +652,67 @@ test("un préambule rapide n'affiche aucune phase", async () => {
   });
   expect(broadcast.some((event) => event.type === "turn-phase" && event.phase === "ticket_context")).toBe(false);
 });
+
+test("un message tapé sur claude.ai devient un tour persisté qui commence par lui", async () => {
+  process.env.PUPITRE_CLAUDE_BIN = join(import.meta.dir, "fake-bins/fake-claude-remote");
+  process.env.FAKE_REMOTE_PHONE = "1";
+  const c = convs.create({ projectId, provider: "claude", model: "haiku", firstMessage: "x" });
+  convs.setCliSessionId(c.id, "S-distant");
+  try {
+    const status = await runner.setRemoteControl(c.id, true);
+    expect(status).toEqual({ enabled: true, url: "https://claude.ai/code/session_faux", live: true });
+    expect(convs.get(c.id)?.remote_control_url).toBe("https://claude.ai/code/session_faux");
+
+    const limite = performance.now() + 3_000;
+    while (!convs.listEvents(c.id).some((event) => event.type === "status" && event.state === "done")
+      && performance.now() < limite) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+
+    const events = convs.listEvents(c.id);
+    expect(events[0]).toMatchObject({ type: "user-message", text: "depuis le téléphone", remote: true });
+    expect(events[0]).not.toHaveProperty("steering");
+    expect(events.map((event) => event.type === "status" ? `status:${event.state}` : event.type)).toEqual([
+      "user-message",
+      "turn-timing",
+      "status:running",
+      "turn-timing",
+      "text-final",
+      "turn-timing",
+      "status:done",
+    ]);
+    expect(runner.isRunning(c.id)).toBe(false);
+
+    expect(await runner.setRemoteControl(c.id, false)).toEqual({
+      enabled: false,
+      url: "https://claude.ai/code/session_faux",
+      live: false,
+    });
+  } finally {
+    delete process.env.FAKE_REMOTE_PHONE;
+    claudeSessions.shutdown();
+  }
+});
+
+test("une conversation suivie demande l'inscription à chaque tour Claude", async () => {
+  process.env.PUPITRE_CLAUDE_BIN = join(import.meta.dir, "fake-bins/fake-claude-remote");
+  const c = convs.create({ projectId, provider: "claude", model: "haiku", firstMessage: "x" });
+  try {
+    const status = await runner.setRemoteControl(c.id, true);
+    expect(status).toEqual({ enabled: true, url: null, live: false });
+
+    expect((await runner.runTurn(c.id, "salut", [])).state).toBe("done");
+    const limite = performance.now() + 3_000;
+    while (!runner.remoteControlStatus(c.id)?.live && performance.now() < limite) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(runner.remoteControlStatus(c.id)).toEqual({
+      enabled: true,
+      url: "https://claude.ai/code/session_faux",
+      live: true,
+    });
+    expect(convs.listEvents(c.id).filter((event) => event.type === "user-message")).toHaveLength(1);
+  } finally {
+    claudeSessions.shutdown();
+  }
+});

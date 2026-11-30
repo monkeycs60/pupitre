@@ -1,4 +1,4 @@
-import type { ConversationStore } from "./stores/conversations";
+import type { Conversation, ConversationStore } from "./stores/conversations";
 import type { Project, ProjectStore } from "./stores/projects";
 import type { MediaStore } from "./media";
 import { INTERRUPTED_BY_RESTART, type AppEvent, type MediaAttachment, type StoredEvent } from "./events";
@@ -13,7 +13,9 @@ import { DEFAULT_ACTION_FORMAT, withActionFormat } from "./response-format";
 import { claudeServerDefinitions } from "./mcp-inventory";
 import type { ActionFormat } from "./response-format";
 import { conversationCwd, conversationWorktrees } from "./workspace";
-import type { AutonomousTurnControls, EmitFn, SteerFn } from "./adapters/types";
+import type { AutonomousTurnControls, EmitFn, RemoteControlHooks, RemoteControlState, SteerFn } from "./adapters/types";
+import { disableClaudeRemoteControl, enableClaudeRemoteControl } from "./adapters/claude";
+import { remoteIdleMs } from "./adapters/claude-session";
 import { withToolMentions } from "./tool-mentions";
 import { withConversationMentions } from "./conversation-references";
 import {
@@ -56,6 +58,14 @@ export interface ActiveTurnSnapshot {
   startedAt: string;
 }
 
+export interface RemoteControlStatus {
+  enabled: boolean;
+  url: string | null;
+  /** Un process Claude tourne et répond à claude.ai. */
+  live: boolean;
+  error?: string;
+}
+
 export interface TurnOutcome {
   cancelled?: boolean;
   state: "done" | "error";
@@ -90,6 +100,7 @@ function selectedMcpServers(
 export class ConversationRunner {
   private active = new Map<string, ActiveTurn>();
   private shuttingDown = false;
+  private remoteStates = new Map<string, RemoteControlState>();
 
   constructor(
     private convs: ConversationStore,
@@ -267,6 +278,8 @@ export class ConversationRunner {
     const emit = (received: AppEvent) => {
       const incoming: AppEvent = this.shuttingDown && received.type === "status" && received.state === "error"
         ? { ...received, error: INTERRUPTED_BY_RESTART }
+        : received.type === "user-message" && received.remote
+        ? { ...received, steering: true }
         : received;
       const event = incoming.type === "tool-end" && incoming.inlineImages?.length
         ? (() => {
@@ -330,13 +343,6 @@ export class ConversationRunner {
         ...(attachments.length > 0 ? { attachments } : {}),
       });
       emit({ type: "turn-timing", phase: "started", startedAt });
-      let pupitre: { port: number; conversationId: string } | undefined;
-      const sidecarPort = this.port();
-      if (Number.isInteger(sidecarPort) && sidecarPort > 0) {
-        pupitre = { port: sidecarPort, conversationId };
-      }
-      const permissionMode = conv.permission_mode ?? project.permission_mode;
-      const cwd = conversationCwd(project, conv)
       const worktrees = conversationWorktrees(conv)
       const toolPrompt = withConversationMentions(
       withToolMentions(prompt, conv.provider),
@@ -372,31 +378,13 @@ export class ConversationRunner {
         }) ?? toolPrompt)
         + attachmentPrompt(attachments, this.media);
       const opts = {
-        cwd,
-        // Depuis un worktree, le dépôt principal doit rester lisible : le
-        // `.git` du worktree n'est qu'un renvoi vers lui.
-        extraWorkspaceRoots: [...new Set([
-          ...(cwd === project.path ? [] : [project.path]),
-          ...worktrees.filter((path) => path !== cwd),
-        ])],
-        model: conv.model,
-        effort: conv.effort ?? undefined,
-        speed: conv.speed ?? undefined,
+        ...this.sessionOptions(conversationId, conv, project),
         prompt: withActionFormat(providerPrompt, this.actionFormat()),
         cliSessionId: conv.cli_session_id,
-        permissionMode,
-        filesystemScope: project.filesystem_scope,
-        ...(conv.provider === "codex" && permissionMode === "plan"
-          ? { sandboxMode: "read-only" as const }
-          : {}),
         images: imageNames.map((name) => this.media.absolutePath(name)),
         attachments,
         signal: controller.signal,
-        ...(pupitre ? { pupitre } : {}),
-        ...(selectedMcpServers(project) ?? {}),
         ...(supportsSteer && acceptSteer ? { registerSteer: acceptSteer } : {}),
-        openAutonomousTurn: (controls: AutonomousTurnControls) =>
-          this.openAutonomousTurn(conversationId, controls),
       };
       await runProviderTurn(conv.provider, opts, emit);
     } finally {
@@ -447,6 +435,102 @@ export class ConversationRunner {
   }
 
   /**
+   * Options du provider qui ne dépendent pas du message : un process lancé pour
+   * le téléphone doit avoir exactement celles du prochain tour.
+   */
+  private sessionOptions(conversationId: string, conv: Conversation, project: Project) {
+    const sidecarPort = this.port();
+    const permissionMode = conv.permission_mode ?? project.permission_mode;
+    const cwd = conversationCwd(project, conv);
+    const worktrees = conversationWorktrees(conv);
+    return {
+      cwd,
+      // Depuis un worktree, le dépôt principal doit rester lisible : le
+      // `.git` du worktree n'est qu'un renvoi vers lui.
+      extraWorkspaceRoots: [...new Set([
+        ...(cwd === project.path ? [] : [project.path]),
+        ...worktrees.filter((path) => path !== cwd),
+      ])],
+      model: conv.model,
+      effort: conv.effort ?? undefined,
+      speed: conv.speed ?? undefined,
+      permissionMode,
+      filesystemScope: project.filesystem_scope,
+      ...(conv.provider === "codex" && permissionMode === "plan"
+        ? { sandboxMode: "read-only" as const }
+        : {}),
+      ...(Number.isInteger(sidecarPort) && sidecarPort > 0
+        ? { pupitre: { port: sidecarPort, conversationId } }
+        : {}),
+      ...(selectedMcpServers(project) ?? {}),
+      openAutonomousTurn: (controls: AutonomousTurnControls) =>
+        this.openAutonomousTurn(conversationId, controls),
+      ...(conv.provider === "claude" && conv.remote_control
+        ? { remoteControl: this.remoteControlHooks(conversationId) }
+        : {}),
+      ...(conv.provider === "claude" ? { sessionName: conv.title } : {}),
+    };
+  }
+
+  private remoteControlHooks(conversationId: string): RemoteControlHooks {
+    return {
+      onState: (state) => {
+        this.remoteStates.set(conversationId, state);
+        if (state.state === "connected") this.convs.setRemoteControlUrl(conversationId, state.url);
+      },
+    };
+  }
+
+  remoteControlStatus(conversationId: string): RemoteControlStatus | null {
+    const conv = this.convs.get(conversationId);
+    if (!conv) return null;
+    const state = conv.remote_control ? this.remoteStates.get(conversationId) : undefined;
+    return {
+      enabled: conv.remote_control,
+      url: conv.remote_control_url,
+      live: state?.state === "connected",
+      ...(state?.state === "error" ? { error: state.error } : {}),
+    };
+  }
+
+  /**
+   * Suivre une conversation déjà commencée la rend joignable tout de suite ;
+   * une conversation sans session Claude le devient à son premier message.
+   */
+  async setRemoteControl(conversationId: string, enabled: boolean): Promise<RemoteControlStatus | null> {
+    const conv = this.convs.get(conversationId);
+    if (!conv) return null;
+    if (conv.provider !== "claude") throw new Error("seules les conversations Claude se suivent depuis le téléphone");
+    this.convs.setRemoteControl(conversationId, enabled);
+    if (!enabled) {
+      this.remoteStates.delete(conversationId);
+      if (conv.cli_session_id) disableClaudeRemoteControl(conv.cli_session_id);
+      return this.remoteControlStatus(conversationId);
+    }
+    const updated = this.convs.get(conversationId)!;
+    const project = this.projects.get(updated.project_id);
+    if (!project || !updated.cli_session_id) return this.remoteControlStatus(conversationId);
+    const options = this.sessionOptions(conversationId, updated, project);
+    await enableClaudeRemoteControl(
+      { ...options, cliSessionId: updated.cli_session_id },
+      this.remoteControlHooks(conversationId),
+    );
+    return this.remoteControlStatus(conversationId);
+  }
+
+  /** Après un redémarrage du sidecar : rattache les conversations suivies encore récentes. */
+  async resumeRemoteControls(): Promise<number> {
+    const since = new Date(Date.now() - remoteIdleMs()).toISOString();
+    const conversations = this.convs.listRemoteControlled(since);
+    await Promise.all(conversations.map((conv) =>
+      this.setRemoteControl(conv.id, true).catch((error) => {
+        console.error("Rattachement Remote Control impossible", conv.id, error);
+      })
+    ));
+    return conversations.length;
+  }
+
+  /**
    * Tour ouvert par le provider sans message de l'utilisateur. Il occupe la
    * conversation comme un tour ordinaire : un message envoyé pendant ce temps
    * devient une précision, et l'annulation tue le process.
@@ -480,13 +564,24 @@ export class ConversationRunner {
       cancelledByUser: false,
     };
     this.active.set(conversationId, entry);
-    persist({ type: "turn-timing", phase: "started", startedAt });
-    persist({ type: "status", state: "running" });
 
+    let opened = false;
     let firstResponseAt: string | undefined;
     let settled = false;
-    return (event) => {
+    return (received) => {
       if (settled) return;
+      let event = received;
+      if (!opened) {
+        opened = true;
+        // Un message tapé sur claude.ai ouvre son tour comme un message Pupitre :
+        // il précède le début du tour dans le fil.
+        if (event.type === "user-message") persist(event);
+        persist({ type: "turn-timing", phase: "started", startedAt });
+        persist({ type: "status", state: "running" });
+        if (event.type === "user-message") return;
+      } else if (event.type === "user-message" && event.remote) {
+        event = { ...event, steering: true };
+      }
       if (
         firstResponseAt === undefined
         && (event.type === "text-delta" || event.type === "text-final" || event.type === "tool-start")

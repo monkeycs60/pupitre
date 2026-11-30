@@ -503,4 +503,7 @@ if (process.argv.includes("--pupitre-mcp")) {
 
   mcpHub.attach(() => server.port ?? port);
   console.log(`pupitre sidecar prêt sur http://localhost:${server.port}`);
+  void runner.resumeRemoteControls().catch((error) => {
+    console.error("Rattachement des conversations suivies sur le téléphone impossible", error);
+  });
 }

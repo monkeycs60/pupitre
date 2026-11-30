@@ -5,6 +5,7 @@ if (typeof document === 'undefined') GlobalRegistrator.register()
 
 const { cleanup, render, screen } = await import('@testing-library/react')
 const { EventStream } = await import('./EventStream')
+const { groupEvents } = await import('./groupEvents')
 
 const callbacks = { onImageOpen: () => {}, onImageLoad: () => {} }
 
@@ -244,5 +245,22 @@ test('la ligne vivante propose d’orienter l’agent, et seulement pendant le t
     user, answer, { kind: 'turn-footer', id: 'f', status: { type: 'status', state: 'done' }, timing },
   ]} />)
   expect(screen.queryByRole('button', { name: 'Orienter' })).toBeNull()
+  cleanup()
+})
+
+test('signale un message tapé depuis l’app Claude', () => {
+  const blocks = groupEvents([
+    { id: 1, type: 'user-message', text: 'depuis le téléphone', images: [], remote: true },
+    { id: 2, type: 'turn-timing', phase: 'started', startedAt: '2026-11-30T10:00:00.000Z' },
+    { id: 3, type: 'status', state: 'running' },
+    { id: 4, type: 'text-final', text: 'vu' },
+    { id: 5, type: 'status', state: 'done' },
+  ])
+  const { container } = render(<EventStream {...callbacks} blocks={blocks} />)
+
+  const users = container.querySelectorAll('.message-row-user')
+  expect(users).toHaveLength(1)
+  expect(users[0]?.querySelector('.message-remote-label')?.textContent).toBe('Depuis l’app Claude')
+  expect(container.querySelector('.turn-origin')).toBeNull()
   cleanup()
 })

@@ -2154,3 +2154,9 @@ button.tool-activity.is-done.is-open .tool-activity-state::before { transform: r
 }
 
 .tool-diff-open + .tool-diff-stats { margin-left: 0; }
+
+.message-remote-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}

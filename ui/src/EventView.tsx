@@ -4,6 +4,7 @@ import { ActionFormatContext } from './actionHeadings'
 import Markdown from './Markdown'
 import { ConversationMentionText } from './ConversationMentionText'
 import { eventIdOfBlock, type EventBlock } from './eventBlocks'
+import { Icon } from './Icon'
 import type { Attachment } from './types'
 import { mediaUrl } from './transport'
 import { useNow } from './useNow'
@@ -414,7 +415,12 @@ function EventViewImpl({ block, live = false, onImageOpen, onImageLoad, turnFoot
       return (
         <article className="message-row message-row-user" data-event-id={eventIdOfBlock(block.id)}>
           <div className="message-bubble user-message">
-            {block.steering ? (
+            {block.remote ? (
+              <span className="message-steering-label message-remote-label" title="Envoyé depuis claude.ai ou l’app mobile Claude">
+                <Icon name="phone" size={12} />
+                {block.steering ? 'Depuis l’app Claude · ajouté au tour en cours' : 'Depuis l’app Claude'}
+              </span>
+            ) : block.steering ? (
               <span className="message-steering-label">
                 {block.queued ? 'En file : traité après l’étape en cours' : 'Ajouté au tour en cours'}
               </span>

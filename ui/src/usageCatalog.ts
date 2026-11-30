@@ -32,6 +32,7 @@ const CATALOG = [
   { feature: 'list.ai-search', event: 'list.ai-search', label: 'Recherche IA', area: 'Liste' },
   { feature: 'header.vscode', event: 'header.vscode', label: 'Ouvrir dans VS Code', area: 'Conversation' },
   { feature: 'header.menu', event: 'header.menu', label: 'Menu de la conversation', area: 'Conversation' },
+  { feature: 'header.remote-control', event: 'header.remote-control', label: 'Suivre sur le téléphone', area: 'Conversation' },
   { feature: 'thread.search', event: 'thread.search', label: 'Recherche dans le fil', area: 'Conversation' },
   { feature: 'thread.attachments', event: 'thread.attachments', label: 'Pièces jointes du fil', area: 'Conversation' },
   { feature: 'composer.send', event: 'composer.send', label: 'Envoyer un message', area: 'Conversation' },

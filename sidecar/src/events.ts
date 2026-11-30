@@ -11,6 +11,8 @@ export type AppEvent =
       steering?: boolean;
       /** Précision mise en file par le provider, traitée après l'étape en cours du même tour. */
       queued?: boolean;
+      /** Envoyé depuis claude.ai ou l'app mobile Claude (Remote Control). */
+      remote?: boolean;
     }
   | { type: "text-delta"; text: string }
   | { type: "text-final"; text: string }

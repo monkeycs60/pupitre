@@ -257,6 +257,7 @@ export function groupEvents(
           attachments: event.attachments ?? [],
           ...(event.steering ? { steering: true } : {}),
           ...(event.queued ? { queued: true } : {}),
+          ...(event.remote ? { remote: true } : {}),
         })
         break
       case 'reasoning-delta': {

@@ -1548,3 +1548,37 @@ button.titlebar-instance {
   color: var(--text-strong);
 }
 
+
+.remote-control-button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.remote-control-button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.remote-control-chip {
+  color: var(--text-muted);
+  text-decoration: none;
+}
+
+a.remote-control-chip:hover {
+  color: var(--text-strong);
+}
+
+.remote-control-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.remote-control-dot-live {
+  background: var(--ok);
+}
+
+.remote-control-dot-error {
+  background: var(--danger);
+}

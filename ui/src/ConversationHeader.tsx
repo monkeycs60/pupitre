@@ -8,6 +8,8 @@ import { modelLabel } from './modelOptions'
 import { OpenInEditorButton } from './OpenInEditorButton'
 import { applicationsForConversation, PortChip } from './PortChip'
 import { ProviderMark } from './ProviderMark'
+import { RemoteControlButton, RemoteControlChip } from './RemoteControl'
+import { useRemoteControl } from './useRemoteControl'
 import { useRunningApplications } from './runningApplicationsStore'
 import { ticketTitleWithoutKey } from './Sidebar'
 import { SentryLinkIcon, TicketLinkIcons } from './TicketLinkIcons'
@@ -23,6 +25,8 @@ interface ConversationHeaderProps {
   sentryLinks: Map<string, string>
   threadTools: ThreadTools | null
   onOpenAppearance: () => void
+  /** Nombre de tours terminés : relit l'état du suivi sur le téléphone. */
+  answeredCount?: number
 }
 
 export function ConversationHeader({
@@ -33,8 +37,10 @@ export function ConversationHeader({
   sentryLinks,
   threadTools,
   onOpenAppearance,
+  answeredCount = 0,
 }: ConversationHeaderProps) {
   const applications = useRunningApplications(15_000).items
+  const remote = useRemoteControl(conversation, answeredCount)
   const ticketKey = conversation?.ticket_key ?? null
   const links = conversation === null
     ? undefined
@@ -86,10 +92,12 @@ export function ConversationHeader({
               {modelLabel(conversation.model)}
             </span>
           ) : null}
+          {remote !== null ? <RemoteControlChip remote={remote} /> : null}
         </div>
         {conversation?.ticket_instruction ? <ConversationInstruction instruction={conversation.ticket_instruction} /> : null}
       </div>
       <div className="header-actions">
+        {remote !== null ? <RemoteControlButton remote={remote} /> : null}
         {conversation !== null ? <OpenInEditorButton conversationId={conversation.id} /> : null}
         {threadTools !== null ? <ConversationMenu threadTools={threadTools} onOpenAppearance={onOpenAppearance} /> : null}
       </div>

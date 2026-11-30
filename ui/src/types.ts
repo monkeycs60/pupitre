@@ -326,6 +326,8 @@ export interface Conversation {
   ticket_instruction: string | null
   origin_type?: 'sentry' | 'problem' | 'promotion' | 'documents' | null
   origin_key?: string | null
+  remote_control?: boolean
+  remote_control_url?: string | null
   cli_session_id: string | null
   preset_id?: string | null
   pinned: boolean
@@ -958,7 +960,7 @@ export type AppEvent =
   // Titre et résumé régénérés après un tour : met la sidebar à jour, ne s'affiche
   // pas dans le fil.
   | { type: 'conversation-digest'; title: string; summary: string }
-  | { type: 'user-message'; text: string; images: string[]; attachments?: Attachment[]; steering?: boolean; queued?: boolean }
+  | { type: 'user-message'; text: string; images: string[]; attachments?: Attachment[]; steering?: boolean; queued?: boolean; remote?: boolean }
   | { type: 'text-delta'; text: string }
   | { type: 'text-final'; text: string }
   | { type: 'reply-superseded'; reason: string }

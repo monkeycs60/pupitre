@@ -8,6 +8,7 @@ interface UserBlock {
   attachments: Attachment[]
   steering?: boolean
   queued?: boolean
+  remote?: boolean
 }
 
 interface AssistantBlock {

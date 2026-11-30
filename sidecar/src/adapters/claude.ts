@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createClaudeLineParser } from "./claude-parser";
 import { claudeSessions, persistenceEnabled } from "./claude-session";
 import { spawnJsonl } from "./spawn-jsonl";
-import type { TurnOptions, EmitFn } from "./types";
+import type { TurnOptions, EmitFn, RemoteControlHooks, RemoteControlState } from "./types";
 import { claudeMcpConfigArg } from "../pupitre";
 import { aiRoots } from "../access";
 import { mcpHub } from "../mcp-hub";
@@ -15,9 +15,8 @@ const CLAUDE_MODEL_IDS: Record<string, string> = {
   "haiku-5.5": "claude-haiku-5-5",
 };
 
-export function runClaudeTurn(opts: TurnOptions, emit: EmitFn): Promise<void> {
-  const bin = process.env.PUPITRE_CLAUDE_BIN ?? "claude";
-  const userMessage = (prompt: string, images: string[]) => ({
+function claudeUserMessage(prompt: string, images: string[]) {
+  return {
     type: "user",
     uuid: randomUUID(),
     message: {
@@ -31,10 +30,14 @@ export function runClaudeTurn(opts: TurnOptions, emit: EmitFn): Promise<void> {
           : prompt,
       }],
     },
-  });
+  };
+}
+
+export function runClaudeTurn(opts: TurnOptions, emit: EmitFn): Promise<void> {
+  const bin = process.env.PUPITRE_CLAUDE_BIN ?? "claude";
   const args = claudeTurnArgs(opts);
   const line = (prompt: string, images: string[]) =>
-    JSON.stringify(userMessage(prompt, images));
+    JSON.stringify(claudeUserMessage(prompt, images));
 
   if (persistenceEnabled()) {
     // `-r` reste hors des args : il ne sert qu'au démarrage d'un process neuf,
@@ -51,6 +54,8 @@ export function runClaudeTurn(opts: TurnOptions, emit: EmitFn): Promise<void> {
       registerSteer: opts.registerSteer,
       openAutonomousTurn: opts.openAutonomousTurn,
       oneShot: opts.oneShot,
+      ...(opts.remoteControl ? { remoteControl: opts.remoteControl } : {}),
+      ...(opts.sessionName ? { name: opts.sessionName } : {}),
     });
   }
 
@@ -97,6 +102,9 @@ function claudeTurnArgs(opts: TurnOptions): string[] {
     // Sans ce flag, les thinking_delta du stream-json arrivent vides.
     "--thinking-display", "summarized",
     "--verbose", "--model", model, "--permission-mode", permissionMode,
+    // Seul moyen de lire dans le flux les messages tapés sur claude.ai ou
+    // l'app mobile quand la conversation y est suivie.
+    "--replay-user-messages",
     // Le cwd reste le projet, mais les instructions globales et la mémoire
     // sont aussi des surfaces de travail légitimes pour Pupitre.
     "--add-dir", ...accessDirs,
@@ -131,6 +139,32 @@ function claudeTurnArgs(opts: TurnOptions): string[] {
     );
   }
   return args;
+}
+
+/**
+ * Inscrit une conversation déjà commencée sur claude.ai, sans attendre de tour.
+ * `opts` doit produire les mêmes arguments que le prochain tour, sinon ce tour
+ * relance le process.
+ */
+export function enableClaudeRemoteControl(
+  opts: Omit<TurnOptions, "prompt" | "images" | "cliSessionId"> & { cliSessionId: string },
+  hooks: RemoteControlHooks,
+): Promise<RemoteControlState> {
+  const bin = process.env.PUPITRE_CLAUDE_BIN ?? "claude";
+  return claudeSessions.enableRemoteControl({
+    bin,
+    args: claudeTurnArgs({ ...opts, prompt: "", images: [] }),
+    cwd: opts.cwd,
+    cliSessionId: opts.cliSessionId,
+    hooks,
+    ...(opts.sessionName ? { name: opts.sessionName } : {}),
+    openAutonomousTurn: opts.openAutonomousTurn,
+    steerLine: (prompt, images) => JSON.stringify(claudeUserMessage(prompt, images)),
+  });
+}
+
+export function disableClaudeRemoteControl(cliSessionId: string): void {
+  claudeSessions.disableRemoteControl(cliSessionId);
 }
 
 /** Lance d'avance le process d'un premier tour sans reprise ; le tour suivant de même forme le reprend. */

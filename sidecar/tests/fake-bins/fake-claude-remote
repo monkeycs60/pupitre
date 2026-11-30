@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Simule le CLI en mode session avec Remote Control : répond aux
+# control_request `remote_control`, rejoue les messages de stdin comme
+# `--replay-user-messages`, et, si FAKE_REMOTE_PHONE est posé, reçoit un
+# message tapé sur claude.ai juste après l'inscription.
+printf '%s\n' "$$" >> "${FAKE_PERSISTENT_PIDS:-/dev/null}"
+printf '%s\n' "$@" >> "${FAKE_PERSISTENT_ARGS:-/dev/null}"
+printf '{"type":"system","subtype":"init","session_id":"S-distant","model":"faux"}\n'
+while IFS= read -r ligne; do
+  case "$ligne" in
+    *'"control_request"'*)
+      printf '%s\n' "$ligne" >> "${FAKE_REMOTE_CONTROLS:-/dev/null}"
+      rid=$(printf '%s' "$ligne" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+      case "$ligne" in
+        *'"enabled":true'*)
+          printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"session_url":"https://claude.ai/code/session_faux","bridge_session_id":"cse_faux"}}}\n' "$rid"
+          if [ -n "$FAKE_REMOTE_PHONE" ]; then
+            sleep 0.1
+            printf '{"type":"user","message":{"role":"user","content":"depuis le téléphone"},"uuid":"u-tel","isReplay":true,"origin":{"kind":"human"}}\n'
+            printf '{"type":"assistant","message":{"content":[{"type":"text","text":"vu du téléphone"}]}}\n'
+            printf '{"type":"result","subtype":"success","result":"vu du téléphone"}\n'
+          fi
+          ;;
+        *)
+          printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$rid"
+          ;;
+      esac
+      ;;
+    *)
+      printf '{"type":"user","message":{"role":"user","content":[{"type":"text","text":"rejoué"}]},"uuid":"u-local","isReplay":true}\n'
+      printf '{"type":"assistant","message":{"content":[{"type":"text","text":"recu"}]}}\n'
+      printf '{"type":"result","subtype":"success","result":"ok"}\n'
+      ;;
+  esac
+done

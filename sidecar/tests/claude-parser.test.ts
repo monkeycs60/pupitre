@@ -156,3 +156,26 @@ test("le retour d'un hook Stop marque la réponse précédente comme remplacée"
   const other = JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text: "bonjour" }] } });
   expect(parseClaudeLine(other)).toEqual([]);
 });
+
+test("un message rejoué depuis stdin, sans origine, ne produit rien", () => {
+  const line = JSON.stringify({
+    type: "user",
+    message: { role: "user", content: [{ type: "text", text: "Stop hook feedback: déjà envoyé par Pupitre" }] },
+    uuid: "u-local",
+    isReplay: true,
+  });
+  expect(parseClaudeLine(line)).toEqual([]);
+});
+
+test("un message tapé sur claude.ai devient un message utilisateur distant", () => {
+  const line = JSON.stringify({
+    type: "user",
+    message: { role: "user", content: "Message depuis claude.ai" },
+    uuid: "u-tel",
+    isReplay: true,
+    origin: { kind: "human" },
+  });
+  expect(parseClaudeLine(line)).toEqual([
+    { type: "user-message", text: "Message depuis claude.ai", images: [], remote: true },
+  ]);
+});

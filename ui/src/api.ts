@@ -1229,6 +1229,21 @@ export function cancelConversation(conversationId: string): Promise<void> {
   )
 }
 
+export interface RemoteControlStatus {
+  enabled: boolean
+  url: string | null
+  live: boolean
+  error?: string
+}
+
+export function getConversationRemoteControl(id: string): Promise<RemoteControlStatus> {
+  return fetchJson(`/api/conversations/${routeId(id)}/remote-control`)
+}
+
+export function setConversationRemoteControl(id: string, enabled: boolean): Promise<RemoteControlStatus> {
+  return fetchJson(`/api/conversations/${routeId(id)}/remote-control`, jsonPut({ enabled }))
+}
+
 export function setConversationPinned(
   conversationId: string,
   pinned: boolean,

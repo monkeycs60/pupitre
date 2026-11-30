@@ -3572,6 +3572,22 @@ export function createServer(deps: ServerDeps) {
           return json(deps.conversations.setPermissionMode(conversationPermissionId, permissionMode));
         }
 
+        const conversationRemoteId = routeId(
+          pathname,
+          /^\/api\/conversations\/([^/]+)\/remote-control$/,
+        );
+        if (conversationRemoteId !== null && (request.method === "GET" || request.method === "PUT")) {
+          const conversation = deps.conversations.get(conversationRemoteId);
+          if (!conversation) throw new HttpError(404, "conversation inconnue");
+          if (request.method === "GET") return json(deps.runner.remoteControlStatus(conversationRemoteId));
+          if (conversation.provider !== "claude") {
+            throw new HttpError(400, "seules les conversations Claude se suivent depuis le téléphone");
+          }
+          const body = await readObject(request);
+          if (typeof body.enabled !== "boolean") throw new HttpError(400, "champ enabled invalide");
+          return json(await deps.runner.setRemoteControl(conversationRemoteId, body.enabled));
+        }
+
         const conversationReadId = routeId(
           pathname,
           /^\/api\/conversations\/([^/]+)\/read$/,

@@ -55,6 +55,11 @@ export function parseClaudeLine(line: string, provider: Provider = "claude"): Ap
       break;
     }
     case "user": {
+      if (obj.isReplay === true) {
+        const remote = remoteUserMessage(obj);
+        if (remote) out.push(remote);
+        break;
+      }
       const content = (obj.message as any)?.content ?? [];
       if (typeof content === "string") {
         const superseded = stopHookFeedback(content);
@@ -175,6 +180,27 @@ export function createClaudeLineParser(
     if (obj?.type === "result" && queued.size > 0) return [];
     return parseClaudeLine(line, provider);
   };
+}
+
+/**
+ * `--replay-user-messages` renvoie aussi les messages écrits par Pupitre sur
+ * stdin, sans `origin`. Seuls ceux marqués `origin.kind === "human"` viennent
+ * de claude.ai ou de l'app mobile.
+ */
+function remoteUserMessage(obj: Record<string, unknown>): AppEvent | null {
+  const origin = obj.origin as { kind?: unknown } | undefined;
+  if (origin?.kind !== "human") return null;
+  const content = (obj.message as any)?.content;
+  const text = typeof content === "string"
+    ? content
+    : Array.isArray(content)
+      ? content
+          .filter((block: any) => block?.type === "text" && typeof block.text === "string")
+          .map((block: any) => block.text as string)
+          .join("\n\n")
+      : "";
+  if (!text.trim()) return null;
+  return { type: "user-message", text, images: [], remote: true };
 }
 
 const STOP_HOOK_FEEDBACK = "Stop hook feedback:";

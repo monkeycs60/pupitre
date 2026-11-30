@@ -60,6 +60,22 @@ export interface TurnOptions {
    * l'utilisateur, par exemple pour réagir à la fin d'une tâche de fond.
    */
   openAutonomousTurn?: OpenAutonomousTurn;
+  /** Claude : conversation suivie depuis claude.ai et l'app mobile (Remote Control). */
+  remoteControl?: RemoteControlHooks;
+  /**
+   * Claude : nom donné à la session au lancement du process. claude.ai l'affiche ;
+   * sans lui, il titre la session avec le début du premier message, préambule compris.
+   */
+  sessionName?: string;
+}
+
+export type RemoteControlState =
+  | { state: "connected"; url: string }
+  | { state: "offline" }
+  | { state: "error"; error: string };
+
+export interface RemoteControlHooks {
+  onState: (state: RemoteControlState) => void;
 }
 
 export interface AutonomousTurnControls {

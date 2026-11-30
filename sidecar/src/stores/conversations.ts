@@ -38,6 +38,10 @@ export interface Conversation {
   ticket_instruction: string | null;
   origin_type?: "sentry" | "problem" | "promotion" | "documents" | null;
   origin_key?: string | null;
+  /** Suivie depuis claude.ai et l'app mobile Claude (Remote Control). */
+  remote_control: boolean;
+  /** Session claude.ai de la conversation, connue après le premier enregistrement. */
+  remote_control_url: string | null;
   created_at: string; updated_at: string;
 }
 
@@ -187,6 +191,25 @@ export class ConversationStore {
     return this.get(id);
   }
 
+  setRemoteControl(id: string, enabled: boolean): Conversation | null {
+    this.db.query("UPDATE conversations SET remote_control = ? WHERE id = ?").run(enabled ? 1 : 0, id);
+    return this.get(id);
+  }
+
+  setRemoteControlUrl(id: string, url: string): void {
+    this.db.query("UPDATE conversations SET remote_control_url = ? WHERE id = ?").run(url, id);
+  }
+
+  /** Conversations Claude suivies depuis le téléphone et actives depuis `since`. */
+  listRemoteControlled(since: string): Conversation[] {
+    const rows = this.db.query(
+      `SELECT id FROM conversations
+       WHERE remote_control = 1 AND provider = 'claude' AND cli_session_id IS NOT NULL
+         AND deleted_at IS NULL AND archived = 0 AND updated_at >= ?`,
+    ).all(since) as Array<{ id: string }>;
+    return rows.flatMap((row) => this.get(row.id) ?? []);
+  }
+
   setOrigin(id: string, originType: "sentry" | "problem" | "promotion" | "documents" | null, originKey: string | null): Conversation | null {
     this.db.query(
       "UPDATE conversations SET origin_type = ?, origin_key = ?, updated_at = ? WHERE id = ?",
@@ -210,6 +233,8 @@ export class ConversationStore {
       summary: row.summary || row.title,
       pinned: !!row.pinned,
       title_locked: !!row.title_locked,
+      remote_control: !!row.remote_control,
+      remote_control_url: row.remote_control_url ?? null,
       digest_turn: row.digest_turn ?? 0,
       answered_turn: row.answered_turn ?? 0,
       message_count: row.message_count ?? 0,
@@ -245,6 +270,8 @@ export class ConversationStore {
       summary: r.summary || r.title,
       pinned: !!r.pinned,
       title_locked: !!r.title_locked,
+      remote_control: !!r.remote_control,
+      remote_control_url: r.remote_control_url ?? null,
       digest_turn: r.digest_turn ?? 0,
       answered_turn: r.answered_turn ?? 0,
       message_count: r.message_count ?? 0,

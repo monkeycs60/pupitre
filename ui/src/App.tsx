@@ -1266,6 +1266,7 @@ function App() {
               sentryLinks={sentryLinks}
               threadTools={threadTools}
               onOpenAppearance={handleAppearanceSelect}
+              answeredCount={answeredCount}
             />
             <ToolFileContext.Provider value={toolFileAccess}>
             <Chat

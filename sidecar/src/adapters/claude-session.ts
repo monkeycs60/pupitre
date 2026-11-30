@@ -1,9 +1,9 @@
 import type { ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
-import type { AppEvent } from "../events";
+import { parseJsonlLine, type AppEvent } from "../events";
 import { killGroup, spawnGroup } from "../process-group";
 import { createClaudeLineParser } from "./claude-parser";
-import type { EmitFn, OpenAutonomousTurn, SteerFn } from "./types";
+import type { EmitFn, OpenAutonomousTurn, RemoteControlHooks, RemoteControlState, SteerFn } from "./types";
 
 /**
  * Un process `claude` par CONVERSATION, au lieu d'un par tour.
@@ -17,10 +17,18 @@ import type { EmitFn, OpenAutonomousTurn, SteerFn } from "./types";
 
 const DEFAULT_IDLE_MS = 5 * 60_000;
 const DEFAULT_BACKGROUND_MAX_MS = 4 * 60 * 60_000;
+const DEFAULT_REMOTE_IDLE_MS = 4 * 60 * 60_000;
+const REMOTE_CONTROL_TIMEOUT_MS = 30_000;
 
 function idleMs(): number {
   const raw = Number(process.env.PUPITRE_CLAUDE_IDLE_MS);
   return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_IDLE_MS;
+}
+
+/** Inactivité tolérée quand la conversation est suivie depuis le téléphone. */
+export function remoteIdleMs(): number {
+  const raw = Number(process.env.PUPITRE_CLAUDE_REMOTE_IDLE_MS);
+  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_REMOTE_IDLE_MS;
 }
 
 /**
@@ -53,6 +61,26 @@ export interface ClaudeTurnRequest {
   openAutonomousTurn?: OpenAutonomousTurn;
   /** Le process s'arrête dès la fin du tour : il ne resservira à aucun autre. */
   oneShot?: boolean;
+  /** Présent quand la conversation est suivie depuis le téléphone. */
+  remoteControl?: RemoteControlHooks;
+  /** Passé en `--name` au lancement seulement : un titre qui change ne relance pas le process. */
+  name?: string;
+}
+
+/** De quoi ouvrir un tour quand un message arrive sans tour Pupitre en cours. */
+type AutonomousHost = Pick<ClaudeTurnRequest, "openAutonomousTurn" | "steerLine">;
+
+export interface RemoteControlRequest extends AutonomousHost {
+  bin: string;
+  args: string[];
+  cwd: string;
+  cliSessionId: string;
+  hooks: RemoteControlHooks;
+  name?: string;
+}
+
+function nameArgs(name: string | undefined): string[] {
+  return name ? ["--name", name] : [];
 }
 
 interface ActiveTurn {
@@ -73,8 +101,13 @@ class ClaudeSession {
   private turn: ActiveTurn | null = null;
   /** Tour ouvert par le CLI lui-même, sans message de l'utilisateur. */
   private autonomous: EmitFn | null = null;
-  /** Dernier tour reçu : il fournit de quoi ouvrir un tour autonome. */
-  private lastRequest: ClaudeTurnRequest | null = null;
+  /** Dernier tour reçu, ou rattachement au téléphone : il fournit de quoi ouvrir un tour autonome. */
+  private host: AutonomousHost | null = null;
+  private remote: RemoteControlHooks | null = null;
+  private remoteState: RemoteControlState | null = null;
+  private remoteRequest: Promise<RemoteControlState> | null = null;
+  private controlRequests = new Map<string, (response: Record<string, unknown>) => void>();
+  private nextControlId = 0;
   private backgroundTasks = 0;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private idleSince: number | null = null;
@@ -115,6 +148,10 @@ class ClaudeSession {
   }
 
   private handleLine(line: string): void {
+    if (line.startsWith('{"type":"control_response"')) {
+      this.handleControlResponse(line);
+      return;
+    }
     let events: AppEvent[];
     try {
       events = this.parseLine(line);
@@ -132,9 +169,83 @@ class ClaudeSession {
     }
   }
 
+  private handleControlResponse(line: string): void {
+    const response = parseJsonlLine(line)?.response as Record<string, unknown> | undefined;
+    const requestId = typeof response?.request_id === "string" ? response.request_id : null;
+    if (!response || requestId === null) return;
+    const resolve = this.controlRequests.get(requestId);
+    this.controlRequests.delete(requestId);
+    resolve?.(response);
+  }
+
+  private control(request: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const requestId = `pupitre-${++this.nextControlId}`;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.controlRequests.delete(requestId);
+        resolve({ subtype: "error", error: "le process Claude n'a pas répondu" });
+      }, REMOTE_CONTROL_TIMEOUT_MS);
+      timer.unref?.();
+      this.controlRequests.set(requestId, (response) => {
+        clearTimeout(timer);
+        resolve(response);
+      });
+      const written = this.write(JSON.stringify({ type: "control_request", request_id: requestId, request }));
+      if (!written) this.controlRequests.get(requestId)?.({ subtype: "error", error: "process Claude arrêté" });
+    });
+  }
+
+  setHost(host: AutonomousHost): void {
+    this.host = host;
+  }
+
+  /** Inscrit la session sur claude.ai ; idempotent tant que le process vit. */
+  enableRemote(hooks: RemoteControlHooks): Promise<RemoteControlState> {
+    this.remote = hooks;
+    if (this.idle) this.armIdle();
+    if (this.remoteState?.state === "connected") {
+      hooks.onState(this.remoteState);
+      return Promise.resolve(this.remoteState);
+    }
+    this.remoteRequest ??= this.control({ subtype: "remote_control", enabled: true }).then((response) => {
+      this.remoteRequest = null;
+      const url = (response.response as { session_url?: unknown } | undefined)?.session_url;
+      const state: RemoteControlState = response.subtype === "success" && typeof url === "string"
+        ? { state: "connected", url }
+        : { state: "error", error: String(response.error ?? "Remote Control refusé par Claude Code") };
+      if (this.closed) return { state: "offline" };
+      const hooks = this.remote;
+      // Suivi coupé pendant l'inscription : le CLI a reçu `enabled: false` après.
+      if (hooks === null) return { state: "offline" };
+      this.remoteState = state.state === "connected" ? state : null;
+      if (state.state === "error") {
+        this.remote = null;
+        if (this.idle) this.armIdle();
+      }
+      hooks?.onState(state);
+      return state;
+    });
+    return this.remoteRequest;
+  }
+
+  disableRemote(): void {
+    if (this.remote === null) return;
+    this.remote = null;
+    this.remoteState = null;
+    if (!this.closed) void this.control({ subtype: "remote_control", enabled: false });
+    if (this.idle) this.armIdle();
+  }
+
+  private notifyRemoteGone(): void {
+    const remote = this.remote;
+    this.remote = null;
+    this.remoteState = null;
+    remote?.onState({ state: "offline" });
+  }
+
   private openAutonomous(event: AppEvent): EmitFn | null {
     if (event.type === "session" || event.type === "rate-limit") return null;
-    const request = this.lastRequest;
+    const request = this.host;
     if (!request?.openAutonomousTurn || this.closed) return null;
     this.clearIdle();
     this.autonomous = request.openAutonomousTurn({
@@ -171,6 +282,7 @@ class ClaudeSession {
     autonomous?.({ type: "status", state: "error", error: detail });
     this.settle();
     this.clearIdle();
+    this.notifyRemoteGone();
     this.onGone(this);
   }
 
@@ -200,7 +312,7 @@ class ClaudeSession {
         return;
       }
       this.destroy();
-    }, idleMs());
+    }, this.remote === null ? idleMs() : remoteIdleMs());
     timer.unref?.();
     this.idleTimer = timer;
   }
@@ -219,6 +331,7 @@ class ClaudeSession {
     const autonomous = this.autonomous;
     this.autonomous = null;
     autonomous?.({ type: "status", state: "error", error: "process Claude arrêté" });
+    this.notifyRemoteGone();
     killGroup(this.child, "SIGTERM");
     const forceKill = setTimeout(() => killGroup(this.child, "SIGKILL"), 3_000);
     forceKill.unref?.();
@@ -228,7 +341,7 @@ class ClaudeSession {
   run(request: ClaudeTurnRequest): Promise<void> {
     return new Promise((resolve) => {
       this.clearIdle();
-      this.lastRequest = request;
+      this.host = request;
       const autonomous = this.autonomous;
       this.autonomous = null;
       autonomous?.({ type: "status", state: "done" });
@@ -328,6 +441,8 @@ class ClaudeSessionPool {
 
   async runTurn(request: ClaudeTurnRequest): Promise<void> {
     const session = this.acquire(request);
+    if (request.remoteControl) void session.enableRemote(request.remoteControl);
+    else session.disableRemote();
     try {
       await session.run(request);
     } finally {
@@ -350,7 +465,7 @@ class ClaudeSessionPool {
       return spare;
     }
 
-    const args = id === null ? request.args : [...request.args, "-r", id];
+    const args = [...request.args, ...(id === null ? [] : ["-r", id]), ...nameArgs(request.name)];
     const child = spawnGroup(request.bin, args, {
       cwd: request.cwd,
       stdio: ["pipe", "pipe", "pipe"],
@@ -358,6 +473,29 @@ class ClaudeSessionPool {
     const session = new ClaudeSession(shape, child, (gone) => this.forget(gone));
     this.pendingId.add(session);
     return session;
+  }
+
+  /**
+   * Rend la conversation joignable depuis claude.ai sans attendre de tour :
+   * reprend son process s'il vit, sinon en relance un avec `-r`.
+   */
+  enableRemoteControl(request: RemoteControlRequest): Promise<RemoteControlState> {
+    let session = this.byCliSession.get(request.cliSessionId);
+    if (!session?.alive) {
+      const child = spawnGroup(request.bin, [...request.args, "-r", request.cliSessionId, ...nameArgs(request.name)], {
+        cwd: request.cwd,
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      session = new ClaudeSession(shapeOf(request), child, (gone) => this.forget(gone));
+      session.cliSessionId = request.cliSessionId;
+      session.setHost(request);
+      this.byCliSession.set(request.cliSessionId, session);
+    }
+    return session.enableRemote(request.hooks);
+  }
+
+  disableRemoteControl(cliSessionId: string): void {
+    this.byCliSession.get(cliSessionId)?.disableRemote();
   }
 
   private index(session: ClaudeSession): void {
