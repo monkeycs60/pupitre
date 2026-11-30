@@ -47,10 +47,10 @@ test("une décision remontée arrive recommandée et notée", () => {
   expect(preamble).toContain("marquée ★");
 });
 
-test("la consigne précède la demande utilisateur", () => {
+test("la consigne suit la demande utilisateur, qui reste en tête du message", () => {
   const prompt = withActionFormat("corrige le bug", DEFAULT_ACTION_FORMAT);
-  expect(prompt.endsWith("\n\ncorrige le bug")).toBe(true);
-  expect(prompt.startsWith("[Format de réponse — Pupitre]")).toBe(true);
+  expect(prompt.startsWith("corrige le bug\n\n[Format de réponse — Pupitre]\n")).toBe(true);
+  expect(prompt.endsWith("jamais par son nom seul : Pupitre en fait un lien qui l'ouvre dans VS Code.")).toBe(true);
 });
 
 test("désactivé, le prompt part intact", () => {
@@ -78,7 +78,6 @@ test("le rappel de longueur s'envoie seul quand les blocs d'actions sont coupés
     "corrige le bug",
     actionFormat({ enabled: false, lengthReminder: true }),
   );
-  expect(prompt.startsWith("[Format de réponse — Pupitre]\nLongueur : le corps de la réponse, hors tableaux et code")).toBe(true);
+  expect(prompt.startsWith("corrige le bug\n\n[Format de réponse — Pupitre]\nLongueur : le corps de la réponse, hors tableaux et code")).toBe(true);
   expect(prompt).not.toContain("Termine par un bloc");
-  expect(prompt.endsWith("\n\ncorrige le bug")).toBe(true);
 });

@@ -122,9 +122,9 @@ function lengthLines(format: ActionFormat): string[] {
 }
 
 /**
- * Consigne ajoutée en tête de chaque tour, alors que le CLI garde déjà tout
+ * Consigne ajoutée à chaque tour, alors que le CLI garde déjà tout
  * l'historique : elle doit rester courte. Elle ne contient aucune ligne vide,
- * car la première ligne vide la sépare de la demande de l'utilisateur.
+ * car la seule ligne vide qui la précède la sépare de la demande de l'utilisateur.
  */
 export function actionFormatPreamble(format: ActionFormat): string {
   return [
@@ -134,8 +134,12 @@ export function actionFormatPreamble(format: ActionFormat): string {
   ].join("\n");
 }
 
-/** Préfixe la demande utilisateur ; renvoie le prompt tel quel si désactivé. */
+/**
+ * Suit la demande utilisateur : claude.ai et l'app mobile, qui affichent ce
+ * message, replient tout ce qui dépasse les premières lignes.
+ * Renvoie le prompt tel quel si désactivé.
+ */
 export function withActionFormat(prompt: string, format: ActionFormat): string {
   if (!format.enabled && !format.lengthReminder) return prompt;
-  return `${actionFormatPreamble(format)}\n\n${prompt}`;
+  return `${prompt}\n\n${actionFormatPreamble(format)}`;
 }
