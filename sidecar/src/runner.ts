@@ -369,14 +369,14 @@ export class ConversationRunner {
         return outcome;
       }
       const preamble = [requestedPreamble, workspacePreamble].filter(Boolean).join("\n\n");
-      const providerPrompt = (preamble
-        ? `${preamble}\n\n---\n\n`
-        : "")
-        + (this.skills?.augmentPrompt(toolPrompt, project.id, {
+      // La demande ouvre le message : claude.ai et l'app mobile Claude, qui
+      // l'affichent, replient tout ce qui dépasse ses premières lignes.
+      const providerPrompt = (this.skills?.augmentPrompt(toolPrompt, project.id, {
           cwd: conversationCwd(project, conv),
           projectPath: project.path,
         }) ?? toolPrompt)
-        + attachmentPrompt(attachments, this.media);
+        + attachmentPrompt(attachments, this.media)
+        + (preamble ? `\n\n---\n\n${preamble}` : "");
       const opts = {
         ...this.sessionOptions(conversationId, conv, project),
         prompt: withActionFormat(providerPrompt, this.actionFormat()),

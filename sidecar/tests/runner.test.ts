@@ -733,3 +733,33 @@ test("archiver une conversation suivie coupe le suivi et arrête son process", a
     claudeSessions.shutdown();
   }
 });
+
+test("la demande ouvre le message envoyé au CLI, avant le contexte et la consigne de format", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pupitre-ordre-"));
+  const received = join(dir, "stdin.jsonl");
+  const fake = join(dir, "fake-claude-stdin");
+  writeFileSync(fake, `#!/usr/bin/env bash
+printf '{"type":"system","subtype":"init","session_id":"S-ordre","model":"faux"}\\n'
+while IFS= read -r ligne; do
+  printf '%s\\n' "$ligne" >> "${received}"
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}\\n'
+  printf '{"type":"result","subtype":"success","result":"ok"}\\n'
+done
+`);
+  chmodSync(fake, 0o755);
+  process.env.PUPITRE_CLAUDE_BIN = fake;
+  const c = convs.create({ projectId, provider: "claude", model: "haiku", firstMessage: "x" });
+  try {
+    const outcome = await runner.runTurn(c.id, "Corrige le bouton", [], [], {
+      preamble: Promise.resolve("# Reprise du ticket TECH-1"),
+    });
+    expect(outcome.state).toBe("done");
+
+    const line = JSON.parse(readFileSync(received, "utf8").trim().split("\n")[0]!);
+    const text: string = line.message.content[0].text;
+    expect(text.startsWith("Corrige le bouton\n\n---\n\n# Reprise du ticket TECH-1")).toBe(true);
+    expect(text.indexOf("# Reprise du ticket TECH-1")).toBeLessThan(text.indexOf("[Format de réponse — Pupitre]"));
+  } finally {
+    claudeSessions.shutdown();
+  }
+});
