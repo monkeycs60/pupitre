@@ -446,7 +446,7 @@ function EventViewImpl({ block, live = false, onImageOpen, onImageLoad, turnFoot
           {/* Le caret de streaming est un ::after du dernier bloc rendu : il
               suit le texte au caractère près au lieu de flotter dessous. */}
           <div className={`message-bubble assistant-message${block.streaming ? ' is-streaming' : ''}`}>
-            <Markdown scope={block.id} onImageOpen={onImageOpen} onImageLoad={onImageLoad}>{block.text}</Markdown>
+            <Markdown scope={block.id} onImageOpen={onImageOpen} onImageLoad={onImageLoad} streaming={block.streaming === true}>{block.text}</Markdown>
             {block.streaming ? null : <CitedFilesAction text={block.text} />}
           </div>
         </article>

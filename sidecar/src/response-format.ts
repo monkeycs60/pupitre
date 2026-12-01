@@ -103,6 +103,13 @@ function actionLines(format: ActionFormat): string[] {
     "affiché inline et recensé parmi les pièces jointes. Publie de la même façon tout",
     "fichier livré (PDF, CSV, XLSX, DOCX, Markdown, texte ou JSON). Un simple lien local ne constitue pas une livraison.",
     "Garde le Markdown pour une réponse courte.",
+    "Quand un choix mérite plus qu'une ligne (options décrites, plusieurs réponses possibles), que tu",
+    "présentes plusieurs propositions à trier ou des chiffres, insère un bloc ```pupitre-ui contenant",
+    "un objet JSON, rendu en composant natif : choice {question, multiple, options[{label, detail,",
+    "recommended, score}]}, swipe {title, cards[{title, body, tags}]} à garder ou écarter, chart {kind",
+    "bar|hbar|line|area|donut, title, unit, labels, series[{name, values}]}, stats {items[{label, value,",
+    "delta, tone good|bad}]}, cards {items[{title, body, tags}]}. La réponse de l'utilisateur revient",
+    "dans son message suivant ; les décisions de fin de réponse restent dans le bloc d'actions.",
     "Cite un fichier par son chemin depuis la racine de son dépôt (`lib/auth.js:132`),",
     "jamais par son nom seul : Pupitre en fait un lien qui l'ouvre dans VS Code.",
   ];

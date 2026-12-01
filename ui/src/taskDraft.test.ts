@@ -57,3 +57,45 @@ describe('withTaskActions', () => {
     )
   })
 })
+
+describe('réponses aux composants', () => {
+  const choice: TaskAction = { scope: 'm', index: 9_001, label: 'Choix « Base » : PostgreSQL', kind: 'ui' }
+  const todo: TaskAction = { scope: 'm', index: 1, label: 'Relancer les tests', kind: 'do-this' }
+
+  test('placent les réponses avant les actions, sous leur propre en-tête', () => {
+    expect(withTaskActions('Go', [todo, choice])).toBe([
+      'Go',
+      '',
+      'Ma réponse au composant :',
+      '1) Choix « Base » : PostgreSQL',
+      '',
+      "Exécute l'action 1 du bloc DO THIS :",
+      '1) Relancer les tests',
+    ].join('\n'))
+  })
+
+  test('une nouvelle réponse au même composant remplace l’ancienne à sa place', () => {
+    const other: TaskAction = { scope: 'm', index: 9_002, label: 'Tri « Pistes » : gardées — A ; écartées — B', kind: 'ui' }
+    const changed = { ...choice, label: 'Choix « Base » : SQLite' }
+    const selection = toggleAction([choice, other], changed, true)
+
+    expect(selection).toEqual([changed, other])
+    const draft = withTaskActions('', [choice, other])
+    expect(withTaskActions(draft, selection)).toBe([
+      'Mes réponses aux composants :',
+      '1) Choix « Base » : SQLite',
+      '2) Tri « Pistes » : gardées — A ; écartées — B',
+    ].join('\n'))
+  })
+
+  test('gardent la note écrite après une réponse inchangée', () => {
+    const draft = `${withTaskActions('', [choice])} car déjà en prod`
+    expect(withTaskActions(draft, [choice, todo])).toBe([
+      'Ma réponse au composant :',
+      '1) Choix « Base » : PostgreSQL car déjà en prod',
+      '',
+      "Exécute l'action 1 du bloc DO THIS :",
+      '1) Relancer les tests',
+    ].join('\n'))
+  })
+})

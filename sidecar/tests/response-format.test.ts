@@ -81,3 +81,10 @@ test("le rappel de longueur s'envoie seul quand les blocs d'actions sont coupés
   expect(prompt.startsWith("corrige le bug\n\n[Format de réponse — Pupitre]\nLongueur : le corps de la réponse, hors tableaux et code")).toBe(true);
   expect(prompt).not.toContain("Termine par un bloc");
 });
+
+test("les composants Pupitre UI sont proposés à chaque tour sans ligne vide", () => {
+  const preamble = actionFormatPreamble(actionFormat(undefined));
+  expect(preamble).toContain("```pupitre-ui");
+  for (const type of ["choice", "swipe", "chart", "stats", "cards"]) expect(preamble).toContain(`${type} {`);
+  expect(preamble).not.toContain("\n\n");
+});

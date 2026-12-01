@@ -7,7 +7,9 @@ import type { SectionKind, TaskAction } from './taskToggle'
  * qu'on lui demande de les traiter.
  */
 
-const HEADERS: Record<SectionKind, { one: string; many: string; block: string }> = {
+type ActionKind = Exclude<SectionKind, 'ui'>
+
+const HEADERS: Record<ActionKind, { one: string; many: string; block: string }> = {
   'do-this': {
     one: "Exécute l'action",
     many: 'Exécute les actions',
@@ -20,14 +22,18 @@ const HEADERS: Record<SectionKind, { one: string; many: string; block: string }>
   },
 }
 
+const UI_HEADERS = { one: 'Ma réponse au composant :', many: 'Mes réponses aux composants :' }
+
 /** Ordre d'apparition des blocs composés, indépendant de l'ordre des clics. */
-const SECTION_ORDER: SectionKind[] = ['do-this', 'follow-up']
+const SECTION_ORDER: SectionKind[] = ['ui', 'do-this', 'follow-up']
 
 const HEADER_PATTERN =
   '(?:Exécute l(?:\'action|es actions)|(?:Explore|Réalise) l(?:a piste|es pistes)) [\\d,\\s]*\\d(?: et \\d+)? du bloc (DO THIS|FOLLOW-UP) :'
+const UI_HEADER_PATTERN = '(?:Ma réponse au composant|Mes réponses aux composants) :'
 
-const BLOCK_START = new RegExp(`(^|\\n)${HEADER_PATTERN}`, 'u')
+const BLOCK_START = new RegExp(`(^|\\n)(?:${HEADER_PATTERN}|${UI_HEADER_PATTERN})`, 'u')
 const HEADER_LINE = new RegExp(`^${HEADER_PATTERN}`, 'u')
+const UI_HEADER_LINE = new RegExp(`^${UI_HEADER_PATTERN}\\s*$`, 'u')
 const ITEM_LINE = /^(\d+)\) (.*)$/u
 
 const KIND_BY_BLOCK: Record<string, SectionKind> = {
@@ -54,6 +60,11 @@ function splitDraft(message: string, actions: TaskAction[]): SplitDraft {
   let current: TaskAction | null = null
   const lines = new Map<TaskAction, string[]>()
   for (const line of message.slice(cut).split('\n')) {
+    if (UI_HEADER_LINE.test(line)) {
+      kind = 'ui'
+      current = null
+      continue
+    }
     const header = line.match(HEADER_LINE)
     if (header) {
       kind = KIND_BY_BLOCK[header[1]]
@@ -79,6 +90,11 @@ function claimAction(
   index: number,
   text: string,
 ): TaskAction | null {
+  if (kind === 'ui') {
+    return actions.find((action) => (
+      action.kind === 'ui' && !claimed.has(action) && text.startsWith(action.label.trim())
+    )) ?? null
+  }
   const free = actions.filter(
     (action) => action.kind === kind && action.index === index && !claimed.has(action),
   )
@@ -95,8 +111,14 @@ function composeSection(
   actions: TaskAction[],
   bodies: Map<TaskAction, string>,
 ): string | null {
+  if (actions.length === 0) return null
+  if (kind === 'ui') {
+    return [
+      actions.length === 1 ? UI_HEADERS.one : UI_HEADERS.many,
+      ...actions.map((action, position) => `${position + 1}) ${bodies.get(action) || action.label.trim()}`),
+    ].join('\n')
+  }
   const sorted = [...actions].sort((left, right) => left.index - right.index)
-  if (sorted.length === 0) return null
   const header = HEADERS[kind]
   const verb = sorted.length === 1 ? header.one : header.many
   return [
@@ -132,12 +154,13 @@ export function toggleAction(
   action: TaskAction,
   checked: boolean,
 ): TaskAction[] {
-  const others = actions.filter(
-    (current) => !(
-      current.scope === action.scope
-      && current.index === action.index
-      && current.kind === action.kind
-    ),
+  const same = (current: TaskAction) => (
+    current.scope === action.scope
+    && current.index === action.index
+    && current.kind === action.kind
   )
-  return checked ? [...others, action] : others
+  if (!checked) return actions.filter((current) => !same(current))
+  return actions.some(same)
+    ? actions.map((current) => (same(current) ? action : current))
+    : [...actions, action]
 }

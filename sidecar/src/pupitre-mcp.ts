@@ -5,6 +5,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { defaultPort, readInstance } from "./instance";
+import { PUPITRE_UI_CATALOG } from "./pupitre-ui-catalog";
 
 function numberFromEnv(key: string, fallback: number): number {
   const value = Number(process.env[key]);
@@ -100,7 +101,7 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
   const baseUrl = () => context ? `http://127.0.0.1:${context.port}` : envBaseUrl();
   const server = new McpServer(
     { name: "pupitre", version: "0.1.0" },
-    { instructions: "Publie les documents et les passages de code expliqués comme artefacts natifs de la conversation." },
+    { instructions: `Publie les documents et les passages de code expliqués comme artefacts natifs de la conversation.\n\n${PUPITRE_UI_CATALOG}` },
   );
   const inputSchema = {
     path: z.string().describe("Chemin absolu du fichier à publier."),

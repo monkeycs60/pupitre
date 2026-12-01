@@ -1,7 +1,7 @@
 import { createContext } from 'react'
 
-/** Les deux blocs actionnables d'une réponse. */
-export type SectionKind = 'do-this' | 'follow-up'
+/** Les deux blocs actionnables d'une réponse, et les réponses aux composants Pupitre UI. */
+export type SectionKind = 'do-this' | 'follow-up' | 'ui'
 
 /** Une ligne cochable, identifiée par sa section et son numéro affiché. */
 export interface TaskAction {

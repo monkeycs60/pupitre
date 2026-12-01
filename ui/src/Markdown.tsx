@@ -9,6 +9,8 @@ import type { ActionFormat } from './actionHeadings'
 import { mediaUrl } from './transport'
 import { ExternalLink, LocalFileLink, localFilePath } from './externalLink'
 import { FileCitation } from './FileCitation'
+import PupitreUi from './PupitreUi'
+import { PUPITRE_UI_LANGUAGE } from './pupitreUiSpec'
 
 /** GFM : tableaux, listes de tâches, barré, autolinks. */
 const REMARK_PLUGINS = [remarkGfm]
@@ -36,6 +38,7 @@ const TASK_CONTEXT = createContext<TaskContextValue | null>(null)
 /** Rang de l'élément dans sa liste, fourni par NumberedList. */
 const TASK_INDEX = createContext(1)
 const SECTIONS = createContext<SectionRange[]>([])
+const STREAMING = createContext(false)
 
 function hash(text: string): string {
   let value = 2_166_136_261
@@ -306,6 +309,10 @@ function fencedSource(node: any, language: string): string | null {
 
 const mermaidSource = (node: any) => fencedSource(node, 'mermaid')
 
+function PupitreUiFence({ source }: { source: string }) {
+  return <PupitreUi source={source} scope={useContext(MARKDOWN_SCOPE)} streaming={useContext(STREAMING)} />
+}
+
 /** Bloc ```commit d'une tâche : le message que la file reprend pour le commit. */
 function CommitBlock({ message }: { message: string }) {
   const format = useContext(ActionFormatContext)
@@ -418,6 +425,8 @@ const COMPONENTS = {
   pre: ({ node, children, ...props }: any) => {
     const chart = mermaidSource(node)
     if (chart !== null) return <Mermaid chart={chart} />
+    const ui = fencedSource(node, PUPITRE_UI_LANGUAGE)
+    if (ui !== null) return <PupitreUiFence source={ui} />
     const commit = fencedSource(node, 'commit')
     if (commit !== null) return <CommitBlock message={commit} />
     return <INSIDE_PRE.Provider value><CopyablePre node={node} {...props}>{children}</CopyablePre></INSIDE_PRE.Provider>
@@ -433,11 +442,14 @@ function MarkdownImpl({
   scope,
   onImageOpen,
   onImageLoad,
+  streaming = false,
 }: {
   children: string
   scope?: string
   onImageOpen?: (src: string, alt: string) => void
   onImageLoad?: () => void
+  /** Réponse encore en cours d'écriture : un bloc incomplet n'est pas une erreur. */
+  streaming?: boolean
 }) {
   const format = useContext(ActionFormatContext)
   const { source, sections } = useMemo(
@@ -450,9 +462,11 @@ function MarkdownImpl({
     <MARKDOWN_SCOPE.Provider value={scope ?? hash(source)}>
       <MARKDOWN_IMAGE_CONTEXT.Provider value={{ onOpen: onImageOpen, onLoad: onImageLoad }}>
         <SECTIONS.Provider value={sections}>
-          <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={COMPONENTS}>
-            {source}
-          </ReactMarkdown>
+          <STREAMING.Provider value={streaming}>
+            <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={COMPONENTS}>
+              {source}
+            </ReactMarkdown>
+          </STREAMING.Provider>
         </SECTIONS.Provider>
       </MARKDOWN_IMAGE_CONTEXT.Provider>
     </MARKDOWN_SCOPE.Provider>
