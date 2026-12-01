@@ -1,6 +1,6 @@
 const CAPTURE_WORKLET = `
 class Capture extends AudioWorkletProcessor {
-  constructor() { super(); this.ratio = sampleRate / 16000; this.phase = 0; this.sum = 0; this.count = 0; this.out = [] }
+  constructor(options) { super(); this.ratio = sampleRate / options.processorOptions.rate; this.phase = 0; this.sum = 0; this.count = 0; this.out = [] }
   process(inputs) {
     const channel = inputs[0] && inputs[0][0]
     if (!channel) return true
@@ -35,16 +35,16 @@ export function base64ToInt16(data: string): Int16Array {
   const binary = atob(data)
   const bytes = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-  return new Int16Array(bytes.buffer)
+  return new Int16Array(bytes.buffer, 0, bytes.length >> 1)
 }
 
-export async function startPcm16Capture(stream: MediaStream, onChunk: (pcm: ArrayBuffer) => void) {
+export async function startPcm16Capture(stream: MediaStream, rate: number, onChunk: (pcm: ArrayBuffer) => void) {
   const context = new AudioContext()
   const url = URL.createObjectURL(new Blob([CAPTURE_WORKLET], { type: 'application/javascript' }))
   await context.audioWorklet.addModule(url)
   URL.revokeObjectURL(url)
   const source = context.createMediaStreamSource(stream)
-  const node = new AudioWorkletNode(context, 'pupitre-pcm16-capture')
+  const node = new AudioWorkletNode(context, 'pupitre-pcm16-capture', { processorOptions: { rate } })
   node.port.onmessage = (event: MessageEvent<ArrayBuffer>) => onChunk(event.data)
   source.connect(node)
   return () => {
@@ -56,12 +56,18 @@ export async function startPcm16Capture(stream: MediaStream, onChunk: (pcm: Arra
 }
 
 export class Pcm16Player {
-  private context = new AudioContext({ sampleRate: 24000 })
+  private context = new AudioContext()
   private sources = new Set<AudioBufferSourceNode>()
   private playhead = 0
+  private rate: number
+
+  constructor(rate: number) {
+    this.rate = rate
+  }
 
   play(pcm: Int16Array) {
-    const buffer = this.context.createBuffer(1, pcm.length, 24000)
+    if (pcm.length === 0) return
+    const buffer = this.context.createBuffer(1, pcm.length, this.rate)
     const channel = buffer.getChannelData(0)
     for (let i = 0; i < pcm.length; i++) channel[i] = pcm[i] / 0x8000
     const source = this.context.createBufferSource()

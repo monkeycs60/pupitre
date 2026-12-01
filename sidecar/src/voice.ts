@@ -65,6 +65,69 @@ export interface VoiceServiceDeps {
   geminiKey: () => string | null;
   fetch?: typeof fetch;
   now?: () => number;
+  connectUpstream?: (url: string, headers: Record<string, string>) => WebSocket;
+}
+
+export interface VoiceClientSocket {
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+}
+
+const GPT_LIVE_SOCKET_URL = "wss://api.openai.com/v1/live/sessions";
+// Le typage DOM masque la surcharge de Bun qui accepte des en-têtes HTTP.
+const BunWebSocket = WebSocket as unknown as new (url: string, options: Bun.WebSocketOptions) => WebSocket;
+export const GPT_LIVE_SOCKET_RATE = 24_000;
+
+export class GptLiveRelay {
+  private upstream: WebSocket | null = null;
+  private pending: string[] = [];
+  private closed = false;
+
+  constructor(
+    private key: string,
+    private scenario: VoiceScenarioId,
+    private connect: (url: string, headers: Record<string, string>) => WebSocket,
+  ) {}
+
+  attach(client: VoiceClientSocket): void {
+    const upstream = this.connect(GPT_LIVE_SOCKET_URL, { authorization: `Bearer ${this.key}` });
+    this.upstream = upstream;
+    upstream.addEventListener("open", () => {
+      upstream.send(JSON.stringify({
+        type: "session.start",
+        event_id: "pupitre_start",
+        session: {
+          model: VOICE_ENGINES["gpt-live"].model,
+          instructions: voiceInstructions(this.scenario),
+          audio: { format: { type: "audio/pcm", rate: GPT_LIVE_SOCKET_RATE } },
+          delegation: { type: "client" },
+        },
+      }));
+      for (const message of this.pending) upstream.send(message);
+      this.pending = [];
+    });
+    upstream.addEventListener("message", (event) => {
+      if (!this.closed) client.send(String(event.data));
+    });
+    upstream.addEventListener("error", () => {
+      if (!this.closed) client.send(JSON.stringify({ type: "error", error: { message: "connexion GPT-Live perdue" } }));
+    });
+    upstream.addEventListener("close", (event) => {
+      if (this.closed) return;
+      this.closed = true;
+      client.close(1000, event.reason.slice(0, 120));
+    });
+  }
+
+  fromClient(message: string): void {
+    if (this.upstream?.readyState === WebSocket.OPEN) this.upstream.send(message);
+    else if (!this.closed) this.pending.push(message);
+  }
+
+  detach(): void {
+    this.closed = true;
+    this.upstream?.close(1000);
+  }
 }
 
 class VoiceError extends Error {
@@ -90,6 +153,14 @@ export class VoiceService {
       if (error instanceof VoiceError) return Response.json({ error: error.message }, { status: error.status });
       throw error;
     }
+  }
+
+  openRelay(scenario: unknown): GptLiveRelay | { status: number; error: string } {
+    const key = this.deps.openAiKey();
+    if (!key) return { status: 503, error: "clé OpenAI absente des réglages" };
+    const connect = this.deps.connectUpstream
+      ?? ((url: string, headers: Record<string, string>) => new BunWebSocket(url, { headers }));
+    return new GptLiveRelay(key, isVoiceScenario(scenario) ? scenario : "orchestration", connect);
   }
 
   private get fetch(): typeof fetch {

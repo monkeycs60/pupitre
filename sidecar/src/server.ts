@@ -137,7 +137,7 @@ import {
 import type { McpHub } from "./mcp-hub";
 import { UI_EVENT_RETENTION_DAYS, validUiEvents, type UiEventStore } from "./stores/ui-events";
 import type { JarvisService } from "./jarvis";
-import type { VoiceService } from "./voice";
+import { GptLiveRelay, type VoiceService } from "./voice";
 import { refreshProjectPointers } from "./project-pointers";
 
 type EventListener = (conversationId: string, event: StoredEvent) => void;
@@ -363,7 +363,8 @@ type WebSocketData =
   | { channel: "quotas" }
   | { channel: "fleet" }
   | { channel: "tickets"; projectId: string }
-  | { channel: "navigation" };
+  | { channel: "navigation" }
+  | { channel: "voice"; relay: GptLiveRelay };
 
 const EFFORTS_BY_PROVIDER = {
   claude: ["low", "medium", "high", "xhigh", "max"],
@@ -4501,6 +4502,13 @@ export function createServer(deps: ServerDeps) {
             if (server.upgrade(request, { data: { channel: "navigation" } })) return;
             throw new HttpError(400, "upgrade WebSocket refusé");
           }
+          if (channel === "voice") {
+            if (!deps.voice) throw new HttpError(404, "voix indisponible");
+            const relay = deps.voice.openRelay(url.searchParams.get("scenario"));
+            if (!(relay instanceof GptLiveRelay)) throw new HttpError(relay.status, relay.error);
+            if (server.upgrade(request, { data: { channel: "voice", relay } })) return;
+            throw new HttpError(400, "upgrade WebSocket refusé");
+          }
           if (channel !== null && channel !== "conversation") {
             throw new HttpError(400, "canal inconnu");
           }
@@ -4570,6 +4578,10 @@ export function createServer(deps: ServerDeps) {
           navigationSockets.add(socket);
           return;
         }
+        if (socket.data.channel === "voice") {
+          socket.data.relay.attach(socket);
+          return;
+        }
         const { conversationId } = socket.data;
         let subscribers = sockets.get(conversationId);
         if (!subscribers) {
@@ -4602,12 +4614,18 @@ export function createServer(deps: ServerDeps) {
           navigationSockets.delete(socket);
           return;
         }
+        if (socket.data.channel === "voice") {
+          socket.data.relay.detach();
+          return;
+        }
         const { conversationId } = socket.data;
         const subscribers = sockets.get(conversationId);
         subscribers?.delete(socket);
         if (subscribers?.size === 0) sockets.delete(conversationId);
       },
-      message() {},
+      message(socket, message) {
+        if (socket.data.channel === "voice") socket.data.relay.fromClient(String(message));
+      },
     },
   });
 }

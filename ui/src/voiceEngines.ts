@@ -1,4 +1,5 @@
 import { createVoiceSession } from './api'
+import { webSocketUrl } from './transport'
 import { base64ToInt16, bytesToBase64, Pcm16Player, startPcm16Capture } from './voicePcm'
 
 export type VoiceEngineId = 'gpt-live' | 'gemini-live'
@@ -36,6 +37,7 @@ export const createVoiceEngine: VoiceEngineFactory = (engine, scenario, emit) =>
   engine === 'gpt-live' ? createGptLiveEngine(scenario, emit) : createGeminiLiveEngine(scenario, emit)
 
 const GPT_LIVE_USD_PER_SECOND = 0.05 / 60
+const GPT_LIVE_RELAY_RATE = 24_000
 const UPDATE_MAX_CHARS = 1800
 
 function clip(text: string): string {
@@ -43,24 +45,20 @@ function clip(text: string): string {
 }
 
 function createGptLiveEngine(scenario: VoiceScenarioId, emit: (event: VoiceEngineEvent) => void): VoiceEngine {
-  let peer: RTCPeerConnection | null = null
-  let channel: RTCDataChannel | null = null
-  let microphone: MediaStream | null = null
-  let audio: HTMLAudioElement | null = null
+  let sendRaw: (data: string) => void = () => undefined
+  let isOpen = () => false
+  let cleanup = () => undefined as void
+  let player: Pcm16Player | null = null
   let counter = 0
   let onClosed: (() => void) | null = null
 
   function send(event: Record<string, unknown>) {
-    if (channel?.readyState === 'open') channel.send(JSON.stringify({ event_id: `pupitre_${++counter}`, ...event }))
+    if (isOpen()) sendRaw(JSON.stringify({ event_id: `pupitre_${++counter}`, ...event }))
   }
 
-  function cleanup() {
-    microphone?.getTracks().forEach((track) => track.stop())
-    peer?.close()
-    if (audio) audio.srcObject = null
-    peer = null
-    channel = null
-    microphone = null
+  function closedByTransport() {
+    cleanup()
+    emit({ type: 'closed' })
   }
 
   function handle(event: Record<string, unknown>) {
@@ -74,6 +72,10 @@ function createGptLiveEngine(scenario: VoiceScenarioId, emit: (event: VoiceEngin
       case 'session.output_transcript.delta':
         emit({ type: 'assistant-audio' })
         emit({ type: 'assistant-text', text: String(event.delta ?? '') })
+        return
+      case 'session.output_audio.delta':
+        emit({ type: 'assistant-audio' })
+        player?.play(base64ToInt16(String(event.delta ?? '')))
         return
       case 'session.delegation.created': {
         const delegation = event.delegation as { id: string; target?: string }
@@ -92,30 +94,68 @@ function createGptLiveEngine(scenario: VoiceScenarioId, emit: (event: VoiceEngin
     }
   }
 
+  async function startWebRtc() {
+    const peer = new RTCPeerConnection()
+    const audio = new Audio()
+    audio.autoplay = true
+    peer.addEventListener('track', (event) => {
+      audio.srcObject = new MediaStream([event.track])
+    })
+    const microphone = await navigator.mediaDevices.getUserMedia({ audio: true })
+    for (const track of microphone.getAudioTracks()) peer.addTrack(track, microphone)
+    const channel = peer.createDataChannel('oai-events')
+    sendRaw = (data) => channel.send(data)
+    isOpen = () => channel.readyState === 'open'
+    cleanup = () => {
+      microphone.getTracks().forEach((track) => track.stop())
+      peer.close()
+      audio.srcObject = null
+    }
+    channel.addEventListener('message', ({ data }) => handle(JSON.parse(String(data)) as Record<string, unknown>))
+    channel.addEventListener('close', closedByTransport)
+    await peer.setLocalDescription(await peer.createOffer())
+    await iceGathered(peer)
+    const offer = peer.localDescription?.sdp
+    if (!offer) throw new Error('Offre WebRTC manquante')
+    const grant = await createVoiceSession({ engine: 'gpt-live', scenario, sdp: offer })
+    if (grant.engine !== 'gpt-live') throw new Error('Réponse inattendue du sidecar')
+    await peer.setRemoteDescription({ type: 'answer', sdp: grant.sdp })
+  }
+
+  async function startRelay() {
+    const microphone = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+    })
+    player = new Pcm16Player(GPT_LIVE_RELAY_RATE)
+    const socket = new WebSocket(webSocketUrl(`/ws?channel=voice&scenario=${scenario}`))
+    let stopCapture: (() => void) | null = null
+    sendRaw = (data) => socket.send(data)
+    isOpen = () => socket.readyState === WebSocket.OPEN
+    cleanup = () => {
+      stopCapture?.()
+      microphone.getTracks().forEach((track) => track.stop())
+      player?.close()
+      player = null
+      if (socket.readyState === WebSocket.OPEN) socket.close(1000)
+    }
+    socket.addEventListener('message', ({ data }) => {
+      const event = JSON.parse(String(data)) as Record<string, unknown>
+      if (event.type === 'session.started' && !stopCapture) {
+        void startPcm16Capture(microphone, GPT_LIVE_RELAY_RATE, (pcm) => {
+          if (isOpen()) sendRaw(JSON.stringify({ type: 'session.input_audio.append', audio: bytesToBase64(pcm) }))
+        }).then((stop) => { stopCapture = stop })
+      }
+      handle(event)
+    })
+    socket.addEventListener('close', closedByTransport)
+    await new Promise<void>((resolve, reject) => {
+      socket.addEventListener('open', () => resolve(), { once: true })
+      socket.addEventListener('error', () => reject(new Error('Relais GPT-Live injoignable : vérifier la clé OpenAI dans les réglages')), { once: true })
+    })
+  }
+
   return {
-    async start() {
-      peer = new RTCPeerConnection()
-      audio = new Audio()
-      audio.autoplay = true
-      peer.addEventListener('track', (event) => {
-        if (audio) audio.srcObject = new MediaStream([event.track])
-      })
-      microphone = await navigator.mediaDevices.getUserMedia({ audio: true })
-      for (const track of microphone.getAudioTracks()) peer.addTrack(track, microphone)
-      channel = peer.createDataChannel('oai-events')
-      channel.addEventListener('message', ({ data }) => handle(JSON.parse(String(data)) as Record<string, unknown>))
-      channel.addEventListener('close', () => {
-        cleanup()
-        emit({ type: 'closed' })
-      })
-      await peer.setLocalDescription(await peer.createOffer())
-      await iceGathered(peer)
-      const offer = peer.localDescription?.sdp
-      if (!offer) throw new Error('Offre WebRTC manquante')
-      const grant = await createVoiceSession({ engine: 'gpt-live', scenario, sdp: offer })
-      if (grant.engine !== 'gpt-live') throw new Error('Réponse inattendue du sidecar')
-      await peer.setRemoteDescription({ type: 'answer', sdp: grant.sdp })
-    },
+    start: () => typeof RTCPeerConnection === 'function' ? startWebRtc() : startRelay(),
     update(delegationId, text, speak) {
       send({
         type: speak ? 'session.commentary.append' : 'session.thinking.append',
@@ -124,7 +164,7 @@ function createGptLiveEngine(scenario: VoiceScenarioId, emit: (event: VoiceEngin
       })
     },
     async stop() {
-      if (channel?.readyState !== 'open') {
+      if (!isOpen()) {
         cleanup()
         return
       }
@@ -213,7 +253,7 @@ function createGeminiLiveEngine(scenario: VoiceScenarioId, emit: (event: VoiceEn
     if (message.setupComplete !== undefined) {
       emit({ type: 'ready' })
       if (microphone) {
-        stopCapture = await startPcm16Capture(microphone, (pcm) =>
+        stopCapture = await startPcm16Capture(microphone, 16_000, (pcm) =>
           send({ realtimeInput: { audio: { data: bytesToBase64(pcm), mimeType: 'audio/pcm;rate=16000' } } }))
       }
     }
@@ -241,7 +281,7 @@ function createGeminiLiveEngine(scenario: VoiceScenarioId, emit: (event: VoiceEn
       microphone = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
       })
-      player = new Pcm16Player()
+      player = new Pcm16Player(24_000)
       const grant = await createVoiceSession({ engine: 'gemini-live', scenario })
       if (grant.engine !== 'gemini-live') throw new Error('Réponse inattendue du sidecar')
       socket = new WebSocket(`${GEMINI_ENDPOINT}?access_token=${encodeURIComponent(grant.token)}`)

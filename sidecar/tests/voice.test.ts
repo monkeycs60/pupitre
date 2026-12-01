@@ -97,3 +97,56 @@ test("signale le refus d'OpenAI avec son statut", async () => {
   expect(response?.status).toBe(502);
   expect(await response!.json()).toEqual({ error: "OpenAI refuse la session (429) : quota" });
 });
+
+class FakeUpstream extends EventTarget {
+  readyState: number = WebSocket.CONNECTING;
+  sent: string[] = [];
+  closedWith: number | null = null;
+  send(message: string) { this.sent.push(message); }
+  close(code: number) { this.closedWith = code; }
+  open() { this.readyState = WebSocket.OPEN; this.dispatchEvent(new Event("open")); }
+  receive(data: string) { this.dispatchEvent(new MessageEvent("message", { data })); }
+  end(reason: string) { this.dispatchEvent(Object.assign(new Event("close"), { reason })); }
+}
+
+test("relais GPT-Live : démarre la session avec la clé, garde les messages en attente et relaie les deux sens", () => {
+  const upstream = new FakeUpstream();
+  const connections: Array<{ url: string; headers: Record<string, string> }> = [];
+  const service = new VoiceService({
+    openAiKey: () => "sk-test",
+    geminiKey: () => null,
+    connectUpstream: (url, headers) => {
+      connections.push({ url, headers });
+      return upstream as unknown as WebSocket;
+    },
+  });
+  const relay = service.openRelay("films");
+  if (!("attach" in relay)) throw new Error("relais attendu");
+  const toClient: string[] = [];
+  let clientClosed: number | undefined;
+  relay.attach({ send: (data) => toClient.push(data), close: (code) => { clientClosed = code; } });
+
+  relay.fromClient('{"type":"session.input_audio.append","audio":"AAAA"}');
+  upstream.open();
+  upstream.receive('{"type":"session.started"}');
+  relay.fromClient('{"type":"session.close"}');
+  upstream.end("fin");
+
+  expect(connections).toEqual([{ url: "wss://api.openai.com/v1/live/sessions", headers: { authorization: "Bearer sk-test" } }]);
+  const start = JSON.parse(upstream.sent[0]!);
+  expect(start.type).toBe("session.start");
+  expect(start.session).toEqual({
+    model: "gpt-live-1.1",
+    instructions: voiceInstructions("films"),
+    audio: { format: { type: "audio/pcm", rate: 24000 } },
+    delegation: { type: "client" },
+  });
+  expect(upstream.sent.slice(1)).toEqual(['{"type":"session.input_audio.append","audio":"AAAA"}', '{"type":"session.close"}']);
+  expect(toClient).toEqual(['{"type":"session.started"}']);
+  expect(clientClosed).toBe(1000);
+});
+
+test("relais GPT-Live : refusé sans clé OpenAI", () => {
+  const service = new VoiceService({ openAiKey: () => null, geminiKey: () => null });
+  expect(service.openRelay("films")).toEqual({ status: 503, error: "clé OpenAI absente des réglages" });
+});

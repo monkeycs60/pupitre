@@ -643,7 +643,7 @@ fn build_main_window(app: &tauri::AppHandle) -> Result<(), tauri::Error> {
         "window.__PUPITRE__ = {{ instance: {:?}, port: {} }};",
         instance.name, instance.port
     );
-    tauri::WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, tauri::WebviewUrl::default())
+    let window = tauri::WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, tauri::WebviewUrl::default())
         .title(title)
         .inner_size(1280.0, 800.0)
         .min_inner_size(960.0, 600.0)
@@ -664,7 +664,42 @@ fn build_main_window(app: &tauri::AppHandle) -> Result<(), tauri::Error> {
             false
         })
         .build()?;
+    #[cfg(target_os = "linux")]
+    allow_microphone(&window);
+    #[cfg(not(target_os = "linux"))]
+    let _ = window;
     Ok(())
+}
+
+/// WebKitGTK refuse `getUserMedia` tant que l'application ne répond pas
+/// elle-même à sa demande de permission.
+#[cfg(target_os = "linux")]
+fn allow_microphone(window: &tauri::WebviewWindow) {
+    let result = window.with_webview(|platform| {
+        use gtk::prelude::Cast;
+        use webkit2gtk::{
+            PermissionRequestExt, SettingsExt, UserMediaPermissionRequest, UserMediaPermissionRequestExt,
+            WebViewExt,
+        };
+        let webview = platform.inner();
+        if let Some(settings) = WebViewExt::settings(&webview) {
+            settings.set_enable_media_stream(true);
+        }
+        webview.connect_permission_request(|_, request| {
+            let Some(media) = request.downcast_ref::<UserMediaPermissionRequest>() else {
+                return false;
+            };
+            if media.is_for_audio_device() && !media.is_for_video_device() {
+                request.allow();
+            } else {
+                request.deny();
+            }
+            true
+        });
+    });
+    if let Err(error) = result {
+        log::warn!("Micro indisponible dans la fenêtre principale : {error}");
+    }
 }
 
 /// Ouvre Claude Design dans la fenêtre principale, sur la zone de contenu, le
