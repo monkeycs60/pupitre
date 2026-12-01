@@ -1,0 +1,279 @@
+import { createVoiceSession } from './api'
+import { base64ToInt16, bytesToBase64, Pcm16Player, startPcm16Capture } from './voicePcm'
+
+export type VoiceEngineId = 'gpt-live' | 'gemini-live'
+export type VoiceScenarioId = 'films' | 'orchestration'
+
+export const VOICE_ENGINE_LABELS: Record<VoiceEngineId, string> = {
+  'gpt-live': 'GPT-Live-1.1',
+  'gemini-live': 'Gemini 3.8 Live',
+}
+
+export type VoiceEngineEvent =
+  | { type: 'ready' }
+  | { type: 'user-text'; text: string }
+  | { type: 'assistant-text'; text: string }
+  | { type: 'assistant-audio' }
+  | { type: 'delegation'; id: string; request: string | null }
+  | { type: 'cost'; usd: number }
+  | { type: 'closed' }
+  | { type: 'error'; message: string }
+
+export interface VoiceEngine {
+  start(): Promise<void>
+  /** `delegationId` null : information de session, rattachée à aucune demande. */
+  update(delegationId: string | null, text: string, speak: boolean): void
+  stop(): Promise<void>
+}
+
+export type VoiceEngineFactory = (
+  engine: VoiceEngineId,
+  scenario: VoiceScenarioId,
+  emit: (event: VoiceEngineEvent) => void,
+) => VoiceEngine
+
+export const createVoiceEngine: VoiceEngineFactory = (engine, scenario, emit) =>
+  engine === 'gpt-live' ? createGptLiveEngine(scenario, emit) : createGeminiLiveEngine(scenario, emit)
+
+const GPT_LIVE_USD_PER_SECOND = 0.05 / 60
+const UPDATE_MAX_CHARS = 1800
+
+function clip(text: string): string {
+  return text.length > UPDATE_MAX_CHARS ? `${text.slice(0, UPDATE_MAX_CHARS - 1)}…` : text
+}
+
+function createGptLiveEngine(scenario: VoiceScenarioId, emit: (event: VoiceEngineEvent) => void): VoiceEngine {
+  let peer: RTCPeerConnection | null = null
+  let channel: RTCDataChannel | null = null
+  let microphone: MediaStream | null = null
+  let audio: HTMLAudioElement | null = null
+  let counter = 0
+  let onClosed: (() => void) | null = null
+
+  function send(event: Record<string, unknown>) {
+    if (channel?.readyState === 'open') channel.send(JSON.stringify({ event_id: `pupitre_${++counter}`, ...event }))
+  }
+
+  function cleanup() {
+    microphone?.getTracks().forEach((track) => track.stop())
+    peer?.close()
+    if (audio) audio.srcObject = null
+    peer = null
+    channel = null
+    microphone = null
+  }
+
+  function handle(event: Record<string, unknown>) {
+    switch (event.type) {
+      case 'session.started':
+        emit({ type: 'ready' })
+        return
+      case 'session.input_transcript.delta':
+        emit({ type: 'user-text', text: String(event.delta ?? '') })
+        return
+      case 'session.output_transcript.delta':
+        emit({ type: 'assistant-audio' })
+        emit({ type: 'assistant-text', text: String(event.delta ?? '') })
+        return
+      case 'session.delegation.created': {
+        const delegation = event.delegation as { id: string; target?: string }
+        // GPT-Live n'envoie pas le texte de la demande : le contrôleur le reprend dans la transcription.
+        if (delegation.target !== 'responses') emit({ type: 'delegation', id: delegation.id, request: null })
+        return
+      }
+      case 'session.closed': {
+        const seconds = (event.usage as { seconds?: number } | undefined)?.seconds
+        if (typeof seconds === 'number') emit({ type: 'cost', usd: seconds * GPT_LIVE_USD_PER_SECOND })
+        onClosed?.()
+        return
+      }
+      case 'error':
+        emit({ type: 'error', message: (event.error as { message?: string } | undefined)?.message ?? 'Erreur GPT-Live' })
+    }
+  }
+
+  return {
+    async start() {
+      peer = new RTCPeerConnection()
+      audio = new Audio()
+      audio.autoplay = true
+      peer.addEventListener('track', (event) => {
+        if (audio) audio.srcObject = new MediaStream([event.track])
+      })
+      microphone = await navigator.mediaDevices.getUserMedia({ audio: true })
+      for (const track of microphone.getAudioTracks()) peer.addTrack(track, microphone)
+      channel = peer.createDataChannel('oai-events')
+      channel.addEventListener('message', ({ data }) => handle(JSON.parse(String(data)) as Record<string, unknown>))
+      channel.addEventListener('close', () => {
+        cleanup()
+        emit({ type: 'closed' })
+      })
+      await peer.setLocalDescription(await peer.createOffer())
+      await iceGathered(peer)
+      const offer = peer.localDescription?.sdp
+      if (!offer) throw new Error('Offre WebRTC manquante')
+      const grant = await createVoiceSession({ engine: 'gpt-live', scenario, sdp: offer })
+      if (grant.engine !== 'gpt-live') throw new Error('Réponse inattendue du sidecar')
+      await peer.setRemoteDescription({ type: 'answer', sdp: grant.sdp })
+    },
+    update(delegationId, text, speak) {
+      send({
+        type: speak ? 'session.commentary.append' : 'session.thinking.append',
+        delegation_id: delegationId,
+        content: clip(text),
+      })
+    },
+    async stop() {
+      if (channel?.readyState !== 'open') {
+        cleanup()
+        return
+      }
+      await new Promise<void>((resolve) => {
+        const timeout = window.setTimeout(resolve, 15_000)
+        onClosed = () => {
+          window.clearTimeout(timeout)
+          resolve()
+        }
+        send({ type: 'session.close' })
+      })
+      cleanup()
+    },
+  }
+}
+
+function iceGathered(peer: RTCPeerConnection): Promise<void> {
+  if (peer.iceGatheringState === 'complete') return Promise.resolve()
+  return new Promise((resolve, reject) => {
+    const timeout = window.setTimeout(() => reject(new Error('Négociation WebRTC trop longue')), 10_000)
+    peer.addEventListener('icegatheringstatechange', () => {
+      if (peer.iceGatheringState !== 'complete') return
+      window.clearTimeout(timeout)
+      resolve()
+    })
+  })
+}
+
+const GEMINI_ENDPOINT =
+  'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained'
+
+const GEMINI_USD_PER_TOKEN: Record<string, { input: number; output: number }> = {
+  AUDIO: { input: 3 / 1e6, output: 12 / 1e6 },
+  TEXT: { input: 0.75 / 1e6, output: 4.5 / 1e6 },
+}
+
+type GeminiTokenCount = { modality?: string; tokenCount?: number }
+export type GeminiUsage = {
+  promptTokensDetails?: GeminiTokenCount[]
+  responseTokensDetails?: GeminiTokenCount[]
+  thoughtsTokenCount?: number
+}
+
+export function geminiUsageCost(usage: GeminiUsage): number {
+  const price = (modality: string | undefined) => GEMINI_USD_PER_TOKEN[modality ?? 'TEXT'] ?? GEMINI_USD_PER_TOKEN.TEXT!
+  let usd = 0
+  for (const part of usage.promptTokensDetails ?? []) usd += (part.tokenCount ?? 0) * price(part.modality).input
+  for (const part of usage.responseTokensDetails ?? []) usd += (part.tokenCount ?? 0) * price(part.modality).output
+  return usd + (usage.thoughtsTokenCount ?? 0) * GEMINI_USD_PER_TOKEN.TEXT!.output
+}
+
+type GeminiMessage = {
+  setupComplete?: unknown
+  serverContent?: {
+    modelTurn?: { parts?: Array<{ inlineData?: { data: string } }> }
+    inputTranscription?: { text?: string }
+    outputTranscription?: { text?: string }
+    interrupted?: boolean
+  }
+  toolCall?: { functionCalls?: Array<{ id: string; name: string; args?: { demande?: string } }> }
+  usageMetadata?: GeminiUsage
+}
+
+function createGeminiLiveEngine(scenario: VoiceScenarioId, emit: (event: VoiceEngineEvent) => void): VoiceEngine {
+  let socket: WebSocket | null = null
+  let microphone: MediaStream | null = null
+  let stopCapture: (() => void) | null = null
+  let player: Pcm16Player | null = null
+  let usd = 0
+  const pendingCalls = new Map<string, string>()
+
+  function send(message: Record<string, unknown>) {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message))
+  }
+
+  function cleanup() {
+    stopCapture?.()
+    microphone?.getTracks().forEach((track) => track.stop())
+    player?.close()
+    stopCapture = null
+    microphone = null
+    player = null
+  }
+
+  async function handle(message: GeminiMessage) {
+    if (message.setupComplete !== undefined) {
+      emit({ type: 'ready' })
+      if (microphone) {
+        stopCapture = await startPcm16Capture(microphone, (pcm) =>
+          send({ realtimeInput: { audio: { data: bytesToBase64(pcm), mimeType: 'audio/pcm;rate=16000' } } }))
+      }
+    }
+    const content = message.serverContent
+    if (content?.interrupted) player?.flush()
+    for (const part of content?.modelTurn?.parts ?? []) {
+      if (!part.inlineData) continue
+      emit({ type: 'assistant-audio' })
+      player?.play(base64ToInt16(part.inlineData.data))
+    }
+    if (content?.inputTranscription?.text) emit({ type: 'user-text', text: content.inputTranscription.text })
+    if (content?.outputTranscription?.text) emit({ type: 'assistant-text', text: content.outputTranscription.text })
+    for (const call of message.toolCall?.functionCalls ?? []) {
+      pendingCalls.set(call.id, call.name)
+      emit({ type: 'delegation', id: call.id, request: call.args?.demande ?? null })
+    }
+    if (message.usageMetadata) {
+      usd += geminiUsageCost(message.usageMetadata)
+      emit({ type: 'cost', usd })
+    }
+  }
+
+  return {
+    async start() {
+      microphone = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+      })
+      player = new Pcm16Player()
+      const grant = await createVoiceSession({ engine: 'gemini-live', scenario })
+      if (grant.engine !== 'gemini-live') throw new Error('Réponse inattendue du sidecar')
+      socket = new WebSocket(`${GEMINI_ENDPOINT}?access_token=${encodeURIComponent(grant.token)}`)
+      socket.addEventListener('open', () => send({ setup: grant.setup }))
+      socket.addEventListener('message', (event) => {
+        const data = event.data as string | Blob
+        void (typeof data === 'string' ? Promise.resolve(data) : data.text())
+          .then((raw) => handle(JSON.parse(raw) as GeminiMessage))
+      })
+      socket.addEventListener('close', (event) => {
+        if (event.code !== 1000) emit({ type: 'error', message: event.reason || `Connexion Gemini fermée (${event.code})` })
+        cleanup()
+        emit({ type: 'closed' })
+      })
+    },
+    update(delegationId, text, speak) {
+      const name = delegationId ? pendingCalls.get(delegationId) : undefined
+      if (delegationId && name && speak) {
+        pendingCalls.delete(delegationId)
+        send({ toolResponse: { functionResponses: [{ id: delegationId, name, response: { result: clip(text), scheduling: 'WHEN_IDLE' } }] } })
+        return
+      }
+      send({
+        clientContent: {
+          turns: [{ role: 'user', parts: [{ text: `[Pupitre${speak ? ', à dire à Clément' : ''}] ${clip(text)}` }] }],
+          turnComplete: speak,
+        },
+      })
+    },
+    async stop() {
+      socket?.close(1000)
+      cleanup()
+    },
+  }
+}

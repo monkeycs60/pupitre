@@ -1,3 +1,4 @@
+import { Icon } from './Icon'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { track } from './analytics'
 import type {
@@ -876,6 +877,15 @@ export function Composer({
               <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path d="M9.5 4 5 8.5a2.1 2.1 0 0 0 3 3l4.5-4.5a3.5 3.5 0 0 0-5-5L3 6.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
+            </button>
+            <button
+              type="button"
+              className="composer-icon-button"
+              onClick={() => window.dispatchEvent(new CustomEvent('pupitre:open-voice'))}
+              title="Conversation vocale avec Jarvis"
+              aria-label="Conversation vocale"
+            >
+              <Icon name="mic" size={15} />
             </button>
             {conversationId !== null ? <QuickTodo conversationId={conversationId} /> : null}
             {composerModel && provider ? (

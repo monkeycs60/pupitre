@@ -137,6 +137,7 @@ import {
 import type { McpHub } from "./mcp-hub";
 import { UI_EVENT_RETENTION_DAYS, validUiEvents, type UiEventStore } from "./stores/ui-events";
 import type { JarvisService } from "./jarvis";
+import type { VoiceService } from "./voice";
 import { refreshProjectPointers } from "./project-pointers";
 
 type EventListener = (conversationId: string, event: StoredEvent) => void;
@@ -218,6 +219,7 @@ export interface ServerDeps {
   sharedFiles?: SharedFilesService;
   visualFeedback?: VisualFeedbackService;
   jarvis?: JarvisService;
+  voice?: VoiceService;
   runningApplications?: (contexts: ApplicationContext[]) => RunningApplication[];
   /**
    * Arrêt propre du sidecar, déclenché par `POST /api/shutdown` : c'est ce qui
@@ -1448,6 +1450,8 @@ export function createServer(deps: ServerDeps) {
 
         const jarvisResponse = await deps.jarvis?.handle(request, pathname);
         if (jarvisResponse) return new Response(jarvisResponse.body, {status: jarvisResponse.status, headers: {...TAURI_CORS_HEADERS, "content-type": "application/json"}});
+        const voiceResponse = await deps.voice?.handle(request, pathname);
+        if (voiceResponse) return new Response(voiceResponse.body, {status: voiceResponse.status, headers: {...TAURI_CORS_HEADERS, "content-type": "application/json"}});
 
         if (pathname === "/api/automatic-calls" && request.method === "GET") return json(deps.automaticCalls?.list() ?? []);
         const telegramResponse = await deps.telegram?.handle(request, pathname);
@@ -3083,7 +3087,7 @@ export function createServer(deps: ServerDeps) {
             }
             const currentTokens = deps.settings.get<Record<string, string>>(INTEGRATION_TOKENS_KEY) ?? {};
             for (const [name, value] of Object.entries(tokens as Record<string, unknown>)) {
-              if (name !== "clickup" && name !== "gitlab" && name !== "openai" && name !== "cerebras" && name !== "typesafe" && name !== GOOGLE_CALENDAR_TOKEN) {
+              if (name !== "clickup" && name !== "gitlab" && name !== "openai" && name !== "cerebras" && name !== "typesafe" && name !== "gemini" && name !== GOOGLE_CALENDAR_TOKEN) {
                 throw new HttpError(400, `token ${name} inconnu`);
               }
               if (value === null || value === "") {

@@ -79,6 +79,7 @@ import { ActivityJournal, ActivityReportService, ActivityStore, DEFAULT_ACTIVITY
 import { fleetSnapshot } from "./fleet";
 import { claudeJarvisPrewarm, jarvisGenerator, JarvisService } from "./jarvis";
 import { jevRouter } from "./jarvis-router";
+import { VoiceService } from "./voice";
 
 /** 128 + SIGTERM, la convention shell pour « terminé par un signal ». */
 const KILLED_EXIT_CODE = 143;
@@ -486,6 +487,16 @@ if (process.argv.includes("--pupitre-mcp")) {
     sharedFiles: new SharedFilesService(db, media, htmlDocuments),
     visualFeedback,
     jarvis,
+    voice: new VoiceService({
+      openAiKey: () => {
+        const tokens = settings.get<Record<string, string>>(INTEGRATION_TOKENS_KEY) ?? {};
+        return tokens.openai ?? process.env.OPENAI_API_KEY?.trim() ?? null;
+      },
+      geminiKey: () => {
+        const tokens = settings.get<Record<string, string>>(INTEGRATION_TOKENS_KEY) ?? {};
+        return tokens.gemini || process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_GEMINI_API_KEY?.trim() || null;
+      },
+    }),
   }), port);
   void problems.resume();
   if (backgroundJobsEnabled() || instance.name === "stable") quotaRefresher.start();

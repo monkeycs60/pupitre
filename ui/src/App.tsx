@@ -52,6 +52,7 @@ import { ProjectSettingsDialog } from './ProjectSettingsDialog'
 import { branchOfWorktree } from './conversationBranch'
 import { ConversationHeader } from './ConversationHeader'
 import { Jarvis } from './Jarvis'
+import { VoicePanel } from './VoicePanel'
 import type { JarvisActionContext } from './jarvisActions'
 import { LevelCard } from './LevelCard'
 import { useSentryLinks, useTicketLinks } from './ticketLinks'
@@ -193,6 +194,7 @@ function App() {
   }
   const viewedConversations = useViewedConversations()
   const [jarvisOpen, setJarvisOpen] = useState(false)
+  const [voiceOpen, setVoiceOpen] = useState(false)
   const [jarvisHighlight, setJarvisHighlight] = useState<{ conversationId: string; eventIds: number[] } | null>(null)
   const [projectSurface, setProjectSurface] = useState<{
     section: ProjectSection
@@ -311,6 +313,15 @@ function App() {
     }
     window.addEventListener('keydown', handleNavigationShortcut)
     return () => window.removeEventListener('keydown', handleNavigationShortcut)
+  }, [])
+
+  useEffect(() => {
+    function handleOpenVoice() {
+      track('voice.open')
+      setVoiceOpen(true)
+    }
+    window.addEventListener('pupitre:open-voice', handleOpenVoice)
+    return () => window.removeEventListener('pupitre:open-voice', handleOpenVoice)
   }, [])
 
   useEffect(() => {
@@ -1370,6 +1381,7 @@ function App() {
         conversationId={selectedConversation?.id ?? null}
         context={jarvisContext}
       />
+      <VoicePanel open={voiceOpen} onOpenChange={setVoiceOpen} projectId={selectedProject?.id ?? null} />
       <CommandPalette
         open={paletteOpen}
         onOpenChange={(open) => {

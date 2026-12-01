@@ -1060,7 +1060,7 @@ export function updateTicketInstruction(ticketId: string, instruction: string): 
   )
 }
 
-export type IntegrationTokenName = 'clickup' | 'gitlab' | 'openai' | 'cerebras' | 'typesafe' | 'googleCalendar'
+export type IntegrationTokenName = 'clickup' | 'gitlab' | 'openai' | 'cerebras' | 'typesafe' | 'gemini' | 'googleCalendar'
 
 export function updateIntegrationTokens(
   tokens: Partial<Record<IntegrationTokenName, string | null>>,
@@ -1580,6 +1580,18 @@ export function setProjectTrunk(projectId: string, branch: string | null): Promi
 
 export function launchRequest<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   return fetchJson(path, { method, ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) })
+}
+
+export type VoiceSessionGrant =
+  | { engine: 'gpt-live'; model: string; sessionId: string; sdp: string }
+  | { engine: 'gemini-live'; model: string; token: string; setup: Record<string, unknown> }
+
+export function createVoiceSession(input: {
+  engine: 'gpt-live' | 'gemini-live'
+  scenario: 'films' | 'orchestration'
+  sdp?: string
+}): Promise<VoiceSessionGrant> {
+  return fetchJson('/api/voice/session', jsonPost(input))
 }
 
 export function askJarvis(input: JarvisAskInput): Promise<{ jobId: string }> {

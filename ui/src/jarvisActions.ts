@@ -39,6 +39,22 @@ export interface JarvisActionContext {
   resolveTicketId: (projectId: string, ticketKey: string) => Promise<string | null>
 }
 
+/** Démarre une conversation avec la dernière configuration retenue pour ce projet. */
+export function startConversationInProject(projectId: string, prompt: string, ticketId: string | null = null) {
+  const remembered = readLaunchConfig(projectId)
+  return createConversation({
+    projectId,
+    ticketId,
+    presetId: remembered?.presetId ?? null,
+    provider: remembered?.provider ?? 'claude',
+    model: remembered?.model ?? PROVIDER_DEFAULTS.claude.model,
+    effort: remembered?.effort ?? PROVIDER_DEFAULTS.claude.effort,
+    speed: remembered?.speed,
+    permissionMode: remembered?.permissionMode ?? null,
+    message: prompt,
+  })
+}
+
 /** Exécute une action confirmée par l'utilisateur ; renvoie un compte rendu court. */
 export async function executeJarvisAction(
   action: JarvisAction,
@@ -59,19 +75,8 @@ export async function executeJarvisAction(
     case 'new-conversation': {
       const prompt = (edits.prompt ?? action.prompt).trim()
       if (prompt === '') throw new Error('Le premier message est vide.')
-      const remembered = readLaunchConfig(action.projectId)
       const ticketId = action.ticketKey ? await context.resolveTicketId(action.projectId, action.ticketKey) : null
-      const conversation = await createConversation({
-        projectId: action.projectId,
-        ticketId,
-        presetId: remembered?.presetId ?? null,
-        provider: remembered?.provider ?? 'claude',
-        model: remembered?.model ?? PROVIDER_DEFAULTS.claude.model,
-        effort: remembered?.effort ?? PROVIDER_DEFAULTS.claude.effort,
-        speed: remembered?.speed,
-        permissionMode: remembered?.permissionMode ?? null,
-        message: prompt,
-      })
+      const conversation = await startConversationInProject(action.projectId, prompt, ticketId)
       context.refreshConversations()
       await context.openConversation(action.projectId, conversation.id, [])
       return 'Conversation démarrée'

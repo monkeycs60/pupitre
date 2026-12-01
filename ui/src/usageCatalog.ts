@@ -43,6 +43,7 @@ const CATALOG = [
   { feature: 'jarvis.open', event: 'jarvis.open', label: 'Ouvrir Jarvis', area: 'Jarvis' },
   { feature: 'jarvis.ask', event: 'jarvis.ask', label: 'Question à Jarvis', area: 'Jarvis' },
   { feature: 'jarvis.action', event: 'jarvis.action', label: 'Action de Jarvis', area: 'Jarvis' },
+  { feature: 'voice.open', event: 'voice.open', label: 'Ouvrir la conversation vocale', area: 'Jarvis' },
   { feature: 'settings.text-size', event: 'settings.text-size', label: 'Taille du texte', area: 'Réglages' },
 ] as const satisfies readonly UsageFeature[]
 

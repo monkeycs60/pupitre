@@ -1,0 +1,340 @@
+/* --- Conversation vocale : panneau flottant ouvert depuis le composer --- */
+
+.voice-panel {
+  position: fixed;
+  z-index: 71;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  width: min(560px, calc(100vw - 24px));
+  max-height: min(82vh, 820px);
+  overflow: hidden;
+  background: var(--bg-overlay);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-overlay);
+}
+
+.voice-top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 10px 10px 10px 14px;
+  color: var(--accent-bright);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.voice-top strong {
+  color: var(--text-strong);
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.voice-status {
+  margin-left: auto;
+  padding: 2px 8px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  background: var(--neutral-soft);
+  border-radius: var(--r-full);
+}
+
+.voice-status.is-live {
+  color: var(--live);
+  background: var(--live-soft);
+}
+
+.voice-status.is-error {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.voice-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  color: var(--text-muted);
+  background: none;
+  border: 0;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+
+.voice-close:hover {
+  color: var(--text-strong);
+  background: var(--bg-hover);
+}
+
+.voice-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.voice-engines {
+  display: inline-flex;
+  padding: 2px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+}
+
+.voice-engines button,
+.voice-controls select {
+  height: 28px;
+  padding: 0 10px;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  background: none;
+  border: 0;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+
+.voice-engines button.is-active {
+  color: var(--text-strong);
+  background: var(--bg-active);
+}
+
+.voice-engines button:disabled,
+.voice-controls select:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.voice-controls select {
+  height: 32px;
+  color: var(--text);
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+}
+
+.voice-primary {
+  height: 32px;
+  margin-left: auto;
+  padding: 0 16px;
+  color: var(--on-accent);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  background: var(--accent);
+  border: 0;
+  border-radius: var(--r-md);
+  cursor: pointer;
+}
+
+.voice-primary:hover {
+  background: var(--accent-hover);
+}
+
+.voice-primary.is-stop {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.voice-engines button:focus-visible,
+.voice-controls select:focus-visible,
+.voice-primary:focus-visible,
+.voice-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.voice-error {
+  margin: 0;
+  padding: 8px 14px;
+  color: var(--danger);
+  font-size: var(--text-sm);
+  background: var(--danger-soft);
+}
+
+.voice-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  padding: 12px 14px 14px;
+  overflow-y: auto;
+}
+
+.voice-transcript {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 260px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.voice-empty {
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+}
+
+.voice-line {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.voice-line span {
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  line-height: 1.7;
+}
+
+.voice-line p {
+  margin: 0;
+  color: var(--text);
+  line-height: 1.5;
+}
+
+.voice-line.is-user p {
+  color: var(--text-strong);
+}
+
+.voice-section h3 {
+  margin: 0 0 6px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.voice-section ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.voice-task {
+  padding: 8px 10px;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+}
+
+.voice-task p {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.voice-task-request {
+  color: var(--text-strong);
+}
+
+.voice-task-answer {
+  margin-top: 4px !important;
+  color: var(--text);
+}
+
+.voice-task-answer.is-thinking {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+}
+
+.voice-task.is-error .voice-task-answer {
+  color: var(--danger);
+}
+
+.voice-task-action {
+  margin-top: 4px !important;
+  color: var(--ok);
+  font-size: var(--text-xs) !important;
+}
+
+.voice-agent {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.voice-agent strong {
+  color: var(--text-strong);
+  font-weight: 500;
+}
+
+.voice-agent span:last-child {
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.voice-agent-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  background: var(--text-faint);
+  border-radius: var(--r-full);
+}
+
+.voice-agent.is-running .voice-agent-dot {
+  background: var(--live);
+}
+
+.voice-agent.is-done .voice-agent-dot {
+  background: var(--ok);
+}
+
+.voice-runs {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-xs);
+}
+
+.voice-runs th,
+.voice-runs td {
+  padding: 5px 6px;
+  text-align: left;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.voice-runs th {
+  color: var(--text-faint);
+  font-weight: 500;
+}
+
+.voice-runs td {
+  color: var(--text);
+}
+
+.voice-figure {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (max-width: 700px) {
+  .voice-panel {
+    right: 8px;
+    bottom: 8px;
+    width: calc(100vw - 16px);
+    max-height: 86vh;
+  }
+
+  .voice-runs th:nth-child(2),
+  .voice-runs td:nth-child(2),
+  .voice-runs th:nth-child(4),
+  .voice-runs td:nth-child(4) {
+    display: none;
+  }
+}
