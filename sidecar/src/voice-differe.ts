@@ -1,9 +1,11 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { ConversationRunner } from "./runner";
 import { isSpeechVoice, SpeechError, type LocalSpeech } from "./speech";
 import type { ConversationStore } from "./stores/conversations";
 import type { Project } from "./stores/projects";
 
-export type DiffereScenario = "films" | "orchestration";
+export type DiffereScenario = "films" | "orchestration" | "portrait";
 
 const VOICE_MODEL = "sonnet-5.5";
 const VOICE_EFFORT = "low";
@@ -17,7 +19,7 @@ const SPOKEN_RULES = [
   "Réponds vite : pas de recherche longue ni de commande lente pendant l'appel.",
 ].join("\n");
 
-const SCENARIOS: Record<DiffereScenario, { title: string; brief: string; opening: string; closing: string }> = {
+const SCENARIOS: Record<Exclude<DiffereScenario, "portrait">, { title: string; brief: string; opening: string; closing: string }> = {
   films: {
     title: "Interview films à voix haute",
     brief: [
@@ -41,20 +43,73 @@ const SCENARIOS: Record<DiffereScenario, { title: string; brief: string; opening
 };
 
 export function isDiffereScenario(value: unknown): value is DiffereScenario {
-  return value === "films" || value === "orchestration";
+  return value === "films" || value === "orchestration" || value === "portrait";
 }
 
-export function openingPrompt(scenario: DiffereScenario, said: string): string {
-  const { title, brief, opening } = SCENARIOS[scenario];
+export interface Person {
+  slug: string;
+  name: string;
+  link: string;
+}
+
+export interface PortraitSubject extends Person {
+  fiche: string;
+}
+
+function portraitScript(person: PortraitSubject, date: Date) {
+  const path = `wiki/gens/${person.slug}.md`;
+  const day = date.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+  return {
+    title: `Portrait de ${person.name} à voix haute`,
+    brief: [
+      `Scénario : portrait d'un proche. Clément te parle de ${person.name}${person.link ? ` (${person.link})` : ""}, pour mieux connaître cette personne et lui faire de meilleurs cadeaux.`,
+      `Voici sa fiche actuelle, \`${path}\` :\n<fiche>\n${person.fiche.trim()}\n</fiche>`,
+      "Pose des questions sur ce que la fiche ne dit pas encore : ce qui compte pour cette personne en ce moment, ses goûts, ses projets, des souvenirs marquants, ses envies et des idées de cadeaux. Une question à la fois, puis relance sur la réponse.",
+      "Ne redemande pas ce que la fiche dit déjà, sauf pour vérifier qu'un fait daté est toujours vrai.",
+      "Ne modifie aucun fichier pendant l'appel, sauf si Clément le demande : un dernier message te fera tout ranger.",
+    ].join("\n"),
+    opening: `Commence : salue Clément en une phrase et pose ta première question sur ${person.name}.`,
+    closing: `Mets à jour \`${path}\` selon les règles des fiches personnes du CLAUDE.md de la Maison : État modifié sur place, Journal en ajout seul avec la date et la source « interview vocale du ${day} », Cadeaux pour les envies exprimées. Ne retiens que ce que Clément a dit ou confirmé.`,
+  };
+}
+
+function scriptOf(scenario: DiffereScenario, person: PortraitSubject | null, date: Date) {
+  if (scenario !== "portrait") return SCENARIOS[scenario];
+  if (!person) throw new VoiceTurnError(400, "choisir la personne du portrait");
+  return portraitScript(person, date);
+}
+
+export function openingPrompt(scenario: DiffereScenario, said: string, person: PortraitSubject | null = null, date = new Date()): string {
+  const { title, brief, opening } = scriptOf(scenario, person, date);
   const start = said ? `Première réplique de Clément : ${said}` : opening;
   return `${title}\n\n${SPOKEN_RULES}\n\n${brief}\n\n${start}`;
 }
 
-export function closingPrompt(scenario: DiffereScenario): string {
-  return `L'appel vocal est terminé. ${SCENARIOS[scenario].closing}\nCommit puis push, comme le demande le CLAUDE.md de la Maison. Cette réponse ne sera pas lue à voix haute.`;
+export function closingPrompt(scenario: DiffereScenario, person: PortraitSubject | null = null, date = new Date()): string {
+  return `L'appel vocal est terminé. ${scriptOf(scenario, person, date).closing}\nCommit puis push, comme le demande le CLAUDE.md de la Maison. Cette réponse ne sera pas lue à voix haute.`;
 }
 
-class VoiceTurnError extends Error {
+/** Les fiches de `wiki/gens`, les plus fournies d'abord : ce sont les proches. */
+export function listPeople(maisonPath: string): Person[] {
+  const dir = join(maisonPath, "wiki/gens");
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((file) => file.endsWith(".md") && file !== "README.md")
+    .map((file) => {
+      const text = readFileSync(join(dir, file), "utf8");
+      return { person: personOf(file.slice(0, -3), text), size: text.length };
+    })
+    .sort((a, b) => b.size - a.size)
+    .map(({ person }) => person);
+}
+
+function personOf(slug: string, text: string): Person {
+  const name = /^#\s+(.+)$/m.exec(text)?.[1]?.trim() ?? slug;
+  const link = /^Lien\s*:\s*([^·;(\n]+)/m.exec(text)?.[1]?.trim() ?? "";
+  return { slug, name, link };
+}
+
+export class VoiceTurnError extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
   }
@@ -77,7 +132,12 @@ export class VoiceDiffere {
   constructor(private deps: VoiceDiffereDeps) {}
 
   async handle(request: Request, pathname: string): Promise<Response | null> {
-    if (request.method !== "POST" || !pathname.startsWith("/api/voice/")) return null;
+    if (!pathname.startsWith("/api/voice/")) return null;
+    if (request.method === "GET" && pathname === "/api/voice/people") {
+      const maison = this.maison();
+      return Response.json(maison ? listPeople(maison.path) : []);
+    }
+    if (request.method !== "POST") return null;
     try {
       if (pathname === "/api/voice/transcribe") {
         return Response.json(await this.deps.speech.transcribe(new Uint8Array(await request.arrayBuffer())));
@@ -102,14 +162,27 @@ export class VoiceDiffere {
     }
   }
 
+  private maison() {
+    return this.deps.projects.list().find((project) => /\/maison\/?$/.test(project.path)) ?? null;
+  }
+
+  private subject(maisonPath: string, slug: unknown): PortraitSubject | null {
+    if (typeof slug !== "string" || !/^[a-z0-9-]+$/.test(slug)) return null;
+    const path = join(maisonPath, "wiki/gens", `${slug}.md`);
+    if (!existsSync(path)) throw new VoiceTurnError(404, "fiche introuvable dans wiki/gens");
+    const fiche = readFileSync(path, "utf8");
+    return { ...personOf(slug, fiche), fiche };
+  }
+
   private async turn(body: Record<string, unknown>): Promise<VoiceTurnResult> {
     const said = typeof body.text === "string" ? body.text.trim() : "";
     const scenario = isDiffereScenario(body.scenario) ? body.scenario : "orchestration";
     const conversationId = typeof body.conversationId === "string" && body.conversationId ? body.conversationId : null;
+    const maison = this.maison();
+    if (!maison) throw new VoiceTurnError(404, "projet Maison introuvable dans Pupitre");
+    const person = scenario === "portrait" ? this.subject(maison.path, body.person) : null;
     if (!conversationId) {
-      const maison = this.deps.projects.list().find((project) => /\/maison\/?$/.test(project.path));
-      if (!maison) throw new VoiceTurnError(404, "projet Maison introuvable dans Pupitre");
-      const prompt = openingPrompt(scenario, said);
+      const prompt = openingPrompt(scenario, said, person);
       const conversation = this.deps.conversations.create({
         projectId: maison.id,
         provider: "claude",
@@ -122,7 +195,7 @@ export class VoiceDiffere {
     if (!this.deps.conversations.get(conversationId)) throw new VoiceTurnError(404, "conversation vocale inconnue");
     if (this.deps.runner.isRunning(conversationId)) throw new VoiceTurnError(409, "l'agent répond encore");
     if (body.closing === true) {
-      void this.deps.runner.runTurn(conversationId, closingPrompt(scenario), [], [], { responseFormat: false })
+      void this.deps.runner.runTurn(conversationId, closingPrompt(scenario, person), [], [], { responseFormat: false })
         .catch((error) => console.error("Rangement de l'appel vocal en échec", error));
       return { conversationId, text: "", cancelled: false };
     }

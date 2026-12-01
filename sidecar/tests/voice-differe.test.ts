@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { cleanTranscript, LocalSpeech, pcm16ToWav, wavSeconds, whisperContext } from "../src/speech";
 import { VoiceDiffere, type VoiceDiffereDeps } from "../src/voice-differe";
 
@@ -130,7 +133,8 @@ test("les autres routes ne sont pas prises", async () => {
 });
 
 test("Whisper : contexte audio réduit pour les morceaux courts, complet au-delà de 29 s", () => {
-  expect(whisperContext(2)).toBe(768);
+  expect(whisperContext(2)).toBe(320);
+  expect(whisperContext(8)).toBe(512);
   expect(whisperContext(15)).toBe(832);
   expect(whisperContext(40)).toBe(1500);
 });
@@ -138,6 +142,12 @@ test("Whisper : contexte audio réduit pour les morceaux courts, complet au-del�
 test("Whisper : les hallucinations connues des silences sont écartées", () => {
   expect(cleanTranscript(" Sous-titres réalisés par la communauté d'Amara.org ")).toBe("");
   expect(cleanTranscript("[Musique]")).toBe("");
+  expect(cleanTranscript("*Bruit de bruit*")).toBe("");
+  expect(cleanTranscript(" ... ")).toBe("");
+  expect(cleanTranscript("Blade Runner 7 sur 10. Blade Runner 7 sur 10. Blade Runner 7 sur 10.")).toBe("Blade Runner 7 sur 10.");
+  expect(cleanTranscript("blade runner sept sur dix blade runner sept sur dix")).toBe("blade runner sept sur dix");
+  expect(cleanTranscript("Non. Non. Je préfère Alien.")).toBe("Non. Non. Je préfère Alien.");
+  expect(cleanTranscript("Huit sur dix. À toi. À toi. À toi.")).toBe("Huit sur dix. À toi.");
   expect(cleanTranscript(" Eyes Wide Shut,\n dix sur dix. ")).toBe("Eyes Wide Shut, dix sur dix.");
 });
 
@@ -182,4 +192,51 @@ test("transcription locale : sans whisper.cpp installé, erreur claire et rien n
 
   await expect(speech.transcribe(pcm16ToWav(new Uint8Array(32_000), 16_000))).rejects.toThrow("non installée");
   expect(launched).toHaveLength(0);
+});
+
+function portraitHarness() {
+  const maison = join(mkdtempSync(join(tmpdir(), "voix-")), "maison");
+  mkdirSync(join(maison, "wiki/gens"), { recursive: true });
+  writeFileSync(join(maison, "wiki/gens/README.md"), "# Gens\n\nIndex très long ".repeat(50));
+  writeFileSync(join(maison, "wiki/gens/solenn-toupin.md"), "# Solenn Toupin\n\nLien : compagne de Clément · Alias : Soso\n\n## État\n- Anniversaire : 9 janvier\n- Née à Quimper\n");
+  writeFileSync(join(maison, "wiki/gens/leo.md"), "# Léo\n\nLien : collègue\n");
+  const h = harness();
+  (h.service as unknown as { deps: VoiceDiffereDeps }).deps.projects = { list: () => [{ id: "p-maison", path: maison }] };
+  return h;
+}
+
+test("portrait : la liste des proches suit la taille des fiches, sans l'index", async () => {
+  const { service } = portraitHarness();
+
+  const response = await service.handle(new Request("http://localhost/api/voice/people"), "/api/voice/people");
+
+  expect(await response!.json()).toEqual([
+    { slug: "solenn-toupin", name: "Solenn Toupin", link: "compagne de Clément" },
+    { slug: "leo", name: "Léo", link: "collègue" },
+  ]);
+});
+
+test("portrait : la fiche est donnée d'emblée à l'agent, et rangée à sa place en fin d'appel", async () => {
+  const { service, turns } = portraitHarness();
+
+  await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "portrait", person: "solenn-toupin", text: "" }));
+  await service.handle(...post("/api/voice/turn", { conversationId: "conv-1", scenario: "portrait", person: "solenn-toupin", text: "", closing: true }));
+
+  expect(turns[0]!.prompt).toContain("Portrait de Solenn Toupin");
+  expect(turns[0]!.prompt).toContain("Née à Quimper");
+  expect(turns[0]!.prompt).toContain("première question sur Solenn Toupin");
+  expect(turns[1]!.prompt).toContain("Mets à jour `wiki/gens/solenn-toupin.md`");
+  expect(turns[1]!.prompt).toContain("interview vocale du");
+});
+
+test("portrait : sans personne ou avec une fiche inconnue, refus clair", async () => {
+  const { service } = portraitHarness();
+
+  const missing = await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "portrait", text: "" }));
+  const unknown = await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "portrait", person: "inconnu", text: "" }));
+  const traversal = await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "portrait", person: "../secret", text: "" }));
+
+  expect(missing!.status).toBe(400);
+  expect(unknown!.status).toBe(404);
+  expect(traversal!.status).toBe(400);
 });

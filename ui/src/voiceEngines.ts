@@ -4,7 +4,12 @@ import { createDiffereEngine, DIFFERE_DEFAULTS, type DiffereOptions } from './vo
 import { base64ToInt16, bytesToBase64, Pcm16Player, startPcm16Capture } from './voicePcm'
 
 export type VoiceEngineId = 'gpt-live' | 'gemini-live' | 'differe'
-export type VoiceScenarioId = 'films' | 'orchestration'
+export type VoiceScenarioId = 'films' | 'orchestration' | 'portrait'
+
+/** Les moteurs en direct n'ont pas de portrait : ils retombent sur le pilotage d'agents. */
+function liveScenario(scenario: VoiceScenarioId): 'films' | 'orchestration' {
+  return scenario === 'portrait' ? 'orchestration' : scenario
+}
 
 export const VOICE_ENGINE_LABELS: Record<VoiceEngineId, string> = {
   'gpt-live': 'GPT-Live-1.1',
@@ -137,7 +142,7 @@ function createGptLiveEngine(scenario: VoiceScenarioId, emit: (event: VoiceEngin
     await iceGathered(peer)
     const offer = peer.localDescription?.sdp
     if (!offer) throw new Error('Offre WebRTC manquante')
-    const grant = await createVoiceSession({ engine: 'gpt-live', scenario, sdp: offer })
+    const grant = await createVoiceSession({ engine: 'gpt-live', scenario: liveScenario(scenario), sdp: offer })
     if (grant.engine !== 'gpt-live') throw new Error('Réponse inattendue du sidecar')
     await peer.setRemoteDescription({ type: 'answer', sdp: grant.sdp })
   }
@@ -147,7 +152,7 @@ function createGptLiveEngine(scenario: VoiceScenarioId, emit: (event: VoiceEngin
       audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
     })
     player = new Pcm16Player(GPT_LIVE_RELAY_RATE)
-    const socket = new WebSocket(webSocketUrl(`/ws?channel=voice&scenario=${scenario}`))
+    const socket = new WebSocket(webSocketUrl(`/ws?channel=voice&scenario=${liveScenario(scenario)}`))
     let stopCapture: (() => void) | null = null
     sendRaw = (data) => socket.send(data)
     isOpen = () => socket.readyState === WebSocket.OPEN
@@ -311,7 +316,7 @@ function createGeminiLiveEngine(scenario: VoiceScenarioId, emit: (event: VoiceEn
         audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
       })
       player = new Pcm16Player(24_000)
-      const grant = await createVoiceSession({ engine: 'gemini-live', scenario })
+      const grant = await createVoiceSession({ engine: 'gemini-live', scenario: liveScenario(scenario) })
       if (grant.engine !== 'gemini-live') throw new Error('Réponse inattendue du sidecar')
       socket = new WebSocket(`${GEMINI_ENDPOINT}?access_token=${encodeURIComponent(grant.token)}`)
       socket.addEventListener('open', () => send({ setup: grant.setup }))

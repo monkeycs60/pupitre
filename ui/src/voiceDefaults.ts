@@ -24,6 +24,7 @@ export function readDiffereOptions(): DiffereOptions {
       voice: saved.voice === 'piper' || saved.voice === 'google' ? saved.voice : DIFFERE_DEFAULTS.voice,
       silenceMs: saved.silenceMs === null || typeof saved.silenceMs === 'number' ? saved.silenceMs : DIFFERE_DEFAULTS.silenceMs,
       codeWord: typeof saved.codeWord === 'string' ? saved.codeWord : DIFFERE_DEFAULTS.codeWord,
+      person: typeof saved.person === 'string' ? saved.person : DIFFERE_DEFAULTS.person,
     }
   } catch {
     return DIFFERE_DEFAULTS

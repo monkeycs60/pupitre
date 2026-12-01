@@ -428,3 +428,8 @@
   color: var(--accent);
   background: var(--accent-soft);
 }
+
+.voice-primary:disabled {
+  cursor: default;
+  opacity: 0.6;
+}

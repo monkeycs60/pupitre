@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
   createDiffereEngine,
-  Segmenter,
   speakableText,
   spokenChunks,
   withoutCodeWord,
@@ -89,41 +88,12 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
   }
 }
 
-describe('Segmenter', () => {
-  test('coupe un morceau à chaque pause et garde le début de la parole', () => {
-    const segments: number[] = []
-    const segmenter = new Segmenter({ segment: (pcm) => segments.push(pcm.length) })
-    let now = 0
-    const run = (chunk: () => Int16Array, ms: number) => {
-      for (let elapsed = 0; elapsed < ms; elapsed += 100) segmenter.push(chunk(), (now += 100))
-    }
-    run(quiet, 1000)
-    run(voiced, 1000)
-    run(quiet, 1000)
-    run(voiced, 500)
-    run(quiet, 1000)
-
-    expect(segments).toHaveLength(2)
-    expect(segments[0]! / 16_000).toBeGreaterThanOrEqual(1.7)
-    expect(segmenter.silenceMs(now)).toBe(1000)
-  })
-
-  test('un bruit bref ne déclenche pas de morceau', () => {
-    const segments: number[] = []
-    const segmenter = new Segmenter({ segment: (pcm) => segments.push(pcm.length) })
-    let now = 0
-    segmenter.push(quiet(), (now += 100))
-    segmenter.push(voiced(), (now += 100))
-    for (let i = 0; i < 10; i++) segmenter.push(quiet(), (now += 100))
-    expect(segments).toHaveLength(0)
-  })
-})
-
 describe('mot de fin', () => {
   test('retire le mot quand il termine la réplique, quelle que soit sa graphie', () => {
     expect(withoutCodeWord('Je lui mets huit. À toi.', 'à toi')).toBe('Je lui mets huit.')
     expect(withoutCodeWord('à toi', 'à toi')).toBe('')
     expect(withoutCodeWord('Pulp Fiction, un sur dix, atoi', 'à toi')).toBe('Pulp Fiction, un sur dix')
+    expect(withoutCodeWord('Huit sur dix. À toi. À toi.', 'à toi')).toBe('Huit sur dix.')
   })
 
   test('ignore le mot au milieu de la phrase ou dans un autre mot', () => {
@@ -138,9 +108,15 @@ describe('texte lu', () => {
     expect(speakableText('**Eyes Wide Shut**, voir [la fiche](https://x.y).\n\n*TODO*\n1. Noter')).toBe('Eyes Wide Shut, voir la fiche.')
   })
 
-  test('regroupe les phrases courtes pour lancer la voix plus tôt', () => {
-    expect(spokenChunks('Très bien. Et 2001, tu lui mets combien sur dix, et pourquoi ? Dis-moi tout.'))
-      .toEqual(['Très bien. Et 2001, tu lui mets combien sur dix, et pourquoi ?', 'Dis-moi tout.'])
+  test('la première phrase part seule, les suivantes sont regroupées', () => {
+    expect(spokenChunks('Très bien. Et 2001, tu lui mets combien sur dix ? Dis-moi tout. Et pourquoi.'))
+      .toEqual(['Très bien.', 'Et 2001, tu lui mets combien sur dix ? Dis-moi tout. Et pourquoi.'])
+    expect(spokenChunks('Tu as dit « Alien. ». Et ensuite ?')).toEqual(['Tu as dit « Alien. ».', 'Et ensuite ?'])
+  })
+
+  test('une première phrase longue est coupée à sa première virgule', () => {
+    expect(spokenChunks('Huit sur dix pour Alien, c’est noté, et ce huis clos dans le vaisseau, je comprends très bien. Et Aliens ?'))
+      .toEqual(['Huit sur dix pour Alien,', 'c’est noté, et ce huis clos dans le vaisseau, je comprends très bien.', 'Et Aliens ?'])
   })
 })
 

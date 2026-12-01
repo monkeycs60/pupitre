@@ -16,7 +16,7 @@ const TTS_PORT = 4833;
 const START_TIMEOUT_MS = 180_000;
 const MIN_SEGMENT_SECONDS = 0.3;
 const WHISPER_FRAMES_PER_SECOND = 50;
-const WHISPER_MIN_CONTEXT = 768;
+const WHISPER_MIN_CONTEXT = 320;
 const WHISPER_FULL_CONTEXT = 1500;
 const GOOGLE_TTS_MODEL = "gemini-3.8-flash-tts";
 const GOOGLE_TTS_VOICE = "fr-fr-podcaster-7";
@@ -28,6 +28,7 @@ const HALLUCINATIONS = [
   /merci d'avoir regardé/i,
   /^\W*\[[^\]]*\]\W*$/,
   /^\W*\([^)]*\)\W*$/,
+  /^\W*\*[^*]*\*\W*$/,
 ];
 
 export class SpeechError extends Error {
@@ -40,7 +41,7 @@ export interface LocalSpeechDeps {
   geminiKey: () => string | null;
   dir?: string;
   fetch?: typeof fetch;
-  launch?: (command: string[], logPath: string) => void;
+  launch?: (command: string[], logPath: string, unit: string) => void;
   wait?: (ms: number) => Promise<void>;
 }
 
@@ -135,7 +136,7 @@ export class LocalSpeech {
     if (await this.alive(health)) return;
     const logs = join(this.dir, "logs");
     mkdirSync(logs, { recursive: true });
-    (this.deps.launch ?? launchDetached)(this.command(kind), join(logs, `${kind}.log`));
+    (this.deps.launch ?? launchDetached)(this.command(kind), join(logs, `${kind}.log`), `pupitre-speech-${kind}`);
     const wait = this.deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     const deadline = Date.now() + START_TIMEOUT_MS;
     while (Date.now() < deadline) {
@@ -172,7 +173,17 @@ export class LocalSpeech {
   }
 }
 
-function launchDetached(command: string[], logPath: string) {
+function launchDetached(command: string[], logPath: string, unit: string) {
+  // Lancé dans le groupe du sidecar, le serveur mourrait au moindre redémarrage de son service systemd.
+  const systemdRun = Bun.which("systemd-run");
+  if (systemdRun) {
+    const result = Bun.spawnSync([
+      systemdRun, "--user", "--collect", "--quiet", `--unit=${unit}`,
+      `--property=StandardOutput=append:${logPath}`, `--property=StandardError=append:${logPath}`,
+      ...command,
+    ]);
+    if (result.exitCode === 0) return;
+  }
   const log = openSync(logPath, "a");
   const child = spawn(command[0]!, command.slice(1), { detached: true, stdio: ["ignore", log, log] });
   child.unref();
@@ -190,7 +201,21 @@ export function whisperContext(seconds: number): number {
 
 export function cleanTranscript(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
-  return HALLUCINATIONS.some((pattern) => pattern.test(flat)) ? "" : flat;
+  if (!/\p{L}/u.test(flat) || HALLUCINATIONS.some((pattern) => pattern.test(flat))) return "";
+  return withoutLoops(flat);
+}
+
+/** Avec un contexte audio réduit, Whisper boucle parfois sur une phrase entière. */
+function withoutLoops(text: string): string {
+  const whole = /^(.{12,}?)(?:\s+\1)+$/i.exec(text);
+  if (whole) return whole[1]!;
+  const sentences = text.split(/(?<=[.!?…])\s+/);
+  const same = (a: string | undefined, b: string | undefined) => a !== undefined && b !== undefined && a.toLowerCase() === b.toLowerCase();
+  // Deux fois une phrase courte peut être voulu (« Non. Non. ») ; trois fois, c'est une boucle.
+  return sentences.filter((sentence, i) => {
+    if (!same(sentence, sentences[i - 1])) return true;
+    return sentence.length < 12 && !same(sentence, sentences[i - 2]) && !same(sentence, sentences[i + 1]);
+  }).join(" ");
 }
 
 export function wavSeconds(wav: Uint8Array): number {

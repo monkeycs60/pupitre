@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { listVoicePeople, type VoicePerson } from './api'
 import { dollars } from './dollars'
 import { Icon } from './Icon'
 import { defaultVoiceDeps, readDiffereOptions, readVoiceRuns, saveDiffereOptions, saveLastTranscript, saveVoiceRun } from './voiceDefaults'
@@ -18,6 +19,7 @@ const WATCH_MS = 4000
 const SCENARIO_LABELS: Record<VoiceScenarioId, string> = {
   films: 'Interview films',
   orchestration: 'Pilotage d’agents',
+  portrait: 'Portrait d’un proche',
 }
 
 const DIFFERE_VOICES: Array<{ id: DiffereOptions['voice']; label: string }> = [
@@ -61,15 +63,19 @@ export function VoicePanel({
   onOpenChange,
   projectId,
   deps = defaultVoiceDeps,
+  listPeople = listVoicePeople,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   projectId: string | null
   deps?: VoiceControllerDeps
+  listPeople?: () => Promise<VoicePerson[]>
 }) {
   const [engine, setEngine] = useState<VoiceEngineId>('gpt-live')
   const [scenario, setScenario] = useState<VoiceScenarioId>('films')
   const [differe, setDiffere] = useState<DiffereOptions>(readDiffereOptions)
+  const [people, setPeople] = useState<VoicePerson[] | null>(null)
+  const [peopleError, setPeopleError] = useState<string | null>(null)
   const [state, setState] = useState<VoiceState | null>(null)
   const [runs, setRuns] = useState<VoiceRun[]>(readVoiceRuns)
   const controllerRef = useRef<VoiceController | null>(null)
@@ -123,6 +129,27 @@ export function VoicePanel({
     saveDiffereOptions(next)
   }
 
+  function chooseEngine(id: VoiceEngineId) {
+    setEngine(id)
+    if (id !== 'differe' && scenario === 'portrait') setScenario('films')
+  }
+
+  async function chooseScenario(id: VoiceScenarioId) {
+    setScenario(id)
+    if (id !== 'portrait' || people !== null) return
+    try {
+      const list = await listPeople()
+      setPeople(list)
+      setPeopleError(null)
+      if (!list.some((person) => person.slug === differe.person) && list[0]) changeDiffere({ person: list[0].slug })
+    } catch (error) {
+      setPeopleError(error instanceof Error ? error.message : 'fiches introuvables')
+    }
+  }
+
+  const scenarios = (Object.keys(SCENARIO_LABELS) as VoiceScenarioId[]).filter((id) => id !== 'portrait' || engine === 'differe')
+  const missingPerson = scenario === 'portrait' && !differe.person
+
   const statusLabel = status === 'live' && state?.phase
     ? PHASE_LABELS[state.phase]
     : state?.standby && status === 'live' ? 'En veille' : STATUS_LABELS[status]
@@ -155,7 +182,7 @@ export function VoicePanel({
               aria-checked={engine === id}
               className={engine === id ? 'is-active' : ''}
               disabled={busy}
-              onClick={() => setEngine(id)}
+              onClick={() => chooseEngine(id)}
             >
               {VOICE_ENGINE_LABELS[id]}
             </button>
@@ -165,9 +192,9 @@ export function VoicePanel({
           aria-label="Scénario"
           value={scenario}
           disabled={busy}
-          onChange={(event) => setScenario(event.target.value as VoiceScenarioId)}
+          onChange={(event) => void chooseScenario(event.target.value as VoiceScenarioId)}
         >
-          {(Object.keys(SCENARIO_LABELS) as VoiceScenarioId[]).map((id) => (
+          {scenarios.map((id) => (
             <option key={id} value={id}>{SCENARIO_LABELS[id]}</option>
           ))}
         </select>
@@ -189,7 +216,7 @@ export function VoicePanel({
             Raccrocher
           </button>
         ) : (
-          <button type="button" className="voice-primary" onClick={() => void handleStart()}>
+          <button type="button" className="voice-primary" disabled={missingPerson} onClick={() => void handleStart()}>
             Parler
           </button>
         )}
@@ -197,6 +224,19 @@ export function VoicePanel({
 
       {engine === 'differe' ? (
         <div className="voice-controls voice-differe" aria-label="Réglages du mode différé">
+          {scenario === 'portrait' ? (
+            <select
+              aria-label="Personne"
+              value={differe.person ?? ''}
+              disabled={busy || people === null}
+              onChange={(event) => changeDiffere({ person: event.target.value })}
+            >
+              {people === null ? <option value="">Chargement des fiches…</option> : null}
+              {(people ?? []).map((person) => (
+                <option key={person.slug} value={person.slug}>{person.link ? `${person.name} · ${person.link}` : person.name}</option>
+              ))}
+            </select>
+          ) : null}
           <select
             aria-label="Voix"
             value={differe.voice}
@@ -228,6 +268,7 @@ export function VoicePanel({
         </div>
       ) : null}
 
+      {peopleError && scenario === 'portrait' ? <p className="voice-error" role="alert">Fiches des proches : {peopleError}</p> : null}
       {state?.error ? <p className="voice-error" role="alert">{state.error}</p> : null}
       {state?.record ? <p className={`voice-record is-${state.record.status}`} role="status">{state.record.detail}</p> : null}
 

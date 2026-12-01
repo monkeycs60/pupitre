@@ -1606,11 +1606,23 @@ export function speakVoice(text: string, voice: VoiceSpeechVoice): Promise<{ aud
 
 export function voiceTurn(input: {
   conversationId: string | null
-  scenario: 'films' | 'orchestration'
+  scenario: 'films' | 'orchestration' | 'portrait'
   text: string
+  /** Fiche `wiki/gens/<slug>.md` du scénario portrait. */
+  person?: string | null
   closing?: boolean
 }): Promise<{ conversationId: string; text: string; cancelled: boolean }> {
   return fetchJson('/api/voice/turn', jsonPost(input))
+}
+
+export interface VoicePerson {
+  slug: string
+  name: string
+  link: string
+}
+
+export function listVoicePeople(): Promise<VoicePerson[]> {
+  return fetchJson('/api/voice/people')
 }
 
 export function askJarvis(input: JarvisAskInput): Promise<{ jobId: string }> {

@@ -1,5 +1,6 @@
 import { cancelConversation, speakVoice, transcribeVoice, voiceTurn, type VoiceSpeechVoice } from './api'
 import { startPcm16Capture } from './voicePcm'
+import { RATE, Segmenter, wavOf } from './voiceSegmenter'
 import type { VoiceEngine, VoiceEngineEvent, VoiceScenarioId } from './voiceEngines'
 
 export interface DiffereOptions {
@@ -7,149 +8,33 @@ export interface DiffereOptions {
   /** null : seul le mot de fin ou le bouton envoie la réplique. */
   silenceMs: number | null
   codeWord: string
+  /** Fiche de la personne, pour le scénario portrait. */
+  person: string | null
 }
 
-export const DIFFERE_DEFAULTS: DiffereOptions = { voice: 'phonon', silenceMs: 2000, codeWord: 'à toi' }
+export const DIFFERE_DEFAULTS: DiffereOptions = { voice: 'phonon', silenceMs: 2000, codeWord: 'à toi', person: null }
 
-const RATE = 16_000
-const PAUSE_MS = 700
-const MAX_SEGMENT_MS = 25_000
-const START_MS = 200
 const BARGE_IN_MS = 600
-const PRE_ROLL_MS = 300
-const MIN_DB = -50
-const MARGIN_DB = 12
 const LISTEN_AGAIN_MS = 300
 const MIN_SPOKEN_CHUNK = 60
-
-export function levelDb(chunk: Int16Array): number {
-  if (chunk.length === 0) return -120
-  let sum = 0
-  for (const sample of chunk) sum += sample * sample
-  const rms = Math.sqrt(sum / chunk.length)
-  return rms > 0 ? 20 * Math.log10(rms / 32768) : -120
-}
-
-/** Découpe le flux du micro en morceaux de parole, à chaque pause de PAUSE_MS. */
-export class Segmenter {
-  private floor = -60
-  private voicedMs = 0
-  private unvoicedMs = 0
-  private inSpeech = false
-  private current: Int16Array[] = []
-  private preRoll: Int16Array[] = []
-  private lastVoicedAt: number | null = null
-
-  private on: { segment(pcm: Int16Array): void }
-
-  constructor(on: { segment(pcm: Int16Array): void }) {
-    this.on = on
-  }
-
-  get speaking(): boolean {
-    return this.inSpeech
-  }
-
-  get speechMs(): number {
-    return this.inSpeech ? duration(this.current) : 0
-  }
-
-  silenceMs(now: number): number {
-    return this.lastVoicedAt === null ? Number.POSITIVE_INFINITY : now - this.lastVoicedAt
-  }
-
-  push(chunk: Int16Array, now: number) {
-    const ms = (chunk.length / RATE) * 1000
-    const level = levelDb(chunk)
-    const voiced = level > Math.max(MIN_DB, this.floor + MARGIN_DB)
-    if (voiced) {
-      this.floor += 0.003 * (level - this.floor)
-      this.voicedMs += ms
-      this.unvoicedMs = 0
-      this.lastVoicedAt = now
-    } else {
-      this.floor = level < this.floor ? level : this.floor + 0.02 * (level - this.floor)
-      this.unvoicedMs += ms
-      this.voicedMs = 0
-    }
-    if (!this.inSpeech) {
-      this.preRoll.push(chunk)
-      while (this.preRoll.length > 1 && duration(this.preRoll) > PRE_ROLL_MS + ms) this.preRoll.shift()
-      if (this.voicedMs >= START_MS) {
-        this.inSpeech = true
-        this.current = this.preRoll
-        this.preRoll = []
-      }
-      return
-    }
-    this.current.push(chunk)
-    if (this.unvoicedMs >= PAUSE_MS || duration(this.current) >= MAX_SEGMENT_MS) this.close()
-  }
-
-  flush() {
-    if (this.inSpeech) this.close()
-  }
-
-  reset() {
-    this.inSpeech = false
-    this.current = []
-    this.preRoll = []
-    this.voicedMs = 0
-    this.unvoicedMs = 0
-    this.lastVoicedAt = null
-  }
-
-  private close() {
-    const pcm = concat(this.current)
-    this.inSpeech = false
-    this.current = []
-    this.voicedMs = 0
-    this.on.segment(pcm)
-  }
-}
-
-function duration(chunks: Int16Array[]): number {
-  return (chunks.reduce((total, chunk) => total + chunk.length, 0) / RATE) * 1000
-}
-
-function concat(chunks: Int16Array[]): Int16Array {
-  const out = new Int16Array(chunks.reduce((total, chunk) => total + chunk.length, 0))
-  let offset = 0
-  for (const chunk of chunks) {
-    out.set(chunk, offset)
-    offset += chunk.length
-  }
-  return out
-}
-
-export function wavOf(pcm: Int16Array, rate = RATE): Blob {
-  const header = new DataView(new ArrayBuffer(44))
-  const ascii = (offset: number, value: string) => {
-    for (let i = 0; i < value.length; i++) header.setUint8(offset + i, value.charCodeAt(i))
-  }
-  ascii(0, 'RIFF')
-  header.setUint32(4, 36 + pcm.byteLength, true)
-  ascii(8, 'WAVE')
-  ascii(12, 'fmt ')
-  header.setUint32(16, 16, true)
-  header.setUint16(20, 1, true)
-  header.setUint16(22, 1, true)
-  header.setUint32(24, rate, true)
-  header.setUint32(28, rate * 2, true)
-  header.setUint16(32, 2, true)
-  header.setUint16(34, 16, true)
-  ascii(36, 'data')
-  header.setUint32(40, pcm.byteLength, true)
-  return new Blob([header.buffer, pcm.slice().buffer], { type: 'audio/wav' })
-}
+const FIRST_CHUNK_MAX = 70
+const FIRST_CHUNK_MIN = 20
 
 function plainWords(text: string): string[] {
   return text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ').split(' ').filter(Boolean)
 }
 
-/** Texte sans le mot de fin s'il termine la réplique, sinon null. */
+/** Texte sans le mot de fin s'il termine la réplique, sinon null. Un mot répété en fin de réplique part en entier. */
 export function withoutCodeWord(text: string, codeWord: string): string | null {
+  const once = codeWordOnce(text, codeWord)
+  if (once === null) return null
+  let rest = once
+  for (let next = codeWordOnce(rest, codeWord); next !== null; next = codeWordOnce(rest, codeWord)) rest = next
+  return rest
+}
+
+function codeWordOnce(text: string, codeWord: string): string | null {
   const target = plainWords(codeWord).join('')
   if (!target) return null
   const words = text.trim().split(/\s+/).filter(Boolean)
@@ -172,13 +57,19 @@ export function speakableText(text: string): string {
     .trim()
 }
 
+/** La première phrase part seule, coupée à sa première virgule si elle est longue : la voix démarre plus tôt. */
 export function spokenChunks(text: string): string[] {
-  const sentences = text.split(/(?<=[.!?…])\s+/).filter(Boolean)
+  const sentences = text.split(/(?<=[.!?…])\s+(?![»)\]"])/).filter(Boolean)
   const chunks: string[] = []
   for (const sentence of sentences) {
     const last = chunks.at(-1)
-    if (last !== undefined && last.length < MIN_SPOKEN_CHUNK) chunks[chunks.length - 1] = `${last} ${sentence}`
+    if (chunks.length > 1 && last !== undefined && last.length < MIN_SPOKEN_CHUNK) chunks[chunks.length - 1] = `${last} ${sentence}`
     else chunks.push(sentence)
+  }
+  const first = chunks[0]
+  if (first !== undefined && first.length > FIRST_CHUNK_MAX) {
+    const comma = first.indexOf(', ', FIRST_CHUNK_MIN)
+    if (comma > 0 && comma < first.length - FIRST_CHUNK_MIN) chunks.splice(0, 1, first.slice(0, comma + 1), first.slice(comma + 2))
   }
   return chunks
 }
@@ -339,7 +230,7 @@ export function createDiffereEngine(
     inflight = mine
     try {
       await previous
-      const result = await deps.turn({ conversationId, scenario, text })
+      const result = await deps.turn({ conversationId, scenario, text, person: options.person })
       conversationId = result.conversationId
       if (inflight !== mine) {
         if (!result.cancelled) carry = ''
@@ -427,7 +318,7 @@ export function createDiffereEngine(
       let release!: () => void
       settledChain = new Promise<void>((resolve) => { release = resolve })
       try {
-        const opening = await deps.turn({ conversationId: null, scenario, text: '' })
+        const opening = await deps.turn({ conversationId: null, scenario, text: '', person: options.person })
         conversationId = opening.conversationId
         if (parts.length > 0 || segmenter.speaking) setPhase('listening')
         else await say(opening.text, null)
@@ -457,7 +348,7 @@ export function createDiffereEngine(
         await pending
       }
       if (conversationId && sentTurns > 0) {
-        await deps.turn({ conversationId, scenario, text: '', closing: true }).catch(() => undefined)
+        await deps.turn({ conversationId, scenario, text: '', person: options.person, closing: true }).catch(() => undefined)
       }
       emit({ type: 'closed' })
     },
