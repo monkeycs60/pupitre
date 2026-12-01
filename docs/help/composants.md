@@ -1,67 +1,80 @@
 # Composants interactifs
 
-L'agent peut afficher des composants natifs au milieu de sa réponse : un choix
-stylisé, un paquet de cartes à trier, un graphique, des chiffres clés ou des
-cartes d'information. Il les écrit dans un bloc ` ```pupitre-ui ` qui contient
-un objet JSON ; Pupitre les dessine avec ses couleurs et son thème.
+L'agent peut afficher des composants natifs au milieu de sa réponse : des
+fiches illustrées, un classement, des cartes, une mosaïque d'images, une grille
+comparative, un choix stylisé, un graphique ou des chiffres clés. Il les écrit
+dans un bloc ` ```pupitre-ui ` qui contient un objet JSON ; Pupitre les dessine
+avec ses couleurs et son thème.
 
-Ce que tu choisis ou tries s'ajoute au message suivant, sous « Ma réponse au
-composant », à côté des actions cochées des blocs *TODO* et *FOLLOW-UP*. Tu
-peux compléter la ligne avant d'envoyer. Sur cette page d'aide, les composants
-réagissent mais n'écrivent rien.
+Les notes deviennent des jauges : sur 10, sur 5 ou en pourcentage. La même
+jauge apparaît dans les blocs *TODO* et *FOLLOW-UP* quand une ligne se termine
+par une note comme « 8/10 ».
+
+Un choix fait dans un composant s'ajoute au message suivant, sous « Ma réponse
+au composant », à côté des actions cochées. Tu peux compléter la ligne avant
+d'envoyer. Sur cette page d'aide, les composants réagissent mais n'écrivent
+rien.
+
+## Fiches et classements
+
+Une fiche porte une vignette, un titre lié, un sous-titre, une description,
+des puces, des métadonnées, un badge, une note et des liens.
+
+```pupitre-ui
+{"type":"list","title":"Trois classiques à relire","ranked":true,"items":[{"title":"L'Étranger","subtitle":"Albert Camus · 1942","href":"https://openlibrary.org/isbn/9782070360024","image":"https://covers.openlibrary.org/b/isbn/9782070360024-M.jpg?default=false","description":"Un homme ordinaire face à l'absurde, en 120 pages d'une sécheresse parfaite.","meta":["Roman","Folio"],"score":"9/10","badge":{"label":"Court","tone":"good"}},{"title":"Germinal","subtitle":"Émile Zola · 1885","href":"https://openlibrary.org/isbn/9782253004226","image":"https://covers.openlibrary.org/b/isbn/9782253004226-M.jpg?default=false","description":"La grève des mineurs de Montsou, le roman social par excellence.","bullets":["Personnages inoubliables","Fresque dure mais haletante"],"meta":["Roman","Livre de Poche"],"score":"8/10","badge":{"label":"Long","tone":"warn"}},{"title":"Dune","subtitle":"Frank Herbert · 1965","href":"https://openlibrary.org/isbn/9782266320481","image":"https://covers.openlibrary.org/b/isbn/9782266320481-M.jpg?default=false","description":"Politique, écologie et religion sur une planète désertique.","meta":["Science-fiction","Pocket"],"score":"8/10","links":[{"label":"Lire un extrait","href":"https://openlibrary.org/isbn/9782266320481"}]}]}
+```
+
+Sans image ni description, la liste devient un tableau de classement compact.
+
+```pupitre-ui
+{"type":"list","title":"Exemple : un classement personnel","ranked":true,"items":[{"title":"Kenshi","subtitle":"2018","value":"9,5"},{"title":"Mount & Blade II: Bannerlord","subtitle":"2022","value":"9"},{"title":"X4: Foundations","subtitle":"2018","value":"8,5"},{"title":"Arma 3","subtitle":"2013","value":"8"}]}
+```
+
+## Cartes illustrées
+
+```pupitre-ui
+{"type":"cards","items":[{"title":"X4: Foundations","body":"Pour bâtir un empire économique dans l'espace.","image":"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/392160/header.jpg","href":"https://store.steampowered.com/app/392160","badge":{"label":"Coup de cœur","tone":"accent"}},{"title":"Kenshi","body":"Partir de rien et finir à la tête d'une faction.","image":"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/233860/header.jpg","href":"https://store.steampowered.com/app/233860"},{"title":"Bannerlord","body":"Le souverain qui commence simple aventurier.","image":"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/261550/header.jpg","href":"https://store.steampowered.com/app/261550"}]}
+```
+
+## Mosaïque d'images
+
+Trois tuiles, le reste en compteur. Un clic agrandit l'image.
+
+```pupitre-ui
+{"type":"gallery","title":"Arma Reforger","images":[{"src":"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1874880/ss_70d3b4416f7c191d01b96253957bee9b6cab47be.600x338.jpg","caption":"Le champ de bataille"},{"src":"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1874880/ss_e89540e53a4969f3de49ad6238fe29ff859ecfd2.600x338.jpg"},{"src":"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1874880/ss_c09c59c3d65086cc4020fd55659cc5ffaaa79333.600x338.jpg"},{"src":"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1874880/ss_3f3ff3f68acb3194931fb6cffd4565325c98d833.600x338.jpg"},{"src":"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1874880/ss_f7ea90e5ffd1c59453b358fa446eb0b1759ba9c7.600x338.jpg"}]}
+```
+
+## Grille comparative
+
+```pupitre-ui
+{"type":"compare","title":"Comparatif selon tes critères","detail":"Évaluation personnelle sur 5","max":5,"criteria":["Graphismes","Bots","Mods","Manette"],"rows":[{"label":"Arma Reforger","scores":[4,5,5,4]},{"label":"Arma 3","scores":[3,5,5,1]},{"label":"Kenshi","scores":[2,5,5,2]}]}
+```
 
 ## Choix
 
-Une ou plusieurs réponses, avec une recommandation et une note sur 10.
+Une ou plusieurs réponses ; la recommandation et la note sautent aux yeux.
 
 ```pupitre-ui
-{"type":"choice","question":"Quel stockage pour les brouillons ?","multiple":false,"options":[{"label":"SQLite du sidecar","detail":"Déjà sauvegardé avec le reste des données","recommended":true,"score":8},{"label":"localStorage du front","detail":"Zéro code serveur, perdu au changement de machine","score":5},{"label":"Fichiers Markdown","detail":"Lisibles hors de Pupitre, plus lents à indexer","score":4}]}
+{"type":"choice","question":"Quel stockage pour les brouillons ?","options":[{"label":"SQLite du sidecar","detail":"Déjà sauvegardé avec le reste des données","recommended":true,"score":8},{"label":"localStorage du front","detail":"Zéro code serveur, perdu au changement de machine","score":5},{"label":"Fichiers Markdown","detail":"Lisibles hors de Pupitre, plus lents à indexer","score":4}]}
+```
+
+## Graphiques et chiffres clés
+
+Barres, barres horizontales, courbes, aires et anneau. Le bouton **Tableau**
+montre les valeurs exactes ; le survol et les flèches du clavier aussi.
+
+```pupitre-ui
+{"type":"chart","kind":"bar","title":"Exemple : tours par jour","detail":"Données fictives","labels":["lun.","mar.","mer.","jeu.","ven.","sam.","dim."],"series":[{"name":"Claude","values":[42,51,38,60,47,12,9]},{"name":"Codex","values":[18,22,25,19,30,4,2]}]}
 ```
 
 ```pupitre-ui
-{"type":"choice","question":"Quels écrans tester sur mobile ?","multiple":true,"options":["Fil de conversation","Composeur","Tableau de bord",{"label":"Réglages","tags":["rarement ouvert"]}]}
-```
-
-## Cartes à trier
-
-Glisse la carte à droite pour la garder, à gauche pour l'écarter. Les flèches
-du clavier font de même et la touche retour arrière annule le dernier tri. À la
-fin, un clic sur une carte la fait changer de colonne.
-
-```pupitre-ui
-{"type":"swipe","title":"Pistes pour accélérer le fil","cards":[{"title":"Virtualiser les longs blocs de code","body":"Les blocs de plus de 400 lignes ne rendent que la partie visible.","meta":"Performance","tags":["1 j"],"score":7},{"title":"Précharger la conversation suivante","body":"Le fil voisin est chargé pendant la lecture.","meta":"Navigation","tags":["½ j"]},{"title":"Compresser les captures","body":"WebP au lieu de PNG pour les médias du fil.","meta":"Stockage","tags":["2 h"],"score":6}]}
-```
-
-## Graphiques
-
-Barres, barres horizontales pour un classement, courbes, aires et anneau. Le
-bouton **Tableau** montre les valeurs exactes ; le survol et les flèches du
-clavier aussi.
-
-```pupitre-ui
-{"type":"chart","kind":"bar","title":"Tours par jour","detail":"Semaine du 23 novembre","labels":["lun.","mar.","mer.","jeu.","ven.","sam.","dim."],"series":[{"name":"Claude","values":[42,51,38,60,47,12,9]},{"name":"Codex","values":[18,22,25,19,30,4,2]}]}
-```
-
-```pupitre-ui
-{"type":"chart","kind":"line","title":"Temps de réponse médian","unit":"s","labels":["sept.","oct.","nov.","déc."],"series":[{"name":"Stable","values":[9.4,7.1,5.2,4.8]},{"name":"Dev","values":[8.8,6.0,4.1,3.6]}]}
-```
-
-```pupitre-ui
-{"type":"chart","kind":"donut","title":"Répartition des quotas","unit":"%","labels":["Claude","Codex","Grok","OpenCode Go"],"series":[{"name":"Part","values":[58,27,9,6]}]}
-```
-
-## Chiffres clés et cartes
-
-```pupitre-ui
-{"type":"stats","title":"Ce mois-ci","items":[{"label":"Conversations","value":"184","delta":"+12 %","tone":"good","hint":"contre 164 en octobre"},{"label":"Coût moyen d'un tour","value":"0,08 $","delta":"-0,02 $","tone":"good"},{"label":"Tours en échec","value":"7","delta":"+3","tone":"bad"}]}
-```
-
-```pupitre-ui
-{"type":"cards","title":"Sources","items":[{"title":"A2UI","body":"Le format déclaratif de Google pour qu'un agent décrive une interface.","meta":"Standard","href":"https://a2ui.org"},{"title":"Recharts","body":"La bibliothèque de graphiques de l'agent Affilae.","meta":"Bibliothèque","tags":["React"]}]}
+{"type":"stats","title":"Exemple : ce mois-ci","items":[{"label":"Conversations","value":"184","delta":"+12 %","tone":"good","hint":"contre 164 en octobre"},{"label":"Coût moyen d'un tour","value":"0,08 $","delta":"-0,02 $","tone":"good"},{"label":"Tours en échec","value":"7","delta":"+3","tone":"bad"}]}
 ```
 
 ## Pour l'agent
 
 Le catalogue complet est transmis par le serveur MCP Pupitre, et un résumé
-accompagne chaque message. Un bloc illisible s'affiche comme une erreur avec sa
-source, sans casser le reste de la réponse.
+accompagne chaque message. Les images viennent d'une source lue, jamais d'une
+URL inventée ; une image qui ne charge pas laisse place à l'initiale du titre.
+Un bloc illisible s'affiche comme une erreur avec sa source, sans casser le
+reste de la réponse.

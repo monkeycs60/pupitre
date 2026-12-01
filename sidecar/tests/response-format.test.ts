@@ -85,6 +85,7 @@ test("le rappel de longueur s'envoie seul quand les blocs d'actions sont coupés
 test("les composants Pupitre UI sont proposés à chaque tour sans ligne vide", () => {
   const preamble = actionFormatPreamble(actionFormat(undefined));
   expect(preamble).toContain("```pupitre-ui");
-  for (const type of ["choice", "swipe", "chart", "stats", "cards"]) expect(preamble).toContain(`${type} {`);
+  for (const type of ["list", "cards", "gallery", "compare", "choice", "chart", "stats"]) expect(preamble).toContain(`${type} {`);
+  expect(preamble).not.toContain("swipe");
   expect(preamble).not.toContain("\n\n");
 });

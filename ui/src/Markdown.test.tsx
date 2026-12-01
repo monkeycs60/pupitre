@@ -156,3 +156,37 @@ describe('Markdown actions', () => {
     }, true)
   })
 })
+
+describe('jauges des blocs d’actions', () => {
+  test('la note d’une option de décision devient une jauge, l’étoile une icône', () => {
+    render(
+      <TaskToggleContext.Provider value={mock(() => {})}>
+        <TaskSelectionContext.Provider value={[]}>
+          <Markdown scope="message-gauge">{'TODO\n\n1. Quel correctif : ★ patch minimal 8/10 OU refonte du module 4/10'}</Markdown>
+        </TaskSelectionContext.Provider>
+      </TaskToggleContext.Provider>,
+    )
+    const recommended = screen.getByRole('button', { name: '★ patch minimal 8/10' })
+    expect(recommended.querySelector('.markdown-task-choice-text')?.textContent).toBe('patch minimal')
+    expect(recommended.querySelector('.markdown-task-star')).not.toBeNull()
+    expect(recommended.querySelectorAll('.score-gauge-segments i.is-full')).toHaveLength(8)
+    expect(recommended.querySelector('.score-gauge')?.classList.contains('is-emphasis')).toBe(true)
+  })
+
+  test('une piste notée perd sa note du texte et la montre en jauge', () => {
+    const toggle = mock(() => {})
+    render(
+      <TaskToggleContext.Provider value={toggle}>
+        <TaskSelectionContext.Provider value={[]}>
+          <Markdown scope="message-follow">{'FOLLOW-UP\n\n- ★ Mettre en cache le rendu 8/10\n- Ajouter un export 5/10'}</Markdown>
+        </TaskSelectionContext.Provider>
+      </TaskToggleContext.Provider>,
+    )
+    const items = screen.getAllByRole('listitem')
+    expect(items.map((item) => item.querySelector('.markdown-task-body')?.textContent?.trim())).toEqual(['★ Mettre en cache le rendu', 'Ajouter un export'])
+    expect(items.map((item) => item.querySelector('.score-gauge-label')?.textContent)).toEqual(['8/10', '5/10'])
+    expect(items[0]!.classList.contains('is-recommended')).toBe(true)
+    fireEvent.click(items[0]!)
+    expect(toggle).toHaveBeenCalledWith({ scope: 'message-follow', index: 1, label: '★ Mettre en cache le rendu', kind: 'follow-up' }, true)
+  })
+})

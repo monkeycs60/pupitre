@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { choiceReply, niceScale, parseUi, swipeReply, toNumber } from './pupitreUiSpec'
-import type { ChartSpec, ChoiceSpec, SwipeSpec } from './pupitreUiSpec'
+import { choiceReply, niceScale, parseUi, toNumber } from './pupitreUiSpec'
+import type { CardsSpec, ChartSpec, ChoiceSpec, CompareSpec, GallerySpec, ListSpec } from './pupitreUiSpec'
 
 function only<T>(source: string): T {
   const parsed = parseUi(source)
@@ -18,7 +18,7 @@ describe('parseUi', () => {
     }))
     expect(spec.multiple).toBe(false)
     expect(spec.options.map((option) => [option.label, option.recommended, option.score, option.detail]))
-      .toEqual([['PostgreSQL', true, null, null], ['SQLite', false, 6, 'Zéro serveur']])
+      .toEqual([['PostgreSQL', true, null, null], ['SQLite', false, { value: 6, max: 10 }, 'Zéro serveur']])
   })
 
   test('refuse un choix à une seule option, avec une raison lisible', () => {
@@ -29,14 +29,51 @@ describe('parseUi', () => {
   })
 
   test('tolère une virgule finale, l’erreur la plus fréquente d’un modèle', () => {
-    const spec = only<SwipeSpec>('{"type":"deck","title":"Pistes","cards":[{"title":"A"},{"title":"B"},],}')
-    expect(spec.type).toBe('swipe')
-    expect(spec.cards.map((card) => card.title)).toEqual(['A', 'B'])
+    const spec = only<ListSpec>('{"type":"list","items":[{"title":"A"},{"title":"B"},],}')
+    expect(spec.items.map((item) => item.title)).toEqual(['A', 'B'])
   })
 
-  test('donne deux identifiants distincts à deux cartes de même titre', () => {
-    const spec = only<SwipeSpec>('{"type":"swipe","cards":["Idée","Idée"]}')
-    expect(new Set(spec.cards.map((card) => card.id)).size).toBe(2)
+  test('donne deux identifiants distincts à deux options de même libellé', () => {
+    const spec = only<ChoiceSpec>('{"type":"choice","options":["Idée","Idée"]}')
+    expect(new Set(spec.options.map((option) => option.id)).size).toBe(2)
+  })
+
+  test('lit les notes sur toute échelle', () => {
+    const spec = only<ChoiceSpec>('{"type":"choice","options":[{"label":"A","score":"4/5"},{"label":"B","score":"99 %"},{"label":"C","score":7.5}]}')
+    expect(spec.options.map((option) => option.score)).toEqual([
+      { value: 4, max: 5 }, { value: 99, max: 100 }, { value: 7.5, max: 10 },
+    ])
+  })
+
+  test('une liste classée garde image, lien, méta et puces de chaque fiche', () => {
+    const spec = only<ListSpec>(JSON.stringify({
+      type: 'ranking',
+      items: [{ title: 'Arma 3', year: '2013', cover: 'https://img.dev/a.jpg', url: 'https://store.dev/a', tags: 'Simulation · Mods', bullets: ['Antistasi'], links: [{ label: 'Explorer les mods', href: 'https://mods.dev' }], badge: { label: 'Manette moyenne', tone: 'warn' } }],
+    }))
+    expect(spec.ranked).toBe(true)
+    expect(spec.items[0]).toMatchObject({
+      title: 'Arma 3', subtitle: '2013', image: 'https://img.dev/a.jpg', href: 'https://store.dev/a',
+      meta: ['Simulation', 'Mods'], bullets: ['Antistasi'], badge: { label: 'Manette moyenne', tone: 'warn' },
+      links: [{ label: 'Explorer les mods', href: 'https://mods.dev' }],
+    })
+  })
+
+  test('refuse une image hors https, sans refuser la carte', () => {
+    const spec = only<CardsSpec>('{"type":"cards","items":[{"title":"A","image":"http://x.dev/a.png"},{"title":"B","image":"javascript:alert(1)"}]}')
+    expect(spec.items.map((item) => item.image)).toEqual([null, null])
+  })
+
+  test('une galerie sans image https est refusée', () => {
+    expect(parseUi('{"type":"gallery","images":["ftp://x/a.png"]}')).toEqual({ ok: false, error: 'une galerie demande au moins une image https' })
+    const spec = only<GallerySpec>('{"type":"gallery","images":[{"src":"https://x.dev/a.png","caption":"Carte"}]}')
+    expect(spec.images).toEqual([{ src: 'https://x.dev/a.png', alt: 'Carte', caption: 'Carte' }])
+  })
+
+  test('un comparatif lit les notes par nom de critère et déduit l’échelle', () => {
+    const spec = only<CompareSpec>('{"type":"compare","rows":[{"label":"Arma","scores":{"Bots":5,"Manette":2}},{"label":"Halo","scores":{"Bots":4}}]}')
+    expect(spec.criteria).toEqual(['Bots', 'Manette'])
+    expect(spec.max).toBe(5)
+    expect(spec.rows.map((row) => row.scores)).toEqual([[5, 2], [4, null]])
   })
 
   test('accepte un graphique décrit par points {label, value}', () => {
@@ -78,19 +115,10 @@ describe('parseUi', () => {
 
 describe('réponses', () => {
   const choice = only<ChoiceSpec>('{"type":"choice","question":"Q","multiple":true,"options":["A","B","C"]}')
-  const deck = only<SwipeSpec>('{"type":"swipe","title":"Pistes","cards":["A","B","C"]}')
 
   test('un choix multiple suit l’ordre des options, pas celui des clics', () => {
     expect(choiceReply(choice, ['C', 'A'])).toBe('Choix « Q » : A · C')
     expect(choiceReply(choice, [])).toBeNull()
-  })
-
-  test('un tri partiel dit combien de cartes restent', () => {
-    expect(swipeReply(deck, { A: 'keep', B: 'drop' }))
-      .toBe('Tri « Pistes » : gardées — A ; écartées — B ; 1 pas encore triée')
-    expect(swipeReply(deck, { A: 'drop', B: 'drop', C: 'drop' }))
-      .toBe('Tri « Pistes » : gardées — aucune ; écartées — A · B · C')
-    expect(swipeReply(deck, {})).toBeNull()
   })
 })
 

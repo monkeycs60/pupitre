@@ -1585,6 +1585,19 @@ button.tool-activity.is-done.is-open .tool-activity-state::before { transform: r
   color: var(--accent);
 }
 
+.markdown-task-item.is-recommended {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.markdown-task-item.has-score {
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+}
+
+.markdown-task-item > .score-gauge {
+  align-self: center;
+}
+
 .markdown-task-stash {
   display: inline-flex;
   align-items: center;
@@ -1652,12 +1665,31 @@ button.tool-activity.is-done.is-open .tool-activity-state::before { transform: r
 }
 
 .markdown-task-choice-options button {
-  padding: var(--space-1) var(--space-2);
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 112px;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   color: var(--text);
   background: var(--bg-input);
+  text-align: left;
   cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+
+.markdown-task-choice-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 500;
+}
+
+.markdown-task-star {
+  flex: none;
+  color: var(--accent);
 }
 
 .markdown-task-choice-options button:hover {
@@ -1667,17 +1699,13 @@ button.tool-activity.is-done.is-open .tool-activity-state::before { transform: r
 
 .markdown-task-choice-options button.is-recommended {
   border-color: var(--accent-border);
-  color: var(--accent-bright);
+  color: var(--text-strong);
+  box-shadow: inset 0 2px 0 var(--accent);
 }
 
 .markdown-task-choice-score {
-  margin-left: var(--space-1);
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
-}
-
-.markdown-task-choice-options button.is-recommended .markdown-task-choice-score {
-  color: var(--accent);
 }
 
 .markdown-task-choice-options button.is-selected {

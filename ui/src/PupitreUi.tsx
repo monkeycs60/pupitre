@@ -1,15 +1,15 @@
 import { useContext, useRef, useState } from 'react'
-import type { KeyboardEvent, PointerEvent } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { TaskSelectionContext, TaskToggleContext } from './taskToggle'
 import type { TaskAction } from './taskToggle'
 import { ExternalLink } from './externalLink'
+import { ScoreGauge, UiImage } from './ScoreGauge'
 import { UiChart } from './PupitreUiChart'
-import { choiceReply, parseUi, swipeReply } from './pupitreUiSpec'
-import type { CardsSpec, ChoiceSpec, StatsSpec, SwipeDecision, SwipeSpec, UiSpec } from './pupitreUiSpec'
+import { choiceReply, parseUi } from './pupitreUiSpec'
+import type { Badge, CardsSpec, ChoiceSpec, CompareSpec, GallerySpec, ListItem, ListSpec, StatsSpec, UiSpec } from './pupitreUiSpec'
 
 const STATE_KEY = 'pupitre.ui-state'
 const STATE_LIMIT = 300
-const SWIPE_LEAVE_MS = 200
 
 function readStates(): Record<string, unknown> {
   try {
@@ -89,6 +89,29 @@ function ReplyStatus({ pending, connected, idle }: { pending: boolean; connected
   )
 }
 
+type OpenImage = (src: string, alt: string) => void
+
+function Title({ title, detail, aside }: { title: string | null; detail?: string | null; aside?: ReactNode }) {
+  if (!title && !detail && !aside) return null
+  return (
+    <header className="pui-head">
+      <div>
+        {title ? <h4 className="pui-title">{title}</h4> : null}
+        {detail ? <p className="pui-detail">{detail}</p> : null}
+      </div>
+      {aside}
+    </header>
+  )
+}
+
+function BadgeChip({ badge }: { badge: Badge }) {
+  return <span className={`pui-chip is-${badge.tone}`}>{badge.label}</span>
+}
+
+function MaybeLink({ href, className, children }: { href: string | null; className?: string; children: ReactNode }) {
+  return href ? <ExternalLink href={href} className={className}>{children}</ExternalLink> : <span className={className}>{children}</span>
+}
+
 function Choice({ spec, scope, stateKey }: { spec: ChoiceSpec; scope: string; stateKey: string }) {
   const [selected, updateSelected] = useStoredState<string[]>(stateKey, [], isStringArray)
   const reply = useReply(scope, stateKey)
@@ -99,15 +122,10 @@ function Choice({ spec, scope, stateKey }: { spec: ChoiceSpec; scope: string; st
     reply.send(choiceReply(spec, next))
   }
   const count = selected.filter((id) => spec.options.some((option) => option.id === id)).length
+  const withImages = spec.options.some((option) => option.image !== null)
   return (
     <section className={`pui pui-choice${spec.multiple ? ' is-multiple' : ''}`} aria-label={spec.question}>
-      <header className="pui-head">
-        <div>
-          <h4 className="pui-title">{spec.question}</h4>
-          {spec.detail ? <p className="pui-detail">{spec.detail}</p> : null}
-        </div>
-        <span className="pui-kicker">{spec.multiple ? 'Plusieurs réponses' : 'Une réponse'}</span>
-      </header>
+      <Title title={spec.question} detail={spec.detail} aside={<span className="pui-kicker">{spec.multiple ? 'Plusieurs réponses' : 'Une réponse'}</span>} />
       <div className="pui-options" role="group" aria-label={spec.question}>
         {spec.options.map((option) => {
           const isSelected = selected.includes(option.id)
@@ -115,24 +133,29 @@ function Choice({ spec, scope, stateKey }: { spec: ChoiceSpec; scope: string; st
             <button
               key={option.id}
               type="button"
-              className={`pui-option${isSelected ? ' is-selected' : ''}${option.recommended ? ' is-recommended' : ''}`}
+              className={`pui-option${isSelected ? ' is-selected' : ''}${option.recommended ? ' is-recommended' : ''}${withImages ? ' has-image' : ''}`}
               aria-pressed={isSelected}
               onClick={() => toggle(option.id)}
             >
               <span className="pui-option-mark" aria-hidden="true">
                 <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="m3.5 8.5 3 3 6-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
               </span>
+              {withImages ? <UiImage src={option.image} alt={option.label} className="pui-option-image" /> : null}
               <span className="pui-option-body">
-                <span className="pui-option-label">{option.label}</span>
+                <span className="pui-option-label">
+                  {option.label}
+                  {option.recommended ? <span className="pui-chip is-accent">Recommandé</span> : null}
+                </span>
                 {option.detail ? <span className="pui-option-detail">{option.detail}</span> : null}
                 {option.tags.length > 0 ? (
                   <span className="pui-tags">{option.tags.map((tag) => <span key={tag} className="pui-tag">{tag}</span>)}</span>
                 ) : null}
               </span>
-              <span className="pui-option-side">
-                {option.recommended ? <span className="pui-badge">Recommandé</span> : null}
-                {option.score !== null ? <span className="pui-score">{option.score}/10</span> : null}
-              </span>
+              {option.score ? (
+                <span className="pui-option-side">
+                  <ScoreGauge value={option.score.value} max={option.score.max} emphasis={option.recommended} />
+                </span>
+              ) : null}
             </button>
           )
         })}
@@ -148,239 +171,170 @@ function Choice({ spec, scope, stateKey }: { spec: ChoiceSpec; scope: string; st
   )
 }
 
-const isDecisions = (value: unknown): value is Record<string, SwipeDecision> => (
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-  && Object.values(value).every((item) => item === 'keep' || item === 'drop')
-)
+const MEDALS = ['gold', 'silver', 'bronze']
 
-function reducedMotion(): boolean {
-  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+function Rank({ index, ranked }: { index: number; ranked: boolean }) {
+  if (!ranked) return null
+  const medal = MEDALS[index]
+  return <span className={`pui-rank${medal ? ` is-${medal}` : ''}`} aria-label={`Rang ${index + 1}`}>{index + 1}</span>
 }
 
-function Swipe({ spec, scope, stateKey }: { spec: SwipeSpec; scope: string; stateKey: string }) {
-  const [decisions, updateDecisions, readDecisions] = useStoredState<Record<string, SwipeDecision>>(stateKey, {}, isDecisions)
-  const reply = useReply(scope, stateKey)
-  const [drag, setDrag] = useState(0)
-  const [dragging, setDragging] = useState(false)
-  const [leaving, setLeaving] = useState<SwipeDecision | null>(null)
-  const [announce, setAnnounce] = useState('')
-  const start = useRef<{ x: number; y: number; id: number } | null>(null)
-  const cardRef = useRef<HTMLDivElement | null>(null)
-  const history = useRef<string[]>([])
-  const busy = useRef(false)
-
-  const remaining = spec.cards.filter((card) => decisions[card.id] === undefined)
-  const top = remaining[0] ?? null
-  const done = spec.cards.length - remaining.length
-  const complete = remaining.length === 0
-
-  const sendIfComplete = (next: Record<string, SwipeDecision>) => {
-    if (spec.cards.every((card) => next[card.id] !== undefined)) reply.send(swipeReply(spec, next))
-  }
-
-  const decide = (decision: SwipeDecision) => {
-    const card = spec.cards.find((entry) => readDecisions()[entry.id] === undefined)
-    if (card === undefined || busy.current) return
-    busy.current = true
-    setAnnounce(`${decision === 'keep' ? 'Gardée' : 'Écartée'} : ${card.title}`)
-    const finish = () => {
-      busy.current = false
-      history.current.push(card.id)
-      setLeaving(null)
-      setDrag(0)
-      sendIfComplete(updateDecisions((current) => ({ ...current, [card.id]: decision })))
-    }
-    if (reducedMotion()) {
-      finish()
-      return
-    }
-    setLeaving(decision)
-    window.setTimeout(finish, SWIPE_LEAVE_MS)
-  }
-
-  const undo = () => {
-    if (busy.current) return
-    const current = readDecisions()
-    const decided = spec.cards.filter((card) => current[card.id] !== undefined)
-    const last = history.current.pop() ?? decided[decided.length - 1]?.id
-    if (last === undefined) return
-    updateDecisions((latest) => {
-      const next = { ...latest }
-      delete next[last]
-      return next
-    })
-    setAnnounce('Dernier tri annulé')
-  }
-
-  const flip = (id: string) => {
-    sendIfComplete(updateDecisions((current) => ({ ...current, [id]: current[id] === 'keep' ? 'drop' : 'keep' })))
-  }
-
-  const restart = () => {
-    history.current = []
-    updateDecisions(() => ({}))
-    reply.send(null)
-  }
-
-  const threshold = () => Math.min(120, (cardRef.current?.clientWidth || 360) * 0.28)
-
-  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || busy.current) return
-    if ((event.target as HTMLElement).closest('a, button')) return
-    start.current = { x: event.clientX, y: event.clientY, id: event.pointerId }
-    event.currentTarget.setPointerCapture?.(event.pointerId)
-    setDragging(true)
-  }
-  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    if (start.current === null || start.current.id !== event.pointerId) return
-    setDrag(event.clientX - start.current.x)
-  }
-  const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
-    if (start.current === null || start.current.id !== event.pointerId) return
-    const distance = event.clientX - start.current.x
-    start.current = null
-    setDragging(false)
-    if (Math.abs(distance) >= threshold()) decide(distance > 0 ? 'keep' : 'drop')
-    else setDrag(0)
-  }
-  const onPointerCancel = () => {
-    start.current = null
-    setDragging(false)
-    setDrag(0)
-  }
-
-  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if ((event.target as HTMLElement).closest('input, textarea, [contenteditable="true"]')) return
-    if (event.key === 'ArrowRight') { event.preventDefault(); decide('keep') }
-    else if (event.key === 'ArrowLeft') { event.preventDefault(); decide('drop') }
-    else if (event.key === 'Backspace' || (event.key === 'z' && (event.ctrlKey || event.metaKey))) { event.preventDefault(); undo() }
-  }
-
-  const offset = leaving === 'keep' ? 1 : leaving === 'drop' ? -1 : 0
-  const travel = offset === 0 ? drag : offset * ((cardRef.current?.clientWidth || 360) + 120)
-  const strength = Math.min(1, Math.abs(travel) / threshold())
-  const kept = spec.cards.filter((card) => decisions[card.id] === 'keep')
-  const dropped = spec.cards.filter((card) => decisions[card.id] === 'drop')
-
+function ItemHeader({ item, index, ranked }: { item: ListItem; index: number; ranked: boolean }) {
   return (
-    <section className="pui pui-swipe" aria-label={spec.title} tabIndex={0} onKeyDown={onKeyDown}>
-      <header className="pui-head">
-        <div>
-          <h4 className="pui-title">{spec.title}</h4>
-          {spec.detail ? <p className="pui-detail">{spec.detail}</p> : null}
-        </div>
-        <span className="pui-kicker pui-progress" aria-label={`${done} sur ${spec.cards.length} triées`}>
-          {Math.min(done + 1, spec.cards.length)} / {spec.cards.length}
-        </span>
-      </header>
-      <span className="pui-sr" aria-live="polite">{announce}</span>
-      {complete ? (
-        <div className="pui-swipe-summary">
-          <SummaryColumn label="Gardées" tone="keep" cards={kept} onFlip={flip} />
-          <SummaryColumn label="Écartées" tone="drop" cards={dropped} onFlip={flip} />
-        </div>
-      ) : (
-        <>
-          <div className="pui-deck">
-            {remaining.slice(0, 3).reverse().map((card) => {
-              const depth = remaining.indexOf(card)
-              const isTop = depth === 0
-              const style = isTop
-                ? { transform: `translateX(${travel}px) rotate(${Math.max(-6, Math.min(6, travel / 40))}deg)` }
-                : { transform: `translateY(${depth * 7}px) scale(${1 - depth * 0.035})` }
-              return (
-                <div
-                  key={card.id}
-                  ref={isTop ? cardRef : undefined}
-                  className={`pui-card${isTop ? ' is-top' : ` is-behind is-depth-${depth}`}${isTop && dragging ? ' is-dragging' : ''}${isTop && leaving ? ' is-leaving' : ''}`}
-                  style={style}
-                  aria-hidden={!isTop}
-                  onPointerDown={isTop ? onPointerDown : undefined}
-                  onPointerMove={isTop ? onPointerMove : undefined}
-                  onPointerUp={isTop ? onPointerUp : undefined}
-                  onPointerCancel={isTop ? onPointerCancel : undefined}
-                >
-                  {isTop ? (
-                    <>
-                      <span className="pui-stamp is-keep" style={{ opacity: travel > 0 ? strength : 0 }}>Garder</span>
-                      <span className="pui-stamp is-drop" style={{ opacity: travel < 0 ? strength : 0 }}>Écarter</span>
-                    </>
-                  ) : null}
-                  {card.meta ? <span className="pui-kicker">{card.meta}</span> : null}
-                  <strong className="pui-card-title">{card.title}</strong>
-                  {card.body ? <p className="pui-card-body">{card.body}</p> : null}
-                  {card.tags.length > 0 || card.score !== null ? (
-                    <span className="pui-tags">
-                      {card.tags.map((tag) => <span key={tag} className="pui-tag">{tag}</span>)}
-                      {card.score !== null ? <span className="pui-score">{card.score}/10</span> : null}
-                    </span>
-                  ) : null}
-                </div>
-              )
-            })}
-          </div>
-          <div className="pui-swipe-actions">
-            <button type="button" className="pui-round is-drop" onClick={() => decide('drop')} aria-label={top ? `Écarter ${top.title}` : 'Écarter'}>
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
-              <span>Écarter</span>
-            </button>
-            <button type="button" className="pui-round is-undo" onClick={undo} disabled={done === 0} aria-label="Annuler le dernier tri">
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5.5 3.5 2.5 6.5l3 3M3 6.5h6.5a4 4 0 0 1 0 8H7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
-            </button>
-            <button type="button" className="pui-round is-keep" onClick={() => decide('keep')} aria-label={top ? `Garder ${top.title}` : 'Garder'}>
-              <span>Garder</span>
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
-            </button>
-          </div>
-        </>
-      )}
-      <footer className="pui-foot">
-        <ReplyStatus
-          pending={reply.pending}
-          connected={reply.connected}
-          idle={complete ? 'Tri terminé' : 'Glisse à droite pour garder, à gauche pour écarter · flèches du clavier'}
-        />
-        {done > 0 && !complete && reply.connected ? (
-          <button type="button" className="pui-ghost" onClick={() => reply.send(swipeReply(spec, decisions))}>Envoyer le tri partiel</button>
-        ) : null}
-        {complete ? <button type="button" className="pui-ghost" onClick={restart}>Recommencer</button> : null}
-      </footer>
+    <span className="pui-item-head">
+      <Rank index={index} ranked={ranked} />
+      <MaybeLink href={item.href} className="pui-item-title">{item.title}</MaybeLink>
+      {item.subtitle ? <span className="pui-item-subtitle">{item.subtitle}</span> : null}
+      {item.badge ? <BadgeChip badge={item.badge} /> : null}
+    </span>
+  )
+}
+
+function ItemAside({ item }: { item: ListItem }) {
+  if (!item.score && !item.value) return null
+  return (
+    <span className="pui-item-aside">
+      {item.value ? <span className="pui-item-value">{item.value}</span> : null}
+      {item.score ? <ScoreGauge value={item.score.value} max={item.score.max} /> : null}
+    </span>
+  )
+}
+
+function List({ spec, onImageOpen }: { spec: ListSpec; onImageOpen?: OpenImage }) {
+  const rich = spec.items.some((item) => item.image || item.description || item.bullets.length > 0)
+  const withImages = spec.items.some((item) => item.image)
+  return (
+    <section className={`pui pui-list${rich ? ' is-rich' : ' is-compact'}`} aria-label={spec.title ?? 'Liste'}>
+      <Title title={spec.title} detail={spec.detail} />
+      <ol className="pui-items">
+        {spec.items.map((item, index) => (
+          <li key={`${item.title}-${index}`} className="pui-item">
+            {rich && withImages ? <UiImage src={item.image} alt={item.title} className="pui-item-image" onOpen={item.image ? onImageOpen : undefined} /> : null}
+            <span className="pui-item-main">
+              <ItemHeader item={item} index={index} ranked={spec.ranked} />
+              {item.description ? <span className="pui-item-description">{item.description}</span> : null}
+              {item.bullets.length > 0 ? <ul className="pui-item-bullets">{item.bullets.map((bullet) => <li key={bullet}>{bullet}</li>)}</ul> : null}
+              {item.meta.length > 0 ? <span className="pui-item-meta">{item.meta.join(' · ')}</span> : null}
+              {item.links.length > 0 ? (
+                <span className="pui-item-links">
+                  {item.links.map((link) => <ExternalLink key={link.href} href={link.href} className="pui-item-link">{link.label} ↗</ExternalLink>)}
+                </span>
+              ) : null}
+            </span>
+            <ItemAside item={item} />
+          </li>
+        ))}
+      </ol>
     </section>
   )
 }
 
-function SummaryColumn({ label, tone, cards, onFlip }: {
-  label: string
-  tone: SwipeDecision
-  cards: SwipeSpec['cards']
-  onFlip: (id: string) => void
-}) {
+function Cards({ spec }: { spec: CardsSpec }) {
+  const withImages = spec.items.some((item) => item.image)
   return (
-    <div className={`pui-summary-column is-${tone}`}>
-      <span className="pui-summary-label">{label} <b>{cards.length}</b></span>
-      {cards.length === 0 ? <span className="pui-summary-empty">Aucune</span> : (
-        <ul>
-          {cards.map((card) => (
-            <li key={card.id}>
-              <button
-                type="button"
-                title={tone === 'keep' ? 'Déplacer dans les écartées' : 'Déplacer dans les gardées'}
-                onClick={() => onFlip(card.id)}
-              >
-                {card.title}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+    <section className="pui pui-cards" aria-label={spec.title ?? 'Cartes'}>
+      <Title title={spec.title} />
+      <div className={`pui-card-grid${withImages ? ' has-images' : ''}`}>
+        {spec.items.map((item, index) => {
+          const content = (
+            <>
+              {withImages ? (
+                <span className="pui-info-cover">
+                  <UiImage src={item.image} alt={item.title} className="pui-info-image" />
+                  {item.badge ? <BadgeChip badge={item.badge} /> : null}
+                </span>
+              ) : null}
+              <span className="pui-info-text">
+                {item.meta ? <span className="pui-kicker">{item.meta}</span> : null}
+                <strong className="pui-card-title">{item.title}{item.href ? <span className="pui-card-arrow" aria-hidden="true"> ↗</span> : null}</strong>
+                {!withImages && item.badge ? <BadgeChip badge={item.badge} /> : null}
+                {item.body ? <span className="pui-card-body">{item.body}</span> : null}
+                {item.tags.length > 0 ? (
+                  <span className="pui-tags">{item.tags.map((tag) => <span key={tag} className="pui-tag">{tag}</span>)}</span>
+                ) : null}
+              </span>
+            </>
+          )
+          return item.href
+            ? <ExternalLink key={`${item.title}-${index}`} href={item.href} className="pui-info-card is-link">{content}</ExternalLink>
+            : <div key={`${item.title}-${index}`} className="pui-info-card">{content}</div>
+        })}
+      </div>
+    </section>
+  )
+}
+
+const GALLERY_TILES = 3
+
+function Gallery({ spec, onImageOpen }: { spec: GallerySpec; onImageOpen?: OpenImage }) {
+  const shown = spec.images.slice(0, GALLERY_TILES)
+  const hidden = spec.images.length - shown.length
+  return (
+    <section className="pui pui-gallery" aria-label={spec.title ?? 'Images'}>
+      <Title title={spec.title} />
+      <div className={`pui-mosaic is-${shown.length}`}>
+        {shown.map((image, index) => (
+          <figure key={`${image.src}-${index}`} className="pui-tile">
+            <UiImage src={image.src} alt={image.alt} className="pui-tile-image" onOpen={onImageOpen} />
+            {image.caption ? <figcaption>{image.caption}</figcaption> : null}
+            {index === shown.length - 1 && hidden > 0 ? <span className="pui-more" aria-label={`${hidden} images de plus`}>+{hidden}</span> : null}
+          </figure>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function Compare({ spec }: { spec: CompareSpec }) {
+  const steps = spec.max <= 10 && Number.isInteger(spec.max) ? spec.max : 5
+  return (
+    <section className="pui pui-compare" aria-label={spec.title ?? 'Comparatif'}>
+      <Title title={spec.title} detail={spec.detail ?? `Notes sur ${spec.max}`} />
+      <div className="pui-compare-scroll">
+        <table className="pui-compare-table" style={{ '--criteria': spec.criteria.length } as CSSProperties}>
+          <thead>
+            <tr>
+              <th scope="col"><span className="pui-sr">Élément</span></th>
+              {spec.criteria.map((criterion) => <th key={criterion} scope="col">{criterion}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {spec.rows.map((row) => (
+              <tr key={row.label}>
+                <th scope="row"><MaybeLink href={row.href} className="pui-compare-label">{row.label}</MaybeLink></th>
+                {row.scores.map((value, index) => {
+                  const ratio = value === null ? 0 : Math.max(0, Math.min(1, value / spec.max))
+                  return (
+                    <td key={spec.criteria[index]}>
+                      <span
+                        className={`pui-heat${value === null ? ' is-empty' : ratio >= 0.6 ? ' is-strong' : ''}`}
+                        style={{ '--heat': `${Math.round(10 + ratio * 72)}%` } as CSSProperties}
+                        title={`${row.label} · ${spec.criteria[index]} : ${value === null ? 'non noté' : `${value}/${spec.max}`}`}
+                      >
+                        {value === null ? '—' : `${value}/${spec.max}`}
+                      </span>
+                    </td>
+                  )
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <footer className="pui-heat-legend" aria-hidden="true">
+        {Array.from({ length: steps }, (_, index) => {
+          const value = Math.round(((index + 1) / steps) * spec.max * 10) / 10
+          return <span key={index}><i style={{ '--heat': `${Math.round(10 + ((index + 1) / steps) * 72)}%` } as CSSProperties} />{value}</span>
+        })}
+      </footer>
+    </section>
   )
 }
 
 function Stats({ spec }: { spec: StatsSpec }) {
   return (
     <section className="pui pui-stats" aria-label={spec.title ?? 'Chiffres clés'}>
-      {spec.title ? <header className="pui-head"><h4 className="pui-title">{spec.title}</h4></header> : null}
+      <Title title={spec.title} />
       <div className="pui-stat-grid">
         {spec.items.map((item) => (
           <div key={item.label} className="pui-stat">
@@ -400,45 +354,23 @@ function Stats({ spec }: { spec: StatsSpec }) {
   )
 }
 
-function Cards({ spec }: { spec: CardsSpec }) {
-  return (
-    <section className="pui pui-cards" aria-label={spec.title ?? 'Cartes'}>
-      {spec.title ? <header className="pui-head"><h4 className="pui-title">{spec.title}</h4></header> : null}
-      <div className="pui-card-grid">
-        {spec.items.map((item, index) => {
-          const content = (
-            <>
-              {item.meta ? <span className="pui-kicker">{item.meta}</span> : null}
-              <strong className="pui-card-title">{item.title}</strong>
-              {item.body ? <p className="pui-card-body">{item.body}</p> : null}
-              {item.tags.length > 0 ? (
-                <span className="pui-tags">{item.tags.map((tag) => <span key={tag} className="pui-tag">{tag}</span>)}</span>
-              ) : null}
-            </>
-          )
-          return item.href
-            ? <ExternalLink key={`${item.title}-${index}`} href={item.href} className="pui-info-card is-link">{content}</ExternalLink>
-            : <div key={`${item.title}-${index}`} className="pui-info-card">{content}</div>
-        })}
-      </div>
-    </section>
-  )
-}
-
-function Component({ spec, scope, stateKey }: { spec: UiSpec; scope: string; stateKey: string }) {
+function Component({ spec, scope, stateKey, onImageOpen }: { spec: UiSpec; scope: string; stateKey: string; onImageOpen?: OpenImage }) {
   switch (spec.type) {
     case 'choice': return <Choice spec={spec} scope={scope} stateKey={stateKey} />
-    case 'swipe': return <Swipe spec={spec} scope={scope} stateKey={stateKey} />
+    case 'list': return <List spec={spec} onImageOpen={onImageOpen} />
+    case 'cards': return <Cards spec={spec} />
+    case 'gallery': return <Gallery spec={spec} onImageOpen={onImageOpen} />
+    case 'compare': return <Compare spec={spec} />
     case 'chart': return <UiChart spec={spec} />
     case 'stats': return <Stats spec={spec} />
-    case 'cards': return <Cards spec={spec} />
   }
 }
 
-export default function PupitreUi({ source, scope, streaming = false }: {
+export default function PupitreUi({ source, scope, streaming = false, onImageOpen }: {
   source: string
   scope: string
   streaming?: boolean
+  onImageOpen?: OpenImage
 }) {
   const parsed = parseUi(source)
   if (!parsed.ok) {
@@ -460,7 +392,7 @@ export default function PupitreUi({ source, scope, streaming = false }: {
   return (
     <div className="pui-stack">
       {parsed.specs.map((spec, index) => (
-        <Component key={`${spec.type}-${index}`} spec={spec} scope={scope} stateKey={`${base}:${index}`} />
+        <Component key={`${spec.type}-${index}`} spec={spec} scope={scope} stateKey={`${base}:${index}`} onImageOpen={onImageOpen} />
       ))}
     </div>
   )

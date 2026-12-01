@@ -10,6 +10,7 @@ import { mediaUrl } from './transport'
 import { ExternalLink, LocalFileLink, localFilePath } from './externalLink'
 import { FileCitation } from './FileCitation'
 import PupitreUi from './PupitreUi'
+import { ScoreGauge } from './ScoreGauge'
 import { PUPITRE_UI_LANGUAGE } from './pupitreUiSpec'
 
 /** GFM : tableaux, listes de tâches, barré, autolinks. */
@@ -39,6 +40,8 @@ const TASK_CONTEXT = createContext<TaskContextValue | null>(null)
 const TASK_INDEX = createContext(1)
 const SECTIONS = createContext<SectionRange[]>([])
 const STREAMING = createContext(false)
+/** Note sur 10 retirée de la fin d'une ligne d'action, par numéro de ligne source. */
+const SCORES = createContext<Map<number, number>>(new Map())
 
 function hash(text: string): string {
   let value = 2_166_136_261
@@ -62,13 +65,26 @@ function nodeText(node: any): string {
  * ensuite de savoir si une case cochée est une action ou une piste, sans
  * polluer le Markdown d'un marqueur.
  */
+const TRAILING_SCORE = /\s+\(?(\d{1,2}(?:[.,]\d)?)\s*\/\s*10\)?\s*$/u
+
 function normalizeActionChecklists(markdown: string, format: ActionFormat): {
   source: string
   sections: SectionRange[]
+  scores: Map<number, number>
 } {
   const lines = markdown.split('\n')
   const sections: SectionRange[] = []
+  const scores = new Map<number, number>()
   let current: SectionRange | null = null
+  const withoutScore = (line: string, lineNumber: number) => {
+    if (line.includes(' OU ')) return line
+    const match = line.match(TRAILING_SCORE)
+    if (!match) return line
+    const value = Number(match[1].replace(',', '.'))
+    if (!(value >= 0 && value <= 10)) return line
+    scores.set(lineNumber, value)
+    return line.slice(0, match.index)
+  }
 
   const close = (lastLine: number) => {
     if (current) {
@@ -92,16 +108,16 @@ function normalizeActionChecklists(markdown: string, format: ActionFormat): {
       return line
     }
     if (current.kind === 'do-this' && /^\s*\d+[.)]\s+/u.test(line)) {
-      return line.replace(/^(\s*)\d+[.)]\s+/u, '$1- [ ] ')
+      return withoutScore(line.replace(/^(\s*)\d+[.)]\s+/u, '$1- [ ] '), lineNumber)
     }
     if (current.kind === 'follow-up' && /^\s*[-*]\s+(?!\[[ xX]\])/u.test(line)) {
-      return line.replace(/^(\s*)[-*]\s+/u, '$1- [ ] ')
+      return withoutScore(line.replace(/^(\s*)[-*]\s+/u, '$1- [ ] '), lineNumber)
     }
     return line
   }).join('\n')
 
   close(lines.length)
-  return { source, sections }
+  return { source, sections, scores }
 }
 
 /** Section d'appartenance d'un élément, d'après sa ligne dans la source. */
@@ -145,9 +161,15 @@ export function taskChoices(label: string, kind: SectionKind): TaskChoiceGroup |
   return { prompt, choices }
 }
 
-function choiceScore(choice: string): { text: string; score: string | null } {
-  const match = choice.match(/^(.*\S)\s+\(?(\d{1,2}\/10)\)?$/u)
-  return match ? { text: match[1], score: match[2] } : { text: choice, score: null }
+function choiceScore(choice: string): { text: string; score: number | null } {
+  const match = choice.match(/^(.*\S)\s+\(?(\d{1,2}(?:[.,]\d)?)\/10\)?$/u)
+  const text = (match ? match[1] : choice).replace(/^★\s*/u, '')
+  const score = match ? Number(match[2].replace(',', '.')) : null
+  return { text, score: score !== null && score <= 10 ? score : null }
+}
+
+function Star() {
+  return <svg className="markdown-task-star" width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d="m8 1.5 1.9 4.1 4.5.5-3.4 3 1 4.4L8 11.2 4 13.5l1-4.4-3.4-3 4.5-.5Z" fill="currentColor" /></svg>
 }
 
 function MarkdownTaskItem({ node, children, props }: { node: any; children: any; props: any }) {
@@ -171,6 +193,8 @@ function MarkdownTaskItem({ node, children, props }: { node: any; children: any;
     onToggle?.({ scope, index, label, kind }, next)
   }
   const { checkbox, body } = splitCheckbox(children)
+  const itemScore = useContext(SCORES).get(node?.position?.start?.line ?? 0)
+  const recommended = kind === 'follow-up' && label.startsWith('★')
   if (choiceGroup !== null) {
     return (
       <li {...props} className={`${props.className ?? ''} markdown-task-item markdown-task-choice`.trim()}>
@@ -194,10 +218,16 @@ function MarkdownTaskItem({ node, children, props }: { node: any; children: any;
                   type="button"
                   className={className}
                   aria-pressed={isSelected}
+                  aria-label={choice}
                   onClick={() => onToggle?.({ scope, index, label: choiceLabel, kind }, !isSelected)}
                 >
-                  {text}
-                  {score ? <>{' '}<span className="markdown-task-choice-score">{score}</span></> : null}
+                  <span className="markdown-task-choice-text">
+                    {choice.startsWith('★') ? <Star /> : null}
+                    {text}
+                  </span>
+                  {score !== null ? (
+                    <ScoreGauge value={score} emphasis={choice.startsWith('★')} labelClassName="markdown-task-choice-score" />
+                  ) : null}
                 </button>
               )
             })}
@@ -210,7 +240,7 @@ function MarkdownTaskItem({ node, children, props }: { node: any; children: any;
     <TASK_CONTEXT.Provider value={{ checked, label, toggle }}>
       <li
         {...props}
-        className={`${props.className ?? ''} markdown-task-item${kind === 'follow-up' && label.startsWith('★') ? ' is-recommended' : ''}`.trim()}
+        className={`${props.className ?? ''} markdown-task-item${recommended ? ' is-recommended' : ''}${itemScore !== undefined ? ' has-score' : ''}`.trim()}
         // Toute la ligne est cliquable ; la case garde son propre onChange, d'où
         // le filtre sur la cible pour ne pas basculer deux fois.
         onClick={(event: any) => {
@@ -221,6 +251,7 @@ function MarkdownTaskItem({ node, children, props }: { node: any; children: any;
         {checkbox}
         <span className="markdown-task-number" aria-hidden="true">{index}</span>
         <span className="markdown-task-body">{body}</span>
+        {itemScore !== undefined ? <ScoreGauge value={itemScore} emphasis={recommended} /> : null}
         {kind === 'follow-up' && stash ? <StashButton state={stash.states[stashKey({ scope, index, kind })]} label={label} onStash={() => stash.stash({ scope, index, label, kind })} /> : null}
       </li>
     </TASK_CONTEXT.Provider>
@@ -310,7 +341,8 @@ function fencedSource(node: any, language: string): string | null {
 const mermaidSource = (node: any) => fencedSource(node, 'mermaid')
 
 function PupitreUiFence({ source }: { source: string }) {
-  return <PupitreUi source={source} scope={useContext(MARKDOWN_SCOPE)} streaming={useContext(STREAMING)} />
+  const { onOpen } = useContext(MARKDOWN_IMAGE_CONTEXT)
+  return <PupitreUi source={source} scope={useContext(MARKDOWN_SCOPE)} streaming={useContext(STREAMING)} onImageOpen={onOpen} />
 }
 
 /** Bloc ```commit d'une tâche : le message que la file reprend pour le commit. */
@@ -452,7 +484,7 @@ function MarkdownImpl({
   streaming?: boolean
 }) {
   const format = useContext(ActionFormatContext)
-  const { source, sections } = useMemo(
+  const { source, sections, scores } = useMemo(
     () => normalizeActionChecklists(children, format),
     [children, format],
   )
@@ -462,11 +494,13 @@ function MarkdownImpl({
     <MARKDOWN_SCOPE.Provider value={scope ?? hash(source)}>
       <MARKDOWN_IMAGE_CONTEXT.Provider value={{ onOpen: onImageOpen, onLoad: onImageLoad }}>
         <SECTIONS.Provider value={sections}>
+          <SCORES.Provider value={scores}>
           <STREAMING.Provider value={streaming}>
             <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={COMPONENTS}>
               {source}
             </ReactMarkdown>
           </STREAMING.Provider>
+          </SCORES.Provider>
         </SECTIONS.Provider>
       </MARKDOWN_IMAGE_CONTEXT.Provider>
     </MARKDOWN_SCOPE.Provider>

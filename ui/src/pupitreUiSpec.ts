@@ -7,13 +7,32 @@
 
 export const PUPITRE_UI_LANGUAGE = 'pupitre-ui'
 
+/** Une note et son échelle : 8 sur 10, 4 sur 5, 99 sur 100. */
+export interface Score {
+  value: number
+  max: number
+}
+
+export type Tone = 'good' | 'warn' | 'bad' | 'neutral' | 'accent'
+
+export interface Badge {
+  label: string
+  tone: Tone
+}
+
+export interface Link {
+  label: string
+  href: string
+}
+
 export interface ChoiceOption {
   id: string
   label: string
   detail: string | null
   recommended: boolean
-  score: number | null
+  score: Score | null
   tags: string[]
+  image: string | null
 }
 
 export interface ChoiceSpec {
@@ -24,20 +43,53 @@ export interface ChoiceSpec {
   options: ChoiceOption[]
 }
 
-export interface SwipeCard {
-  id: string
+export interface ListItem {
   title: string
-  body: string | null
-  meta: string | null
-  tags: string[]
-  score: number | null
+  href: string | null
+  subtitle: string | null
+  description: string | null
+  meta: string[]
+  image: string | null
+  score: Score | null
+  value: string | null
+  badge: Badge | null
+  bullets: string[]
+  links: Link[]
 }
 
-export interface SwipeSpec {
-  type: 'swipe'
-  title: string
+export interface ListSpec {
+  type: 'list'
+  title: string | null
   detail: string | null
-  cards: SwipeCard[]
+  ranked: boolean
+  items: ListItem[]
+}
+
+export interface GalleryImage {
+  src: string
+  alt: string
+  caption: string | null
+}
+
+export interface GallerySpec {
+  type: 'gallery'
+  title: string | null
+  images: GalleryImage[]
+}
+
+export interface CompareRow {
+  label: string
+  href: string | null
+  scores: Array<number | null>
+}
+
+export interface CompareSpec {
+  type: 'compare'
+  title: string | null
+  detail: string | null
+  max: number
+  criteria: string[]
+  rows: CompareRow[]
 }
 
 export type ChartKind = 'bar' | 'hbar' | 'line' | 'area' | 'donut'
@@ -57,7 +109,7 @@ export interface ChartSpec {
   series: ChartSeries[]
 }
 
-export type StatTone = 'good' | 'bad' | 'neutral'
+export type StatTone = Extract<Tone, 'good' | 'bad' | 'neutral'>
 
 export interface StatItem {
   label: string
@@ -80,6 +132,8 @@ export interface InfoCard {
   meta: string | null
   tags: string[]
   href: string | null
+  image: string | null
+  badge: Badge | null
 }
 
 export interface CardsSpec {
@@ -88,7 +142,7 @@ export interface CardsSpec {
   items: InfoCard[]
 }
 
-export type UiSpec = ChoiceSpec | SwipeSpec | ChartSpec | StatsSpec | CardsSpec
+export type UiSpec = ChoiceSpec | ListSpec | CardsSpec | GallerySpec | CompareSpec | ChartSpec | StatsSpec
 
 export type UiParse =
   | { ok: true; specs: UiSpec[] }
@@ -96,16 +150,19 @@ export type UiParse =
 
 export const MAX_CHART_SERIES = 8
 const MAX_CHOICE_OPTIONS = 12
-const MAX_SWIPE_CARDS = 40
+const MAX_GALLERY = 12
+const MAX_CRITERIA = 8
 const MAX_CHART_LABELS = 60
 const MAX_ITEMS = 24
 
 const TYPE_ALIASES: Record<string, UiSpec['type']> = {
   choice: 'choice', choices: 'choice', select: 'choice', question: 'choice', options: 'choice', choix: 'choice',
-  swipe: 'swipe', deck: 'swipe', tinder: 'swipe', tri: 'swipe',
+  list: 'list', ranking: 'list', rank: 'list', classement: 'list', liste: 'list', entities: 'list', items: 'list',
+  cards: 'cards', card: 'cards', grid: 'cards', cartes: 'cards', carousel: 'cards',
+  gallery: 'gallery', images: 'gallery', galerie: 'gallery', photos: 'gallery',
+  compare: 'compare', comparison: 'compare', matrix: 'compare', heatmap: 'compare', comparatif: 'compare',
   chart: 'chart', graph: 'chart', graphique: 'chart', plot: 'chart',
   stats: 'stats', stat: 'stats', kpi: 'stats', kpis: 'stats', metrics: 'stats', metric: 'stats',
-  cards: 'cards', card: 'cards', grid: 'cards', cartes: 'cards',
 }
 
 const CHART_ALIASES: Record<string, ChartKind> = {
@@ -139,11 +196,70 @@ function tags(value: unknown): string[] {
   return list(value).map((tag) => text(tag)).filter((tag): tag is string => tag !== null).slice(0, 6)
 }
 
-/** Accepte 8, "8", "8/10" et "8,5". */
-function score(value: unknown): number | null {
-  const raw = typeof value === 'string' ? value.replace(',', '.').replace(/\/\s*10$/u, '') : value
-  const number = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : Number.NaN
-  return Number.isFinite(number) ? Math.max(0, Math.min(10, number)) : null
+/** Accepte 8, "8", "8/10", "4/5", "8,5" et "99 %" ; l'échelle par défaut est sur 10. */
+function score(value: unknown, fallbackMax = 10): Score | null {
+  if (isRecord(value)) {
+    const inner = score(value.value ?? value.score, fallbackMax)
+    const max = toNumber(value.max)
+    return inner && max !== null && max > 0 ? { value: Math.min(inner.value, max), max } : inner
+  }
+  if (typeof value === 'string') {
+    const ratio = value.match(/^\s*(-?\d+(?:[.,]\d+)?)\s*\/\s*(\d+(?:[.,]\d+)?)\s*$/u)
+    if (ratio) {
+      const max = Number(ratio[2].replace(',', '.'))
+      const number = Number(ratio[1].replace(',', '.'))
+      return max > 0 ? { value: Math.max(0, Math.min(max, number)), max } : null
+    }
+    if (/%\s*$/u.test(value)) {
+      const number = toNumber(value)
+      return number === null ? null : { value: Math.max(0, Math.min(100, number)), max: 100 }
+    }
+  }
+  const number = toNumber(value)
+  if (number === null) return null
+  return { value: Math.max(0, Math.min(fallbackMax, number)), max: fallbackMax }
+}
+
+/** Image affichable : https, média Pupitre ou data:image. */
+function image(...candidates: unknown[]): string | null {
+  for (const candidate of candidates) {
+    const value = isRecord(candidate) ? text(candidate.src, candidate.url) : text(candidate)
+    if (value === null) continue
+    if (/^https:\/\//iu.test(value) || value.startsWith('/media/') || /^data:image\//iu.test(value)) return value
+  }
+  return null
+}
+
+const TONES: Record<string, Tone> = {
+  good: 'good', ok: 'good', success: 'good', positive: 'good', bon: 'good', vert: 'good',
+  warn: 'warn', warning: 'warn', caution: 'warn', moyen: 'warn', orange: 'warn',
+  bad: 'bad', danger: 'bad', error: 'bad', negative: 'bad', mauvais: 'bad', rouge: 'bad',
+  accent: 'accent', info: 'accent', highlight: 'accent',
+}
+
+function badge(value: unknown, toneValue?: unknown): Badge | null {
+  if (isRecord(value)) return badge(value.label ?? value.text, value.tone ?? value.status)
+  const label = text(value)
+  if (label === null) return null
+  const name = typeof toneValue === 'string' ? toneValue.toLowerCase() : ''
+  return { label, tone: TONES[name] ?? 'neutral' }
+}
+
+function links(value: unknown): Link[] {
+  return list(value).flatMap((entry): Link[] => {
+    if (typeof entry === 'string') {
+      const href = safeHref(entry)
+      return href ? [{ label: new URL(href).hostname.replace(/^www\./u, ''), href }] : []
+    }
+    if (!isRecord(entry)) return []
+    const href = safeHref(entry.href ?? entry.url)
+    return href ? [{ label: text(entry.label, entry.title, entry.text) ?? new URL(href).hostname, href }] : []
+  }).slice(0, 4)
+}
+
+function strings(value: unknown, limit: number): string[] {
+  if (typeof value === 'string') return value.split(/\s*[·|]\s*/u).filter(Boolean).slice(0, limit)
+  return list(value).map((entry) => text(entry)).filter((entry): entry is string => entry !== null).slice(0, limit)
 }
 
 /** Accepte les nombres, et les chaînes « 1 234,5 », « 12 % » ou « 3.2k ». */
@@ -182,8 +298,9 @@ function choice(raw: Raw): ChoiceSpec | string {
       label: clean,
       detail: text(record.detail, record.description, record.body, record.hint),
       recommended: starred || record.recommended === true || record.recommande === true,
-      score: score(record.score ?? record.confidence),
+      score: score(record.score ?? record.confidence ?? record.rating),
       tags: tags(record.tags),
+      image: image(record.image, record.img, record.cover, record.thumbnail, record.thumb),
     }]
   }).slice(0, MAX_CHOICE_OPTIONS)
   if (options.length < 2) return 'un choix demande au moins deux options'
@@ -193,30 +310,6 @@ function choice(raw: Raw): ChoiceSpec | string {
     detail: text(raw.detail, raw.description, raw.subtitle),
     multiple: raw.multiple === true || raw.multi === true || raw.select === 'multiple',
     options,
-  }
-}
-
-function swipe(raw: Raw): SwipeSpec | string {
-  const used = new Set<string>()
-  const cards = list(raw.cards, raw.items, raw.options).flatMap((entry): SwipeCard[] => {
-    const record = isRecord(entry) ? entry : { title: entry }
-    const title = text(record.title, record.label, record.name, record.text)
-    if (title === null) return []
-    return [{
-      id: uniqueId(text(record.id) ?? title, used),
-      title,
-      body: text(record.body, record.detail, record.description, record.summary),
-      meta: text(record.meta, record.kicker, record.subtitle, record.category),
-      tags: tags(record.tags),
-      score: score(record.score),
-    }]
-  }).slice(0, MAX_SWIPE_CARDS)
-  if (cards.length === 0) return 'un paquet de cartes demande au moins une carte'
-  return {
-    type: 'swipe',
-    title: text(raw.title, raw.question, raw.prompt) ?? 'Cartes à trier',
-    detail: text(raw.detail, raw.description, raw.subtitle),
-    cards,
   }
 }
 
@@ -277,10 +370,8 @@ function chart(raw: Raw): ChartSpec | string {
 }
 
 function tone(value: unknown): StatTone {
-  const name = typeof value === 'string' ? value.toLowerCase() : ''
-  if (['good', 'ok', 'positive', 'success', 'bon'].includes(name)) return 'good'
-  if (['bad', 'danger', 'negative', 'error', 'mauvais', 'warn', 'warning'].includes(name)) return 'bad'
-  return 'neutral'
+  const found = TONES[typeof value === 'string' ? value.toLowerCase() : '']
+  return found === 'good' ? 'good' : found === 'bad' || found === 'warn' ? 'bad' : 'neutral'
 }
 
 function trendOf(delta: string | null, raw: unknown): StatItem['trend'] {
@@ -314,6 +405,8 @@ function safeHref(value: unknown): string | null {
   return href !== null && /^https?:\/\//iu.test(href) ? href : null
 }
 
+const IMAGE_KEYS = (record: Raw) => image(record.image, record.img, record.cover, record.thumbnail, record.thumb, record.poster, record.photo)
+
 function cards(raw: Raw): CardsSpec | string {
   const items = list(raw.items, raw.cards).flatMap((entry): InfoCard[] => {
     const record = isRecord(entry) ? entry : { title: entry }
@@ -321,18 +414,85 @@ function cards(raw: Raw): CardsSpec | string {
     if (title === null) return []
     return [{
       title,
-      body: text(record.body, record.detail, record.description, record.text),
+      body: text(record.body, record.detail, record.description, record.text, record.caption),
       meta: text(record.meta, record.kicker, record.subtitle),
       tags: tags(record.tags),
       href: safeHref(record.href ?? record.url ?? record.link),
+      image: IMAGE_KEYS(record),
+      badge: badge(record.badge, record.tone),
     }]
   }).slice(0, MAX_ITEMS)
   if (items.length === 0) return 'des cartes demandent au moins un élément {title}'
   return { type: 'cards', title: text(raw.title), items }
 }
 
+function listSpec(raw: Raw): ListSpec | string {
+  const items = list(raw.items, raw.entries, raw.rows).flatMap((entry): ListItem[] => {
+    const record = isRecord(entry) ? entry : { title: entry }
+    const title = text(record.title, record.label, record.name)
+    if (title === null) return []
+    return [{
+      title,
+      href: safeHref(record.href ?? record.url ?? record.link),
+      subtitle: text(record.subtitle, record.year, record.author, record.kicker),
+      description: text(record.description, record.body, record.detail, record.summary, record.text),
+      meta: strings(record.meta ?? record.tags, 5),
+      image: IMAGE_KEYS(record),
+      score: score(record.score ?? record.rating ?? record.match),
+      value: text(record.value, record.figure),
+      badge: badge(record.badge ?? record.status, record.tone),
+      bullets: strings(record.bullets ?? record.points, 6),
+      links: links(record.links),
+    }]
+  }).slice(0, MAX_ITEMS)
+  if (items.length === 0) return 'une liste demande au moins un élément {title}'
+  return {
+    type: 'list',
+    title: text(raw.title),
+    detail: text(raw.detail, raw.subtitle, raw.description),
+    ranked: raw.ranked === true || raw.numbered === true || ['ranking', 'classement', 'rank'].includes((text(raw.type) ?? '').toLowerCase()),
+    items,
+  }
+}
+
+function gallery(raw: Raw): GallerySpec | string {
+  const images = list(raw.images, raw.items, raw.photos).flatMap((entry): GalleryImage[] => {
+    const record = isRecord(entry) ? entry : { src: entry }
+    const src = image(record.src, record.url, record.image)
+    if (src === null) return []
+    const caption = text(record.caption, record.title, record.label)
+    return [{ src, alt: text(record.alt) ?? caption ?? 'image', caption }]
+  }).slice(0, MAX_GALLERY)
+  if (images.length === 0) return 'une galerie demande au moins une image https'
+  return { type: 'gallery', title: text(raw.title), images }
+}
+
+function compare(raw: Raw): CompareSpec | string {
+  let criteria = strings(raw.criteria ?? raw.columns ?? raw.headers, MAX_CRITERIA)
+  const records = list(raw.rows, raw.items).filter(isRecord)
+  if (criteria.length === 0) {
+    const first = records.find((record) => isRecord(record.scores))
+    if (first) criteria = Object.keys(first.scores as Raw).slice(0, MAX_CRITERIA)
+  }
+  if (criteria.length === 0) return 'une comparaison demande des critères'
+  const rows = records.flatMap((record): CompareRow[] => {
+    const label = text(record.label, record.name, record.title)
+    if (label === null) return []
+    const source = record.scores ?? record.values
+    const values = isRecord(source)
+      ? criteria.map((criterion) => toNumber(source[criterion]))
+      : criteria.map((_, index) => toNumber(list(source)[index]))
+    return [{ label, href: safeHref(record.href ?? record.url), scores: values }]
+  }).slice(0, MAX_ITEMS)
+  if (rows.length === 0) return 'une comparaison demande au moins une ligne {label, scores}'
+  const highest = Math.max(...rows.flatMap((row) => row.scores.filter((value): value is number => value !== null)), 0)
+  const declared = toNumber(raw.max ?? raw.scale)
+  const max = declared !== null && declared > 0 ? declared : highest <= 5 ? 5 : highest <= 10 ? 10 : 100
+  return { type: 'compare', title: text(raw.title), detail: text(raw.detail, raw.subtitle, raw.description), max, criteria, rows }
+}
+
 const BUILDERS: Record<UiSpec['type'], (raw: Raw) => UiSpec | string> = {
-  choice, swipe, chart, stats, cards,
+  choice, list: listSpec, cards, gallery, compare, chart, stats,
 }
 
 function component(raw: unknown): UiSpec | string {
@@ -379,21 +539,6 @@ export function choiceReply(spec: ChoiceSpec, selected: string[]): string | null
   const labels = spec.options.filter((option) => selected.includes(option.id)).map((option) => option.label)
   if (labels.length === 0) return null
   return `Choix « ${spec.question} » : ${labels.join(' · ')}`
-}
-
-export type SwipeDecision = 'keep' | 'drop'
-
-/** Ligne ajoutée au message suivant pour un tri de cartes, ou null s'il n'a pas commencé. */
-export function swipeReply(spec: SwipeSpec, decisions: Record<string, SwipeDecision>): string | null {
-  const kept = spec.cards.filter((card) => decisions[card.id] === 'keep').map((card) => card.title)
-  const dropped = spec.cards.filter((card) => decisions[card.id] === 'drop').map((card) => card.title)
-  if (kept.length + dropped.length === 0) return null
-  const pending = spec.cards.length - kept.length - dropped.length
-  return [
-    `Tri « ${spec.title} » : gardées — ${kept.length > 0 ? kept.join(' · ') : 'aucune'}`,
-    `écartées — ${dropped.length > 0 ? dropped.join(' · ') : 'aucune'}`,
-    ...(pending > 0 ? [`${pending} pas encore triée${pending > 1 ? 's' : ''}`] : []),
-  ].join(' ; ')
 }
 
 function niceStep(span: number, count: number): number {

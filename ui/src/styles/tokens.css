@@ -99,6 +99,15 @@
   --viz-7: #9085e9;
   --viz-8: #e66767;
 
+  /* Médailles d'un classement et texte posé sur une photo : identiques dans
+     tous les thèmes, car posés sur leur propre fond. */
+  --medal-gold: #e5b54f;
+  --medal-silver: #b9bec8;
+  --medal-bronze: #c98a5d;
+  --on-medal: #1c1710;
+  --on-image: #ffffff;
+  --image-scrim: rgba(0, 0, 0, 0.62);
+
   /* Coloration syntaxique du lecteur de code */
   --code-keyword: #b3a8ff;
   --code-builtin: #7ad7e0;

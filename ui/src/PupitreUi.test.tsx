@@ -76,39 +76,75 @@ describe('bloc pupitre-ui', () => {
     expect(toggle.mock.calls.at(-1)?.[0].label).toBe('Choix « Q » : A · B')
   })
 
-  test('le tri de cartes n’écrit dans le message qu’une fois le paquet fini', () => {
-    const toggle = renderWithComposer(fence({ type: 'swipe', title: 'Pistes', cards: ['Cache', 'Index', 'Refonte'] }))
-
-    fireEvent.click(screen.getByRole('button', { name: 'Garder Cache' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Écarter Index' }))
-    expect(toggle).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Garder Refonte' }))
-
-    expect(toggle.mock.calls.map(([action]) => action.label))
-      .toEqual(['Tri « Pistes » : gardées — Cache · Refonte ; écartées — Index'])
-    fireEvent.click(screen.getByRole('button', { name: 'Index' }))
-    expect(toggle.mock.calls.at(-1)?.[0].label)
-      .toBe('Tri « Pistes » : gardées — Cache · Index · Refonte ; écartées — aucune')
-  })
-
-  test('les flèches du clavier trient la carte du dessus, retour arrière annule', () => {
-    renderWithComposer(fence({ type: 'swipe', title: 'Pistes', cards: ['Cache', 'Index'] }))
-    const deck = screen.getByRole('region', { name: 'Pistes' })
-
-    fireEvent.keyDown(deck, { key: 'ArrowLeft' })
-    expect(screen.getByRole('button', { name: 'Garder Index' })).toBeDefined()
-    fireEvent.keyDown(deck, { key: 'Backspace' })
-    expect(screen.getByRole('button', { name: 'Garder Cache' })).toBeDefined()
-  })
-
-  test('le tri survit au démontage du message par le fil virtualisé', () => {
-    const source = fence({ type: 'swipe', title: 'Pistes', cards: ['Cache', 'Index'] })
+  test('le choix survit au démontage du message par le fil virtualisé', () => {
+    const source = fence({ type: 'choice', question: 'Q', multiple: true, options: ['A', 'B'] })
     renderWithComposer(source)
-    fireEvent.click(screen.getByRole('button', { name: 'Écarter Cache' }))
+    fireEvent.click(screen.getByRole('button', { name: 'B' }))
     cleanup()
 
     renderWithComposer(source)
-    expect(screen.getByRole('button', { name: 'Garder Index' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'B' }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  test('la note d’une option se lit en jauge, la recommandée en accent', () => {
+    renderWithComposer(fence({ type: 'choice', question: 'Q', options: [{ label: 'A', score: 8, recommended: true }, { label: 'B', score: '2/5' }] }))
+    const [first, second] = [...document.querySelectorAll('.pui-option .score-gauge')]
+    expect(first!.classList.contains('is-emphasis')).toBe(true)
+    expect(first!.querySelectorAll('.score-gauge-segments i.is-full')).toHaveLength(8)
+    expect(first!.querySelectorAll('.score-gauge-segments i')).toHaveLength(10)
+    expect(second!.querySelectorAll('.score-gauge-segments i')).toHaveLength(5)
+    expect(second!.textContent).toBe('2/5')
+  })
+
+  test('une liste illustrée montre vignette, lien, rang et puces ; une image morte laisse l’initiale', () => {
+    render(<Markdown>{fence({ type: 'list', ranked: true, items: [
+      { title: 'Arma 3', subtitle: '(2013)', image: 'https://img.dev/arma.jpg', href: 'https://store.dev/arma', description: 'Le roi du modding.', bullets: ['Antistasi', 'ALiVE'], links: [{ label: 'Explorer les mods', href: 'https://mods.dev' }] },
+      { title: 'Halo Infinite', description: 'Forge gratuit.' },
+    ] })}</Markdown>)
+
+    expect(document.querySelectorAll('.pui-item')).toHaveLength(2)
+    expect([...document.querySelectorAll('.pui-rank')].map((rank) => rank.className)).toEqual(['pui-rank is-gold', 'pui-rank is-silver'])
+    expect(screen.getByRole('link', { name: 'Arma 3' }).getAttribute('href')).toBe('https://store.dev/arma')
+    expect(screen.getByRole('link', { name: 'Explorer les mods ↗' })).toBeDefined()
+    expect(document.querySelectorAll('.pui-item-bullets li')).toHaveLength(2)
+    const image = document.querySelector('img.pui-item-image') as HTMLImageElement
+    expect(image.getAttribute('referrerpolicy')).toBe('no-referrer')
+    expect(document.querySelectorAll('.ui-image-fallback')).toHaveLength(1)
+    fireEvent.error(image)
+    expect([...document.querySelectorAll('.ui-image-fallback')].map((tile) => tile.textContent)).toEqual(['A', 'H'])
+  })
+
+  test('une liste sans image ni description reste compacte, avec valeur alignée', () => {
+    render(<Markdown>{fence({ type: 'list', ranked: true, items: [{ title: 'Vampire Survivors', subtitle: '2022', value: '97,19' }, { title: 'Hades', value: '96,91' }] })}</Markdown>)
+    expect(document.querySelector('.pui-list')!.classList.contains('is-compact')).toBe(true)
+    expect([...document.querySelectorAll('.pui-item-value')].map((value) => value.textContent)).toEqual(['97,19', '96,91'])
+    expect(document.querySelector('img')).toBeNull()
+  })
+
+  test('une galerie montre trois tuiles, le reste en compteur, et ouvre la visionneuse', () => {
+    const opened = mock((_src: string, _alt: string) => {})
+    const images = Array.from({ length: 5 }, (_, index) => ({ src: `https://img.dev/${index}.jpg`, alt: `Capture ${index}` }))
+    render(<Markdown onImageOpen={opened}>{fence({ type: 'gallery', images })}</Markdown>)
+
+    expect(document.querySelectorAll('.pui-tile')).toHaveLength(3)
+    expect(document.querySelector('.pui-more')?.textContent).toBe('+2')
+    fireEvent.click(screen.getByRole('button', { name: 'Agrandir Capture 1' }))
+    expect(opened).toHaveBeenCalledWith('https://img.dev/1.jpg', 'Capture 1')
+  })
+
+  test('un comparatif colore chaque note selon l’échelle', () => {
+    render(<Markdown>{fence({ type: 'compare', max: 5, criteria: ['Bots', 'Manette'], rows: [{ label: 'Arma 3', scores: [5, 1] }] })}</Markdown>)
+    const cells = [...document.querySelectorAll('.pui-heat')] as HTMLElement[]
+    expect(cells.map((cell) => cell.textContent)).toEqual(['5/5', '1/5'])
+    expect(cells.map((cell) => cell.style.getPropertyValue('--heat'))).toEqual(['82%', '24%'])
+    expect(cells[0]!.classList.contains('is-strong')).toBe(true)
+  })
+
+  test('des cartes illustrées ouvrent leur lien et gardent leur badge', () => {
+    render(<Markdown>{fence({ type: 'cards', items: [{ title: 'X4: Foundations', body: 'Pour bâtir un empire.', image: 'https://img.dev/x4.jpg', href: 'https://store.dev/x4', badge: 'Coup de cœur' }] })}</Markdown>)
+    const card = screen.getByRole('link', { name: /X4: Foundations/u })
+    expect(card.getAttribute('href')).toBe('https://store.dev/x4')
+    expect(card.querySelector('.pui-info-cover .pui-chip')?.textContent).toBe('Coup de cœur')
   })
 
   test('un histogramme dessine une colonne par valeur et bascule en tableau', () => {
