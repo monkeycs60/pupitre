@@ -138,6 +138,7 @@ import type { McpHub } from "./mcp-hub";
 import { UI_EVENT_RETENTION_DAYS, validUiEvents, type UiEventStore } from "./stores/ui-events";
 import type { JarvisService } from "./jarvis";
 import { GptLiveRelay, type VoiceService } from "./voice";
+import type { VoiceDiffere } from "./voice-differe";
 import { refreshProjectPointers } from "./project-pointers";
 
 type EventListener = (conversationId: string, event: StoredEvent) => void;
@@ -220,6 +221,7 @@ export interface ServerDeps {
   visualFeedback?: VisualFeedbackService;
   jarvis?: JarvisService;
   voice?: VoiceService;
+  voiceDiffere?: VoiceDiffere;
   runningApplications?: (contexts: ApplicationContext[]) => RunningApplication[];
   /**
    * Arrêt propre du sidecar, déclenché par `POST /api/shutdown` : c'est ce qui
@@ -1453,6 +1455,8 @@ export function createServer(deps: ServerDeps) {
         if (jarvisResponse) return new Response(jarvisResponse.body, {status: jarvisResponse.status, headers: {...TAURI_CORS_HEADERS, "content-type": "application/json"}});
         const voiceResponse = await deps.voice?.handle(request, pathname);
         if (voiceResponse) return new Response(voiceResponse.body, {status: voiceResponse.status, headers: {...TAURI_CORS_HEADERS, "content-type": "application/json"}});
+        const differeResponse = await deps.voiceDiffere?.handle(request, pathname);
+        if (differeResponse) return new Response(differeResponse.body, {status: differeResponse.status, headers: {...TAURI_CORS_HEADERS, "content-type": "application/json"}});
 
         if (pathname === "/api/automatic-calls" && request.method === "GET") return json(deps.automaticCalls?.list() ?? []);
         const telegramResponse = await deps.telegram?.handle(request, pathname);

@@ -1,4 +1,5 @@
 import type { FleetItem, JarvisAction, JarvisAskInput, JarvisJob, StoredEvent } from './types'
+import type { DiffereOptions } from './voiceDiffere'
 import type { VoiceEngine, VoiceEngineEvent, VoiceEngineFactory, VoiceEngineId, VoiceScenarioId } from './voiceEngines'
 
 export interface VoiceLine {
@@ -51,6 +52,8 @@ export interface VoiceState {
   metrics: VoiceMetrics
   record: VoiceRecord | null
   standby: boolean
+  /** Étape du moteur différé ; null pour les moteurs en direct. */
+  phase: 'listening' | 'thinking' | 'speaking' | null
 }
 
 export interface VoiceControllerDeps {
@@ -70,6 +73,8 @@ export interface VoiceControllerDeps {
 export interface VoiceController {
   start(): Promise<void>
   stop(): Promise<void>
+  flush(): void
+  interrupt(): void
   /** Relève une fois la flotte ; l'appelant le répète à intervalle régulier. */
   watchAgents(): Promise<void>
   state(): VoiceState
@@ -91,6 +96,7 @@ export function createVoiceController(options: {
   projectId: string | null
   deps: VoiceControllerDeps
   onChange: (state: VoiceState) => void
+  differe?: DiffereOptions
 }): VoiceController {
   const { deps } = options
   const now = deps.now ?? Date.now
@@ -109,6 +115,7 @@ export function createVoiceController(options: {
     metrics: { startedAt: null, readyAt: null, firstAudioAt: null, endedAt: null, costUsd: null, delegations: 0, answerLatenciesMs: [] },
     record: null,
     standby: false,
+    phase: null,
   }
 
   function set(patch: Partial<VoiceState>) {
@@ -264,6 +271,15 @@ export function createVoiceController(options: {
       case 'standby':
         set({ standby: event.on })
         return
+      case 'phase':
+        set({ phase: event.phase })
+        return
+      case 'turn':
+        setMetrics({
+          delegations: current.metrics.delegations + 1,
+          answerLatenciesMs: [...current.metrics.answerLatenciesMs, event.latencyMs],
+        })
+        return
       case 'error':
         set({ error: event.message })
         return
@@ -279,7 +295,8 @@ export function createVoiceController(options: {
     if (finished) return
     finished = true
     if (current.metrics.endedAt === null) setMetrics({ endedAt: now() })
-    if (current.scenario !== 'films' || !deps.recordInterview) return
+    // Le moteur différé range lui-même l'appel : son agent Claude a toute la conversation.
+    if (current.engine === 'differe' || current.scenario !== 'films' || !deps.recordInterview) return
     const said = current.lines.filter((line) => line.role === 'user').map((line) => line.text).join(' ').trim()
     if (said.length < MIN_INTERVIEW_CHARS) return
     set({ record: { status: 'pending', detail: 'Transcription confiée à un agent de la Maison…' } })
@@ -295,7 +312,7 @@ export function createVoiceController(options: {
     async start() {
       set({ status: 'connecting', error: null })
       setMetrics({ startedAt: now() })
-      engine = deps.createEngine(options.engine, options.scenario, handle)
+      engine = deps.createEngine(options.engine, options.scenario, handle, options.differe)
       try {
         await engine.start()
       } catch (error) {
@@ -310,6 +327,8 @@ export function createVoiceController(options: {
       set({ status: 'ended' })
       await finish()
     },
+    flush: () => engine?.flush?.(),
+    interrupt: () => engine?.interrupt?.(),
     async watchAgents() {
       const running = current.agents.filter((agent) => agent.status === 'running')
       if (running.length === 0 || current.status !== 'live') return

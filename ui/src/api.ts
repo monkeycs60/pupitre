@@ -1594,6 +1594,25 @@ export function createVoiceSession(input: {
   return fetchJson('/api/voice/session', jsonPost(input))
 }
 
+export type VoiceSpeechVoice = 'phonon' | 'piper' | 'google'
+
+export function transcribeVoice(wav: Blob): Promise<{ text: string; ms: number }> {
+  return fetchJson('/api/voice/transcribe', { method: 'POST', headers: { 'content-type': 'audio/wav' }, body: wav })
+}
+
+export function speakVoice(text: string, voice: VoiceSpeechVoice): Promise<{ audio: string; seconds: number; usd: number }> {
+  return fetchJson('/api/voice/speak', jsonPost({ text, voice }))
+}
+
+export function voiceTurn(input: {
+  conversationId: string | null
+  scenario: 'films' | 'orchestration'
+  text: string
+  closing?: boolean
+}): Promise<{ conversationId: string; text: string; cancelled: boolean }> {
+  return fetchJson('/api/voice/turn', jsonPost(input))
+}
+
 export function askJarvis(input: JarvisAskInput): Promise<{ jobId: string }> {
   return fetchJson('/api/jarvis/ask', jsonPost(input))
 }

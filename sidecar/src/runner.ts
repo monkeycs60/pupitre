@@ -213,7 +213,7 @@ export class ConversationRunner {
     prompt: string,
     imageNames: string[],
     attachments: MediaAttachment[] = [],
-    options: { preamble?: string | Promise<string | null>; preamblePhase?: string } = {},
+    options: { preamble?: string | Promise<string | null>; preamblePhase?: string; responseFormat?: boolean } = {},
   ): Promise<TurnOutcome> {
     const conv = this.convs.get(conversationId);
     if (!conv) throw new Error("conversation inconnue");
@@ -379,7 +379,7 @@ export class ConversationRunner {
         + (preamble ? `\n\n---\n\n${preamble}` : "");
       const opts = {
         ...this.sessionOptions(conversationId, conv, project),
-        prompt: withActionFormat(providerPrompt, this.actionFormat()),
+        prompt: options.responseFormat === false ? providerPrompt : withActionFormat(providerPrompt, this.actionFormat()),
         cliSessionId: conv.cli_session_id,
         images: imageNames.map((name) => this.media.absolutePath(name)),
         attachments,

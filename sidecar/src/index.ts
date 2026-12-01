@@ -80,6 +80,8 @@ import { fleetSnapshot } from "./fleet";
 import { claudeJarvisPrewarm, jarvisGenerator, JarvisService } from "./jarvis";
 import { jevRouter } from "./jarvis-router";
 import { VoiceService } from "./voice";
+import { VoiceDiffere } from "./voice-differe";
+import { LocalSpeech } from "./speech";
 
 /** 128 + SIGTERM, la convention shell pour « terminé par un signal ». */
 const KILLED_EXIT_CODE = 143;
@@ -95,6 +97,10 @@ if (process.argv.includes("--pupitre-mcp")) {
   const presets = new PresetStore(db);
   const settings = new SettingsStore(db);
   const conversations = new ConversationStore(db);
+  const geminiKey = () => {
+    const tokens = settings.get<Record<string, string>>(INTEGRATION_TOKENS_KEY) ?? {};
+    return tokens.gemini || process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_GEMINI_API_KEY?.trim() || null;
+  };
   conversations.backfillPresetIds(presets);
   conversations.sweepPendingHandoffs();
   const media = new MediaStore(dir);
@@ -492,10 +498,13 @@ if (process.argv.includes("--pupitre-mcp")) {
         const tokens = settings.get<Record<string, string>>(INTEGRATION_TOKENS_KEY) ?? {};
         return tokens.openai ?? process.env.OPENAI_API_KEY?.trim() ?? null;
       },
-      geminiKey: () => {
-        const tokens = settings.get<Record<string, string>>(INTEGRATION_TOKENS_KEY) ?? {};
-        return tokens.gemini || process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_GEMINI_API_KEY?.trim() || null;
-      },
+      geminiKey,
+    }),
+    voiceDiffere: new VoiceDiffere({
+      speech: new LocalSpeech({ geminiKey }),
+      conversations,
+      runner,
+      projects,
     }),
   }), port);
   void problems.resume();

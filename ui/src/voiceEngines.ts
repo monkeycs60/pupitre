@@ -1,13 +1,15 @@
 import { createVoiceSession } from './api'
 import { webSocketUrl } from './transport'
+import { createDiffereEngine, DIFFERE_DEFAULTS, type DiffereOptions } from './voiceDiffere'
 import { base64ToInt16, bytesToBase64, Pcm16Player, startPcm16Capture } from './voicePcm'
 
-export type VoiceEngineId = 'gpt-live' | 'gemini-live'
+export type VoiceEngineId = 'gpt-live' | 'gemini-live' | 'differe'
 export type VoiceScenarioId = 'films' | 'orchestration'
 
 export const VOICE_ENGINE_LABELS: Record<VoiceEngineId, string> = {
   'gpt-live': 'GPT-Live-1.1',
   'gemini-live': 'Gemini 3.8 Live',
+  differe: 'Différé',
 }
 
 export type VoiceEngineEvent =
@@ -18,6 +20,8 @@ export type VoiceEngineEvent =
   | { type: 'delegation'; id: string; request: string | null }
   | { type: 'cost'; usd: number }
   | { type: 'standby'; on: boolean }
+  | { type: 'phase'; phase: 'listening' | 'thinking' | 'speaking' }
+  | { type: 'turn'; latencyMs: number }
   | { type: 'closed' }
   | { type: 'error'; message: string }
 
@@ -26,16 +30,23 @@ export interface VoiceEngine {
   /** `delegationId` null : information de session, rattachée à aucune demande. */
   update(delegationId: string | null, text: string, speak: boolean): void
   stop(): Promise<void>
+  /** Envoie tout de suite ce qui a été dit (moteur différé). */
+  flush?(): void
+  /** Coupe la voix en train de parler (moteur différé). */
+  interrupt?(): void
 }
 
 export type VoiceEngineFactory = (
   engine: VoiceEngineId,
   scenario: VoiceScenarioId,
   emit: (event: VoiceEngineEvent) => void,
+  differe?: DiffereOptions,
 ) => VoiceEngine
 
-export const createVoiceEngine: VoiceEngineFactory = (engine, scenario, emit) =>
-  engine === 'gpt-live' ? createGptLiveEngine(scenario, emit) : createGeminiLiveEngine(scenario, emit)
+export const createVoiceEngine: VoiceEngineFactory = (engine, scenario, emit, differe = DIFFERE_DEFAULTS) => {
+  if (engine === 'differe') return createDiffereEngine(scenario, differe, emit)
+  return engine === 'gpt-live' ? createGptLiveEngine(scenario, emit) : createGeminiLiveEngine(scenario, emit)
+}
 
 const GPT_LIVE_ACTIVE_USD_PER_SECOND = 0.05 / 60
 const GPT_LIVE_STANDBY_USD_PER_SECOND = 0.02 / 60

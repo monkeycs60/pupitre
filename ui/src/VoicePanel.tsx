@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { dollars } from './dollars'
 import { Icon } from './Icon'
-import { defaultVoiceDeps, readVoiceRuns, saveLastTranscript, saveVoiceRun } from './voiceDefaults'
+import { defaultVoiceDeps, readDiffereOptions, readVoiceRuns, saveDiffereOptions, saveLastTranscript, saveVoiceRun } from './voiceDefaults'
+import type { DiffereOptions } from './voiceDiffere'
 import { VOICE_ENGINE_LABELS, type VoiceEngineId, type VoiceScenarioId } from './voiceEngines'
 import {
   createVoiceController,
@@ -17,6 +18,25 @@ const WATCH_MS = 4000
 const SCENARIO_LABELS: Record<VoiceScenarioId, string> = {
   films: 'Interview films',
   orchestration: 'Pilotage d’agents',
+}
+
+const DIFFERE_VOICES: Array<{ id: DiffereOptions['voice']; label: string }> = [
+  { id: 'phonon', label: 'Voix Phonon (locale)' },
+  { id: 'piper', label: 'Voix Piper (locale)' },
+  { id: 'google', label: 'Voix Google (payante)' },
+]
+
+const SILENCES: Array<{ ms: number | null; label: string }> = [
+  { ms: 2000, label: 'Fin après 2 s de silence' },
+  { ms: 3000, label: 'Fin après 3 s de silence' },
+  { ms: 5000, label: 'Fin après 5 s de silence' },
+  { ms: null, label: 'Fin au mot seulement' },
+]
+
+const PHASE_LABELS: Record<NonNullable<VoiceState['phase']>, string> = {
+  listening: 'À l’écoute',
+  thinking: 'L’agent réfléchit…',
+  speaking: 'La voix parle',
 }
 
 const STATUS_LABELS: Record<VoiceState['status'], string> = {
@@ -49,6 +69,7 @@ export function VoicePanel({
 }) {
   const [engine, setEngine] = useState<VoiceEngineId>('gpt-live')
   const [scenario, setScenario] = useState<VoiceScenarioId>('films')
+  const [differe, setDiffere] = useState<DiffereOptions>(readDiffereOptions)
   const [state, setState] = useState<VoiceState | null>(null)
   const [runs, setRuns] = useState<VoiceRun[]>(readVoiceRuns)
   const controllerRef = useRef<VoiceController | null>(null)
@@ -87,7 +108,7 @@ export function VoicePanel({
   if (!open) return null
 
   async function handleStart() {
-    const controller = createVoiceController({ engine, scenario, projectId, deps, onChange: setState })
+    const controller = createVoiceController({ engine, scenario, projectId, deps, onChange: setState, differe })
     controllerRef.current = controller
     await controller.start()
   }
@@ -95,6 +116,16 @@ export function VoicePanel({
   async function handleStop() {
     await controllerRef.current?.stop()
   }
+
+  function changeDiffere(patch: Partial<DiffereOptions>) {
+    const next = { ...differe, ...patch }
+    setDiffere(next)
+    saveDiffereOptions(next)
+  }
+
+  const statusLabel = status === 'live' && state?.phase
+    ? PHASE_LABELS[state.phase]
+    : state?.standby && status === 'live' ? 'En veille' : STATUS_LABELS[status]
 
   async function handleClose() {
     if (busy) await handleStop()
@@ -106,8 +137,8 @@ export function VoicePanel({
       <header className="voice-top">
         <Icon name="mic" size={15} />
         <strong>Conversation vocale</strong>
-        <span className={`voice-status is-${status}${state?.standby && status === 'live' ? ' is-standby' : ''}`}>
-          {state?.standby && status === 'live' ? 'En veille' : STATUS_LABELS[status]}
+        <span className={`voice-status is-${status}${state?.standby && status === 'live' ? ' is-standby' : ''}${status === 'live' && state?.phase ? ` is-${state.phase}` : ''}`}>
+          {statusLabel}
         </span>
         <button type="button" className="voice-close" aria-label="Fermer" onClick={() => void handleClose()}>
           <Icon name="close" size={14} />
@@ -140,6 +171,19 @@ export function VoicePanel({
             <option key={id} value={id}>{SCENARIO_LABELS[id]}</option>
           ))}
         </select>
+        {busy && engine === 'differe' && status === 'live' ? (
+          <>
+            {state?.phase === 'speaking' ? (
+              <button type="button" className="voice-secondary" onClick={() => controllerRef.current?.interrupt()}>
+                Couper la voix
+              </button>
+            ) : (
+              <button type="button" className="voice-secondary" disabled={state?.phase !== 'listening'} onClick={() => controllerRef.current?.flush()}>
+                Envoyer
+              </button>
+            )}
+          </>
+        ) : null}
         {busy ? (
           <button type="button" className="voice-primary is-stop" disabled={status === 'closing'} onClick={() => void handleStop()}>
             Raccrocher
@@ -150,6 +194,39 @@ export function VoicePanel({
           </button>
         )}
       </div>
+
+      {engine === 'differe' ? (
+        <div className="voice-controls voice-differe" aria-label="Réglages du mode différé">
+          <select
+            aria-label="Voix"
+            value={differe.voice}
+            disabled={busy}
+            onChange={(event) => changeDiffere({ voice: event.target.value as DiffereOptions['voice'] })}
+          >
+            {DIFFERE_VOICES.map((voice) => <option key={voice.id} value={voice.id}>{voice.label}</option>)}
+          </select>
+          <select
+            aria-label="Fin de réplique"
+            value={differe.silenceMs === null ? 'mot' : String(differe.silenceMs)}
+            disabled={busy}
+            onChange={(event) => changeDiffere({ silenceMs: event.target.value === 'mot' ? null : Number(event.target.value) })}
+          >
+            {SILENCES.map((silence) => (
+              <option key={silence.label} value={silence.ms === null ? 'mot' : String(silence.ms)}>{silence.label}</option>
+            ))}
+          </select>
+          <label className="voice-codeword">
+            <span>Mot de fin</span>
+            <input
+              type="text"
+              value={differe.codeWord}
+              disabled={busy}
+              placeholder="aucun"
+              onChange={(event) => changeDiffere({ codeWord: event.target.value })}
+            />
+          </label>
+        </div>
+      ) : null}
 
       {state?.error ? <p className="voice-error" role="alert">{state.error}</p> : null}
       {state?.record ? <p className={`voice-record is-${state.record.status}`} role="status">{state.record.detail}</p> : null}
