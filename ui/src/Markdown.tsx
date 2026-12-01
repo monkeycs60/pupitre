@@ -2,7 +2,7 @@ import { Children, createContext, isValidElement, memo, useContext, useMemo, use
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import Mermaid from './Mermaid'
-import { TaskSelectionContext, TaskStashContext, TaskToggleContext, stashKey } from './taskToggle'
+import { ActionSendContext, TaskSelectionContext, TaskStashContext, TaskToggleContext, stashKey } from './taskToggle'
 import type { SectionKind, StashState } from './taskToggle'
 import { ActionFormatContext, headingKind } from './actionHeadings'
 import type { ActionFormat } from './actionHeadings'
@@ -118,6 +118,46 @@ function normalizeActionChecklists(markdown: string, format: ActionFormat): {
 
   close(lines.length)
   return { source, sections, scores }
+}
+
+/**
+ * Regroupe les blocs d'actions d'une réponse dans un seul panneau : chaque
+ * bloc devient une colonne, son titre un en-tête avec le nombre de lignes.
+ */
+function rehypeActionPanel(sections: SectionRange[]) {
+  return (tree: any) => {
+    if (sections.length === 0 || !Array.isArray(tree?.children)) return
+    const sectionOf = (node: any) => {
+      const line = node?.position?.start?.line
+      return typeof line === 'number' ? sections.find((section) => line >= section.from && line <= section.to) : undefined
+    }
+    const children: any[] = []
+    let panel: any = null
+    let column: any = null
+    for (const child of tree.children) {
+      const section = child.type === 'element' ? sectionOf(child) : undefined
+      if (!section) {
+        if (panel && child.type === 'text' && !child.value.trim()) continue
+        panel = null
+        column = null
+        children.push(child)
+        continue
+      }
+      if (!panel) {
+        panel = { type: 'element', tagName: 'div', properties: { className: ['action-panel'] }, children: [] }
+        children.push(panel)
+      }
+      const isHeading = child.position.start.line === section.from
+      if (!column || isHeading || column.properties.dataKind !== section.kind) {
+        column = { type: 'element', tagName: 'section', properties: { className: ['action-column'], dataKind: section.kind }, children: [] }
+        panel.children.push(column)
+      }
+      column.children.push(isHeading
+        ? { type: 'element', tagName: 'header', properties: { className: ['action-column-head'], dataKind: section.kind }, children: [] }
+        : child)
+    }
+    tree.children = children
+  }
 }
 
 /** Section d'appartenance d'un élément, d'après sa ligne dans la source. */
@@ -424,8 +464,81 @@ function InlineCode({ node: _node, children, ...props }: any) {
   return <FileCitation text={children}>{children}</FileCitation>
 }
 
+const COLUMN_LABELS: Record<SectionKind, string> = {
+  'do-this': 'À toi',
+  'follow-up': "L'agent peut enchaîner",
+  ui: 'Réponses',
+}
+
+function countItems(node: any): number {
+  if (!node || !Array.isArray(node.children)) return 0
+  return node.children.reduce((total: number, child: any) => (
+    total + (child.tagName === 'li' ? 1 : child.tagName === 'ul' || child.tagName === 'ol' ? countItems(child) : 0)
+  ), 0)
+}
+
+function ActionColumnHead({ kind, count }: { kind: SectionKind; count: number }) {
+  return (
+    <header className={`action-column-head is-${kind}`}>
+      {kind === 'do-this'
+        ? <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        : <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>}
+      <span>{COLUMN_LABELS[kind]}</span>
+      {count > 0 ? <b>{count}</b> : null}
+    </header>
+  )
+}
+
+const COLUMN_COUNT = createContext(0)
+
+function ActionColumnHeadFor({ kind }: { kind: SectionKind }) {
+  return <ActionColumnHead kind={kind} count={useContext(COLUMN_COUNT)} />
+}
+
+function ActionPanel({ node, children }: { node: any; children: any }) {
+  const scope = useContext(MARKDOWN_SCOPE)
+  const selections = useContext(TaskSelectionContext)
+  const send = useContext(ActionSendContext)
+  const onToggle = useContext(TaskToggleContext)
+  const kinds = new Set((node?.children ?? []).map((child: any) => child.properties?.dataKind))
+  const chosen = selections.filter((action) => action.scope === scope && action.kind !== 'ui')
+  const answers = chosen.filter((action) => action.kind === 'do-this').length
+  const ideas = chosen.filter((action) => action.kind === 'follow-up').length
+  const summary = [
+    answers ? `${answers} action${answers > 1 ? 's' : ''}` : null,
+    ideas ? `${ideas} piste${ideas > 1 ? 's' : ''}` : null,
+  ].filter(Boolean).join(' · ')
+  return (
+    <div className={`action-panel${kinds.size > 1 ? ' is-split' : ''}`}>
+      <div className="action-panel-columns">{children}</div>
+      {onToggle ? (
+        <footer className="action-panel-foot">
+          <span>{summary ? `${summary} dans le message` : 'Coche ou choisis : le message se compose tout seul'}</span>
+          {summary && send ? <button type="button" className="action-panel-send" onClick={send}>Envoyer la sélection</button> : null}
+        </footer>
+      ) : null}
+    </div>
+  )
+}
+
 const COMPONENTS = {
   img: MarkdownImage,
+  div: ({ node, className, children, ...props }: any) => (
+    typeof className === 'string' && className.split(' ').includes('action-panel')
+      ? <ActionPanel node={node}>{children}</ActionPanel>
+      : <div className={className} {...props}>{children}</div>
+  ),
+  section: ({ node, className, children, ...props }: any) => (
+    typeof className === 'string' && className.split(' ').includes('action-column')
+      ? <COLUMN_COUNT.Provider value={countItems(node)}><section className={`action-column is-${node?.properties?.dataKind}`}>{children}</section></COLUMN_COUNT.Provider>
+      : <section className={className} {...props}>{children}</section>
+  ),
+  header: ({ node, className, children, ...props }: any) => {
+    if (typeof className !== 'string' || !className.split(' ').includes('action-column-head')) {
+      return <header className={className} {...props}>{children}</header>
+    }
+    return <ActionColumnHeadFor kind={node?.properties?.dataKind} />
+  },
   a: ({ node: _node, href, children, ...props }: any) => {
     const path = typeof href === 'string' ? localFilePath(href) : null
     if (path !== null) {
@@ -484,10 +597,10 @@ function MarkdownImpl({
   streaming?: boolean
 }) {
   const format = useContext(ActionFormatContext)
-  const { source, sections, scores } = useMemo(
-    () => normalizeActionChecklists(children, format),
-    [children, format],
-  )
+  const { source, sections, scores, rehypePlugins } = useMemo(() => {
+    const normalized = normalizeActionChecklists(children, format)
+    return { ...normalized, rehypePlugins: [[rehypeActionPanel, normalized.sections]] as any }
+  }, [children, format])
   return (
     // `scope` identifie le message : l'état des cases survit alors à une
     // reformulation du texte, là où un hash du contenu le réinitialisait.
@@ -496,7 +609,7 @@ function MarkdownImpl({
         <SECTIONS.Provider value={sections}>
           <SCORES.Provider value={scores}>
           <STREAMING.Provider value={streaming}>
-            <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={COMPONENTS}>
+            <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={rehypePlugins} components={COMPONENTS}>
               {source}
             </ReactMarkdown>
           </STREAMING.Provider>

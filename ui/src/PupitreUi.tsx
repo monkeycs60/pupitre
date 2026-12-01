@@ -6,7 +6,7 @@ import { ExternalLink } from './externalLink'
 import { ScoreGauge, UiImage } from './ScoreGauge'
 import { UiChart } from './PupitreUiChart'
 import { DESIRE_STEPS, SHOPS, choiceReply, parseUi } from './pupitreUiSpec'
-import type { Badge, CardsSpec, ChoiceSpec, CompareSpec, GallerySpec, ListItem, ListSpec, StatsSpec, UiSpec } from './pupitreUiSpec'
+import type { Badge, CardsSpec, ChoiceSpec, CompareSpec, GallerySpec, ListItem, ListSpec, Rating, StatsSpec, UiSpec } from './pupitreUiSpec'
 
 const STATE_KEY = 'pupitre.ui-state'
 const STATE_LIMIT = 300
@@ -160,7 +160,7 @@ function Choice({ spec, scope, stateKey }: { spec: ChoiceSpec; scope: string; st
     reply.send(choiceReply(spec, readSelected(), next))
   }
   const count = selected.filter((id) => spec.options.some((option) => option.id === id)).length
-  const withImages = spec.options.some((option) => option.image !== null)
+  const withImages = spec.options.some((option) => option.image !== null || option.imageQuery !== null)
   return (
     <section className={`pui pui-choice${spec.multiple ? ' is-multiple' : ''}`} aria-label={spec.question}>
       <Title title={spec.question} detail={spec.detail} aside={<span className="pui-kicker">{spec.multiple ? 'Plusieurs réponses' : 'Une réponse'}</span>} />
@@ -176,7 +176,7 @@ function Choice({ spec, scope, stateKey }: { spec: ChoiceSpec; scope: string; st
                 <span className="pui-option-mark" aria-hidden="true">
                   <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="m3.5 8.5 3 3 6-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
                 </span>
-                {withImages ? <UiImage src={option.image} alt={option.label} className="pui-option-image" /> : null}
+                {withImages ? <UiImage src={option.image} alt={option.label} className="pui-option-image" lookup={option.imageQuery} /> : null}
                 <span className="pui-option-body">
                   <span className="pui-option-label">
                     {option.label}
@@ -208,6 +208,45 @@ function Choice({ spec, scope, stateKey }: { spec: ChoiceSpec; scope: string; st
         />
       </footer>
     </section>
+  )
+}
+
+const DECIMAL = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 })
+
+function Stars({ outOfFive }: { outOfFive: number }) {
+  return (
+    <span className="pui-stars" aria-hidden="true">
+      <i style={{ width: `${Math.round(Math.max(0, Math.min(5, outOfFive)) * 200) / 10}%` }} />
+    </span>
+  )
+}
+
+/** Notes du public : la moyenne ramenée sur 5 quand plusieurs sites sont cités, puis chaque site. */
+function Ratings({ ratings }: { ratings: Rating[] }) {
+  if (ratings.length === 0) return null
+  const onFive = ratings.map((rating) => (rating.score.value / rating.score.max) * 5)
+  const average = onFive.reduce((sum, value) => sum + value, 0) / onFive.length
+  return (
+    <span className="pui-ratings">
+      {ratings.length > 1 ? (
+        <span className="pui-rating is-average" title={`Moyenne de ${ratings.length} notes du public, ramenées sur 5`}>
+          <Stars outOfFive={average} />
+          <b>{DECIMAL.format(average)}</b>
+          <span className="pui-rating-source">moyenne</span>
+        </span>
+      ) : null}
+      {ratings.map((rating, index) => {
+        const label = rating.score.max === 100 ? `${DECIMAL.format(rating.score.value)} %` : `${DECIMAL.format(rating.score.value)}/${rating.score.max}`
+        return (
+          <MaybeLink key={`${rating.source}-${index}`} href={rating.href} className="pui-rating">
+            {ratings.length === 1 ? <Stars outOfFive={onFive[index]!} /> : null}
+            <span className="pui-rating-source">{rating.source}</span>
+            <b>{label}</b>
+            {rating.count ? <span className="pui-rating-count">{rating.count}</span> : null}
+          </MaybeLink>
+        )
+      })}
+    </span>
   )
 }
 
@@ -272,17 +311,18 @@ function ItemAside({ item }: { item: ListItem }) {
 }
 
 function List({ spec, onImageOpen }: { spec: ListSpec; onImageOpen?: OpenImage }) {
-  const rich = spec.items.some((item) => item.image || item.description || item.bullets.length > 0 || item.pros.length > 0 || item.cons.length > 0)
-  const withImages = spec.items.some((item) => item.image)
+  const rich = spec.items.some((item) => item.image || (item.imageQuery && item.imageQuery.kind !== 'page') || item.description || item.bullets.length > 0 || item.pros.length > 0 || item.cons.length > 0)
+  const withImages = spec.items.some((item) => item.image || item.imageQuery)
   return (
     <section className={`pui pui-list${rich ? ' is-rich' : ' is-compact'}`} aria-label={spec.title ?? 'Liste'}>
       <Title title={spec.title} detail={spec.detail} />
       <ol className="pui-items">
         {spec.items.map((item, index) => (
           <li key={`${item.title}-${index}`} className="pui-item">
-            {rich && withImages ? <UiImage src={item.image} alt={item.title} className="pui-item-image" onOpen={item.image ? onImageOpen : undefined} /> : null}
+            {rich && withImages ? <UiImage src={item.image} alt={item.title} className="pui-item-image" lookup={item.imageQuery} onOpen={onImageOpen} /> : null}
             <span className="pui-item-main">
               <ItemHeader item={item} index={index} ranked={spec.ranked} />
+              <Ratings ratings={item.ratings} />
               {item.description ? <span className="pui-item-description">{item.description}</span> : null}
               {item.bullets.length > 0 ? <ul className="pui-item-bullets">{item.bullets.map((bullet) => <li key={bullet}>{bullet}</li>)}</ul> : null}
               <ProsCons pros={item.pros} cons={item.cons} />
@@ -303,7 +343,7 @@ function List({ spec, onImageOpen }: { spec: ListSpec; onImageOpen?: OpenImage }
 }
 
 function Cards({ spec }: { spec: CardsSpec }) {
-  const withImages = spec.items.some((item) => item.image)
+  const withImages = spec.items.some((item) => item.image || item.imageQuery)
   return (
     <section className="pui pui-cards" aria-label={spec.title ?? 'Cartes'}>
       <Title title={spec.title} />
@@ -313,7 +353,7 @@ function Cards({ spec }: { spec: CardsSpec }) {
             <>
               {withImages ? (
                 <span className="pui-info-cover">
-                  <UiImage src={item.image} alt={item.title} className="pui-info-image" />
+                  <UiImage src={item.image} alt={item.title} className="pui-info-image" lookup={item.imageQuery} />
                   {item.badge ? <BadgeChip badge={item.badge} /> : null}
                 </span>
               ) : null}
@@ -324,6 +364,7 @@ function Cards({ spec }: { spec: CardsSpec }) {
                   {item.href ? <span className="pui-card-arrow" aria-hidden="true"> ↗</span> : null}
                 </strong>
                 {!withImages && item.badge ? <BadgeChip badge={item.badge} /> : null}
+                <Ratings ratings={item.ratings} />
                 {item.body ? <span className="pui-card-body">{item.body}</span> : null}
                 {item.tags.length > 0 ? (
                   <span className="pui-tags">{item.tags.map((tag) => <span key={tag} className="pui-tag">{tag}</span>)}</span>

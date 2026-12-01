@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import type { CSSProperties } from 'react'
 import { mediaUrl } from './transport'
+import { useImageLookup } from './imageLookup'
+import type { ImageQuery } from './imageLookup'
 
 function formatScore(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toLocaleString('fr-FR', { maximumFractionDigits: 1 })
@@ -36,22 +38,31 @@ export function ScoreGauge({ value, max = 10, emphasis = false, labelClassName =
   )
 }
 
-/** Image distante ou média Pupitre ; une URL morte laisse place à l'initiale du titre. */
-export function UiImage({ src, alt, className, onOpen }: {
+/**
+ * Image distante ou média Pupitre. Sans URL, ou si elle ne charge pas, le
+ * sidecar cherche une image à partir du titre quand l'agent l'a demandé ; à
+ * défaut, l'initiale du titre prend la place.
+ */
+export function UiImage({ src, alt, className, onOpen, lookup }: {
   src: string | null
   alt: string
   className?: string
   onOpen?: (src: string, alt: string) => void
+  lookup?: ImageQuery | null
 }) {
-  const [failed, setFailed] = useState(false)
+  const [broken, setBroken] = useState<string[]>([])
   const [shape, setShape] = useState<'portrait' | 'landscape' | null>(null)
-  const resolved = src?.startsWith('/media/') ? mediaUrl(decodeURIComponent(src.slice('/media/'.length))) : src
-  if (!resolved || failed) {
+  const direct = src?.startsWith('/media/') ? mediaUrl(decodeURIComponent(src.slice('/media/'.length))) : src
+  const usable = direct && !broken.includes(direct) ? direct : null
+  const found = useImageLookup(usable ? null : lookup ?? null)
+  const resolved = usable ?? (found?.url && !broken.includes(found.url) ? found.url : null)
+  if (!resolved) {
     const initial = alt.trim().charAt(0).toLocaleUpperCase('fr-FR') || '·'
-    return <span className={`${className ?? ''} ui-image-fallback`.trim()} aria-hidden="true">{initial}</span>
+    return <span className={`${className ?? ''} ui-image-fallback${found?.pending ? ' is-loading' : ''}`.trim()} aria-hidden="true">{initial}</span>
   }
   const image = (
     <img
+      key={resolved}
       className={className}
       src={resolved}
       alt={alt}
@@ -64,7 +75,7 @@ export function UiImage({ src, alt, className, onOpen }: {
         const { naturalWidth, naturalHeight } = event.currentTarget
         if (naturalWidth > 0) setShape(naturalHeight > naturalWidth * 1.15 ? 'portrait' : 'landscape')
       }}
-      onError={() => setFailed(true)}
+      onError={() => setBroken((current) => [...current, resolved])}
     />
   )
   if (!onOpen) return image

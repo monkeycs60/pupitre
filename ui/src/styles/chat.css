@@ -1554,6 +1554,129 @@ button.tool-activity.is-done.is-open .tool-activity-state::before { transform: r
   border-radius: var(--r-lg);
 }
 
+/* Panneau de fin de réponse : blocs TODO et FOLLOW-UP côte à côte. */
+.action-panel {
+  container-type: inline-size;
+  display: grid;
+  gap: var(--space-3);
+  margin: var(--space-4) 0 var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-lg);
+  background: var(--bg-raised);
+}
+
+.action-panel-columns {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.action-panel.is-split .action-panel-columns {
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+}
+
+@container (max-width: 620px) {
+  .action-panel.is-split .action-panel-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.action-column {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.action-column-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.action-column-head svg {
+  color: var(--streak);
+}
+
+.action-column-head.is-follow-up svg {
+  color: var(--accent);
+}
+
+.action-column-head b {
+  padding: 0 7px;
+  border-radius: var(--r-full);
+  color: var(--text-strong);
+  background: var(--neutral-soft);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.assistant-message .action-column ul:has(> .markdown-task-item),
+.assistant-message .action-column ol:has(> .markdown-task-item) {
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+
+.action-column .markdown-task-item {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+}
+
+.action-column .markdown-task-item.is-recommended {
+  border-color: var(--accent-border);
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-input));
+}
+
+.action-column .markdown-task-item.has-score > .score-gauge {
+  grid-column: 3;
+  grid-row: 2;
+  justify-self: start;
+}
+
+.action-column .markdown-task-choice {
+  border: 0;
+  background: none;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.action-panel-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+}
+
+.action-panel-send {
+  height: 28px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--r-sm);
+  color: var(--on-accent);
+  background: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.action-panel-send:hover {
+  background: var(--accent-hover);
+}
+
 /* Grille à 3 colonnes : case, numéro, texte. Le texte reste UN SEUL bloc — le
    passer en enfant direct d'un flex éclatait chaque mot en colonne. */
 .markdown-task-item {

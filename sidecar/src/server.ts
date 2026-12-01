@@ -140,6 +140,7 @@ import type { JarvisService } from "./jarvis";
 import { GptLiveRelay, type VoiceService } from "./voice";
 import type { VoiceDiffere } from "./voice-differe";
 import { refreshProjectPointers } from "./project-pointers";
+import { handleImageSearch } from "./image-search";
 
 type EventListener = (conversationId: string, event: StoredEvent) => void;
 
@@ -1458,6 +1459,8 @@ export function createServer(deps: ServerDeps) {
         const differeResponse = await deps.voiceDiffere?.handle(request, pathname);
         if (differeResponse) return new Response(differeResponse.body, {status: differeResponse.status, headers: {...TAURI_CORS_HEADERS, "content-type": "application/json"}});
 
+        const imageSearchResponse = await handleImageSearch(request, pathname);
+        if (imageSearchResponse) return new Response(imageSearchResponse.body, {status: imageSearchResponse.status, headers: {...TAURI_CORS_HEADERS, "content-type": "application/json"}});
         if (pathname === "/api/automatic-calls" && request.method === "GET") return json(deps.automaticCalls?.list() ?? []);
         const telegramResponse = await deps.telegram?.handle(request, pathname);
         if (telegramResponse) return new Response(telegramResponse.body, {status: telegramResponse.status, headers: {...TAURI_CORS_HEADERS, "content-type": "application/json"}});

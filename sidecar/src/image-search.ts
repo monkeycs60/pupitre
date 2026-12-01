@@ -4,10 +4,10 @@
  * rendue a répondu en image : l'agent n'a plus à en deviner une.
  */
 
-export type ImageKind = "book" | "game" | "any";
+export type ImageKind = "book" | "game" | "repo" | "any" | "page";
 
 export interface ImageResult {
-  source: "openlibrary" | "steam" | "wikipedia";
+  source: "openlibrary" | "steam" | "github" | "wikipedia" | "page";
   title: string;
   subtitle: string | null;
   image: string;
@@ -102,6 +102,35 @@ async function steam(fetcher: Fetch, query: string, lang: string, timeoutMs: num
   return results;
 }
 
+function words(value: string): string[] {
+  return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 2);
+}
+
+/** Une page Wikipédia ne vaut que si son titre est bien celui cherché : « Node.js » n'illustre pas « Next.js ». */
+export function titleMatches(pageTitle: string, query: string): boolean {
+  const title = words(pageTitle.replace(/\(.*?\)/gu, ""));
+  if (title.length === 0) return false;
+  const asked = new Set(words(query));
+  return title.filter((word) => asked.has(word)).length / title.length >= 0.6;
+}
+
+async function github(fetcher: Fetch, query: string, timeoutMs: number): Promise<ImageResult[]> {
+  const slug = query.match(/(?:github\.com\/)?([\w.-]+\/[\w.-]+)/u)?.[1];
+  const headers = { ...HEADERS, accept: "application/vnd.github+json" };
+  const repos: any[] = slug
+    ? [await (await fetcher(`https://api.github.com/repos/${slug}`, { headers, signal: AbortSignal.timeout(timeoutMs) })).json()]
+    : ((await (await fetcher(`https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&per_page=3`, { headers, signal: AbortSignal.timeout(timeoutMs) })).json())?.items ?? []);
+  return repos
+    .filter((repo) => typeof repo?.full_name === "string")
+    .map((repo): ImageResult => ({
+      source: "github",
+      title: repo.full_name,
+      subtitle: typeof repo.stargazers_count === "number" ? `${repo.stargazers_count} étoiles${repo.description ? ` · ${repo.description}` : ""}` : null,
+      image: `https://opengraph.githubassets.com/1/${repo.full_name}`,
+      page: String(repo.html_url ?? `https://github.com/${repo.full_name}`),
+    }));
+}
+
 /** Les vignettes de recherche font 60 px ; Wikimedia ne sert que des largeurs fixes, dont 330 px. */
 function widerThumbnail(url: string): string {
   const absolute = url.startsWith("//") ? `https:${url}` : url;
@@ -112,7 +141,7 @@ async function wikipedia(fetcher: Fetch, query: string, lang: string, limit: num
   const url = `https://${lang}.wikipedia.org/w/rest.php/v1/search/page?q=${encodeURIComponent(query)}&limit=${limit * 2}`;
   const data = await getJson(fetcher, url, timeoutMs);
   return (Array.isArray(data?.pages) ? data.pages : [])
-    .filter((page: any) => typeof page?.thumbnail?.url === "string")
+    .filter((page: any) => typeof page?.thumbnail?.url === "string" && titleMatches(String(page.title), query))
     .map((page: any): ImageResult => ({
       source: "wikipedia",
       title: String(page.title),
@@ -122,10 +151,12 @@ async function wikipedia(fetcher: Fetch, query: string, lang: string, limit: num
     }));
 }
 
-const PLAN: Record<ImageKind, Array<"openlibrary" | "steam" | "wikipedia">> = {
+const PLAN: Record<ImageKind, Array<"openlibrary" | "steam" | "github" | "wikipedia">> = {
   book: ["openlibrary", "wikipedia"],
   game: ["steam", "wikipedia"],
+  repo: ["github", "wikipedia"],
   any: ["wikipedia"],
+  page: [],
 };
 
 export async function findImages(query: string, options: ImageSearchOptions = {}): Promise<{ results: ImageResult[]; errors: string[] }> {
@@ -143,7 +174,9 @@ export async function findImages(query: string, options: ImageSearchOptions = {}
         ? await openLibrary(fetcher, query, limit, timeoutMs)
         : source === "steam"
           ? await steam(fetcher, query, lang, timeoutMs, options.screenshots === true)
-          : await wikipedia(fetcher, query, lang, limit, timeoutMs);
+          : source === "github"
+            ? await github(fetcher, query, timeoutMs)
+            : await wikipedia(fetcher, query, lang, limit, timeoutMs);
       const checked = await Promise.all(found.slice(0, limit * 2).map(async (result) => (await isImage(fetcher, result.image, timeoutMs) ? result : null)));
       for (const result of checked) {
         if (result && results.length < limit && !results.some((known) => known.image === result.image)) results.push(result);
@@ -168,4 +201,89 @@ export function describeImages(query: string, found: { results: ImageResult[]; e
       ...(result.screenshots?.length ? [`   captures : ${result.screenshots.join(" ")}`] : []),
     ].join("\n")),
   ].join("\n");
+}
+
+const PAGE_BYTES = 600_000;
+const PRIVATE_HOST = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|0\.|\[?::1\]?$|.*\.local$|.*\.internal$)/iu;
+
+/** Image d'aperçu (og:image) d'une page publique citée par l'agent : affiche, jaquette, visuel du produit. */
+export async function pageImage(page: string, fetcher: Fetch = fetch, timeoutMs = DEFAULT_TIMEOUT): Promise<ImageResult | null> {
+  let url: URL;
+  try {
+    url = new URL(page);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || PRIVATE_HOST.test(url.hostname)) return null;
+  try {
+    const response = await fetcher(url.href, {
+      headers: { "user-agent": "Mozilla/5.0 (X11; Linux x86_64) Pupitre/1.0", accept: "text/html" },
+      redirect: "follow",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response.ok || !(response.headers.get("content-type") ?? "").includes("html")) return null;
+    const html = (await response.text()).slice(0, PAGE_BYTES);
+    const tags = html.match(/<meta\b[^>]*>/giu) ?? [];
+    const tag = ["og:image:secure_url", "og:image", "twitter:image"]
+      .map((name) => tags.find((meta) => new RegExp(`(?:property|name)\\s*=\\s*["']${name.replace(/[.]/gu, "\\$&")}["']`, "iu").test(meta)))
+      .find(Boolean);
+    const content = tag?.match(/content\s*=\s*["']([^"']+)["']/iu)?.[1]?.replace(/&amp;/gu, "&");
+    if (!content) return null;
+    const image = new URL(content, url).href;
+    if (!image.startsWith("https://")) return null;
+    const title = html.match(/<title[^>]*>([^<]{1,200})<\/title>/iu)?.[1]?.trim() ?? url.hostname;
+    return { source: "page", title, subtitle: null, image, page: url.href };
+  } catch {
+    return null;
+  }
+}
+
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const CACHE_LIMIT = 500;
+const cache = new Map<string, { at: number; result: Promise<ImageResult | null> }>();
+
+type Search = (query: string, options: ImageSearchOptions) => Promise<{ results: ImageResult[]; errors: string[] }>;
+
+async function lookup(query: string, kind: ImageKind, page: string | null, search: Search, readPage: typeof pageImage): Promise<ImageResult | null> {
+  const fromPage = () => (page ? readPage(page) : Promise.resolve(null));
+  if (kind === "page") return fromPage();
+  const fromSearch = () => search(query, { kind, limit: 1 }).then((found) => found.results[0] ?? null).catch(() => null);
+  if (kind === "any") return (await fromPage()) ?? fromSearch();
+  return (await fromSearch()) ?? fromPage();
+}
+
+/**
+ * Première image vérifiée pour un titre, mise en cache : l'écran la demande à
+ * chaque affichage. Pour un film ou un produit (any), l'aperçu de la page citée
+ * passe avant Wikipédia, qui n'héberge pas les affiches.
+ */
+export function firstImage(
+  query: string,
+  kind: ImageKind,
+  search: Search = findImages,
+  page: string | null = null,
+  readPage: typeof pageImage = pageImage,
+): Promise<ImageResult | null> {
+  const key = `${kind}:${query.trim().toLowerCase()}:${page ?? ""}`;
+  const known = cache.get(key);
+  if (known && Date.now() - known.at < CACHE_TTL_MS) return known.result;
+  const result = lookup(query, kind, page, search, readPage);
+  cache.delete(key);
+  cache.set(key, { at: Date.now(), result });
+  if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+  return result;
+}
+
+const KINDS: ImageKind[] = ["book", "game", "repo", "any", "page"];
+
+/** GET /api/image-search?q=…&kind=book|game|repo|any|page&page=https://… → { image, page, title } ou { image: null }. */
+export async function handleImageSearch(request: Request, pathname: string): Promise<{ status: number; body: string } | null> {
+  if (pathname !== "/api/image-search" || request.method !== "GET") return null;
+  const params = new URL(request.url).searchParams;
+  const query = (params.get("q") ?? "").trim().slice(0, 200);
+  const kind = KINDS.find((candidate) => candidate === params.get("kind")) ?? "any";
+  const page = params.get("page");
+  if (query.length < 2 && !page) return { status: 400, body: JSON.stringify({ error: "q manquant" }) };
+  const found = await firstImage(query, kind, findImages, page && /^https:\/\//iu.test(page) ? page : null);
+  return { status: 200, body: JSON.stringify(found ? { image: found.image, page: found.page, title: found.title } : { image: null }) };
 }

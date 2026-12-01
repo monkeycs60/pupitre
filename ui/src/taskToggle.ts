@@ -34,3 +34,6 @@ export const stashKey = (action: Pick<TaskAction, 'scope' | 'index' | 'kind'>) =
   `${action.scope}:${action.kind}:${action.index}`
 
 export const TaskStashContext = createContext<TaskStash | null>(null)
+
+/** Envoie le message du composeur depuis le panneau d'actions ; null pendant un tour. */
+export const ActionSendContext = createContext<(() => void) | null>(null)

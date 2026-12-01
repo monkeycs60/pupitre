@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, mock, test } from 'bun:test'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import Markdown, { taskChoices } from './Markdown'
-import { TaskSelectionContext, TaskStashContext, TaskToggleContext } from './taskToggle'
+import { ActionSendContext, TaskSelectionContext, TaskStashContext, TaskToggleContext } from './taskToggle'
 import { ActionFormatContext, DEFAULT_ACTION_FORMAT } from './actionHeadings'
 
 afterEach(cleanup)
@@ -188,5 +188,41 @@ describe('jauges des blocs d’actions', () => {
     expect(items[0]!.classList.contains('is-recommended')).toBe(true)
     fireEvent.click(items[0]!)
     expect(toggle).toHaveBeenCalledWith({ scope: 'message-follow', index: 1, label: '★ Mettre en cache le rendu', kind: 'follow-up' }, true)
+  })
+})
+
+describe('panneau de fin de réponse', () => {
+  const source = 'Fait.\n\n*TODO*\n\n1. Quand promouvoir : ★ après un essai 7/10 OU tout de suite 5/10\n2. Relire le rapport\n\n*FOLLOW-UP*\n\n- ★ Ajouter Grok 6/10\n- Mesurer WebKit 4/10'
+
+  test('range TODO et FOLLOW-UP en deux colonnes titrées avec leur nombre de lignes', () => {
+    render(<Markdown scope="message-panel">{source}</Markdown>)
+    const panel = document.querySelector('.action-panel')!
+    expect(panel.classList.contains('is-split')).toBe(true)
+    expect([...panel.querySelectorAll('.action-column-head')].map((head) => head.textContent)).toEqual(['À toi2', 'L’agent peut enchaîner2'.replace('’', "'")])
+    expect(panel.querySelectorAll('.action-column.is-do-this .markdown-task-item')).toHaveLength(2)
+    expect(panel.querySelectorAll('.action-column.is-follow-up .markdown-task-item')).toHaveLength(2)
+    expect(document.querySelector('p')?.textContent).toBe('Fait.')
+    expect(screen.queryByText('TODO')).toBeNull()
+  })
+
+  test('le pied compte les lignes cochées du message et envoie la sélection', () => {
+    const send = mock(() => {})
+    render(
+      <TaskToggleContext.Provider value={mock(() => {})}>
+        <TaskSelectionContext.Provider value={[{ scope: 'message-panel', index: 1, label: 'Ajouter Grok', kind: 'follow-up' }, { scope: 'autre', index: 2, label: 'x', kind: 'do-this' }]}>
+          <ActionSendContext.Provider value={send}>
+            <Markdown scope="message-panel">{source}</Markdown>
+          </ActionSendContext.Provider>
+        </TaskSelectionContext.Provider>
+      </TaskToggleContext.Provider>,
+    )
+    expect(document.querySelector('.action-panel-foot span')?.textContent).toBe('1 piste dans le message')
+    fireEvent.click(screen.getByRole('button', { name: 'Envoyer la sélection' }))
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  test('un seul bloc occupe toute la largeur', () => {
+    render(<Markdown>{'*FOLLOW-UP*\n\n- Ajouter Grok 6/10'}</Markdown>)
+    expect(document.querySelector('.action-panel')!.classList.contains('is-split')).toBe(false)
   })
 })

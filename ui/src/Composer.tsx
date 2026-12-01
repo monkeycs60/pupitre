@@ -56,6 +56,8 @@ interface ComposerProps {
   message: string
   onMessageChange: (message: string) => void
   focusRequest: number
+  /** Incrémenté par le panneau d'actions d'une réponse : envoie le message tel qu'il est. */
+  sendRequest?: number
   /** Libellé provider · modèle · effort de la conversation ouverte (en-tête du
    *  composer, comme la maquette). Null pour une nouvelle conversation : dérivé
    *  de la config choisie. */
@@ -236,6 +238,7 @@ export function Composer({
   message,
   onMessageChange,
   focusRequest,
+  sendRequest = 0,
   providerLabel = null,
   provider = null,
   initialConfig,
@@ -306,6 +309,10 @@ export function Composer({
     area.setSelectionRange(area.value.length, area.value.length)
     area.scrollTop = area.scrollHeight
   }, [focusRequest])
+
+  useEffect(() => {
+    if (sendRequest > 0) void handleSubmit()
+  }, [sendRequest])
 
   function syncPaletteTrigger(value: string, cursor: number) {
     const next = paletteTrigger(value, cursor)

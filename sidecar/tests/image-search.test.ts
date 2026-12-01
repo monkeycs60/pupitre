@@ -83,3 +83,63 @@ test("une source en panne passe à la suivante et l'erreur est rapportée", asyn
 test("sans résultat, la consigne dit d'omettre l'image", () => {
   expect(describeImages("Rien", { results: [], errors: [] })).toContain("Omets l'image");
 });
+
+test("la route rend la première image et ne cherche qu'une fois par titre", async () => {
+  const { firstImage, handleImageSearch } = await import("../src/image-search");
+  let calls = 0;
+  const search = async () => {
+    calls += 1;
+    return { results: [{ source: "openlibrary" as const, title: "Dune", subtitle: null, image: "https://covers.dev/d.jpg", page: "https://openlibrary.org/d" }], errors: [] };
+  };
+  expect(await firstImage("Dune Herbert unique", "book", search)).toMatchObject({ image: "https://covers.dev/d.jpg" });
+  expect(await firstImage("dune herbert unique ", "book", search)).toMatchObject({ image: "https://covers.dev/d.jpg" });
+  expect(calls).toBe(1);
+
+  expect(await handleImageSearch(new Request("http://x/api/other"), "/api/other")).toBeNull();
+  const missing = await handleImageSearch(new Request("http://x/api/image-search?q=a"), "/api/image-search");
+  expect(missing?.status).toBe(400);
+});
+
+test("une page Wikipédia au titre différent n'illustre pas la recherche", async () => {
+  const { titleMatches } = await import("../src/image-search");
+  expect(titleMatches("Node.js", "Next.js")).toBe(false);
+  expect(titleMatches("Dune (film, 2021)", "Dune Denis Villeneuve film")).toBe(true);
+  expect(titleMatches("Gustave Eiffel", "Tour Eiffel")).toBe(false);
+});
+
+test("un dépôt GitHub donne son aperçu social", async () => {
+  const fetcher = fakeFetch([
+    (url) => url.hostname === "api.github.com" && url.pathname === "/repos/vercel/next.js"
+      ? json({ full_name: "vercel/next.js", stargazers_count: 130000, description: "The React Framework", html_url: "https://github.com/vercel/next.js" })
+      : undefined,
+  ]);
+  const { results } = await findImages("vercel/next.js", { kind: "repo", fetch: fetcher });
+  expect(results[0]).toMatchObject({ image: "https://opengraph.githubassets.com/1/vercel/next.js", subtitle: "130000 étoiles · The React Framework" });
+});
+
+test("l'aperçu d'une page citée donne son image, jamais sur un hôte local", async () => {
+  const { pageImage } = await import("../src/image-search");
+  const fetcher = (async () => new Response(
+    '<html><head><title>Dune : Deuxième Partie</title><meta content="/pictures/dune.jpg" property="og:image" /></head></html>',
+    { headers: { "content-type": "text/html; charset=utf-8" } },
+  )) as unknown as typeof fetch;
+  expect(await pageImage("https://www.allocine.fr/film/1", fetcher)).toMatchObject({
+    source: "page",
+    title: "Dune : Deuxième Partie",
+    image: "https://www.allocine.fr/pictures/dune.jpg",
+  });
+  expect(await pageImage("https://127.0.0.1:4820/api", fetcher)).toBeNull();
+  expect(await pageImage("http://www.allocine.fr/film/1", fetcher)).toBeNull();
+});
+
+test("pour un film, l'aperçu de la page passe avant Wikipédia ; pour un livre, après", async () => {
+  const { firstImage } = await import("../src/image-search");
+  const order: string[] = [];
+  const search = async () => { order.push("search"); return { results: [], errors: [] }; };
+  const readPage = async () => { order.push("page"); return { source: "page" as const, title: "x", subtitle: null, image: "https://img.dev/p.jpg", page: "https://x.dev" }; };
+  expect((await firstImage("Film unique A", "any", search, "https://x.dev/a", readPage))?.image).toBe("https://img.dev/p.jpg");
+  expect(order).toEqual(["page"]);
+  order.length = 0;
+  await firstImage("Livre unique B", "book", search, "https://x.dev/b", readPage);
+  expect(order).toEqual(["search", "page"]);
+});

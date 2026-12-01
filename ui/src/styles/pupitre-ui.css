@@ -265,6 +265,13 @@
   cursor: zoom-in;
 }
 
+.ui-image-fallback.is-loading {
+  color: transparent;
+  background: linear-gradient(100deg, var(--bg-input) 30%, var(--neutral-soft) 50%, var(--bg-input) 70%);
+  background-size: 200% 100%;
+  animation: pui-pending 1.2s linear infinite;
+}
+
 .ui-image-fallback {
   display: grid;
   place-items: center;
@@ -565,6 +572,71 @@
 
 .pui .pui-item-link:hover {
   color: var(--accent-bright);
+}
+
+.pui-ratings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.pui .pui-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-full);
+  color: var(--text-muted);
+  background: var(--neutral-soft);
+  font-size: var(--text-sm);
+}
+
+.pui a.pui-rating:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.pui-rating b {
+  color: var(--text-strong);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.pui-rating.is-average {
+  border-color: color-mix(in srgb, var(--streak) 45%, transparent);
+  background: var(--streak-soft);
+}
+
+.pui-rating-count {
+  color: var(--text-faint);
+}
+
+.pui-stars {
+  position: relative;
+  display: inline-block;
+  color: var(--border-strong);
+  font-size: var(--text-sm);
+  letter-spacing: 1px;
+  line-height: 1;
+}
+
+.pui-stars::before {
+  content: "★★★★★";
+}
+
+.pui-stars i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  overflow: hidden;
+  color: var(--streak);
+  white-space: nowrap;
+}
+
+.pui-stars i::before {
+  content: "★★★★★";
 }
 
 .pui-proscons {
@@ -1343,7 +1415,8 @@
     transition: none;
   }
 
-  .pui-pending-bar {
+  .pui-pending-bar,
+  .ui-image-fallback.is-loading {
     animation: none;
   }
 }

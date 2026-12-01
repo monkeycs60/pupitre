@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import Markdown from './Markdown'
+import { resetImageLookup } from './imageLookup'
 import { TaskSelectionContext, TaskToggleContext } from './taskToggle'
 import type { TaskAction } from './taskToggle'
 
@@ -20,6 +21,7 @@ function renderWithComposer(source: string, scope = 'message-1') {
 
 beforeEach(() => {
   localStorage.clear()
+  resetImageLookup()
   window.matchMedia = ((query: string) => ({
     matches: query.includes('reduce'),
     media: query,
@@ -115,7 +117,7 @@ describe('bloc pupitre-ui', () => {
   })
 
   test('une liste sans image ni description reste compacte, avec valeur alignée', () => {
-    render(<Markdown>{fence({ type: 'list', ranked: true, items: [{ title: 'Vampire Survivors', subtitle: '2022', value: '97,19' }, { title: 'Hades', value: '96,91' }] })}</Markdown>)
+    render(<Markdown>{fence({ type: 'list', ranked: true, items: [{ title: 'Vampire Survivors', subtitle: '2022', value: '97,19', href: 'https://store.dev/vs' }, { title: 'Hades', value: '96,91' }] })}</Markdown>)
     expect(document.querySelector('.pui-list')!.classList.contains('is-compact')).toBe(true)
     expect([...document.querySelectorAll('.pui-item-value')].map((value) => value.textContent)).toEqual(['97,19', '96,91'])
     expect(document.querySelector('img')).toBeNull()
@@ -203,5 +205,43 @@ describe('bloc pupitre-ui', () => {
     render(<Markdown>{fence({ type: 'choice', question: 'Q', options: ['A', 'B'] })}</Markdown>)
     fireEvent.click(screen.getByRole('button', { name: 'A' }))
     expect(screen.getByRole('button', { name: 'A' }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  test('les notes du public affichent chaque site et leur moyenne ramenée sur 5', () => {
+    render(<Markdown>{fence({ type: 'list', items: [{ title: 'Kenshi', description: 'Survie.', ratings: [{ source: 'Steam', value: '92 %', count: 48000 }, { source: 'SensCritique', value: '7/10', count: '3 200 avis' }] }] })}</Markdown>)
+    const chips = [...document.querySelectorAll('.pui-rating')].map((chip) => chip.textContent?.replace(/\s/gu, ' '))
+    expect(chips).toEqual(['4,1moyenne', 'Steam92 %48 k avis', 'SensCritique7/103 200 avis'])
+    expect((document.querySelector('.pui-rating.is-average .pui-stars i') as HTMLElement).style.width).toBe('81%')
+  })
+
+  test('find sur la liste fait chercher par Pupitre l’image de chaque titre sans image', async () => {
+    const requests: string[] = []
+    const original = globalThis.fetch
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      requests.push(String(input))
+      return new Response(JSON.stringify({ image: 'https://covers.dev/dune.jpg' }), { headers: { 'content-type': 'application/json' } })
+    }) as typeof fetch
+    try {
+      render(<Markdown>{fence({ type: 'list', find: 'book', items: [{ title: 'Dune', subtitle: 'Frank Herbert, 1965', description: 'SF.' }, { title: 'Germinal', image: 'https://covers.dev/germinal.jpg', description: 'Zola.' }] })}</Markdown>)
+      expect(document.querySelector('.ui-image-fallback.is-loading')).not.toBeNull()
+      const found = await screen.findByAltText('Dune')
+      expect(found.getAttribute('src')).toBe('https://covers.dev/dune.jpg')
+      expect(requests).toEqual(['/api/image-search?q=Dune+Frank+Herbert&kind=book'])
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
+  test('une image donnée par l’agent qui ne charge pas est remplacée par une recherche sur le titre', async () => {
+    const original = globalThis.fetch
+    globalThis.fetch = (async () => new Response(JSON.stringify({ image: 'https://covers.dev/vraie.jpg' }), { headers: { 'content-type': 'application/json' } })) as typeof fetch
+    try {
+      render(<Markdown>{fence({ type: 'list', find: 'book', items: [{ title: 'Harry Quebert', image: 'https://covers.dev/inventee.jpg', description: 'Dicker.' }] })}</Markdown>)
+      fireEvent.error(screen.getByAltText('Harry Quebert'))
+      await screen.findByAltText('Harry Quebert')
+      expect((await screen.findByAltText('Harry Quebert')).getAttribute('src')).toBe('https://covers.dev/vraie.jpg')
+    } finally {
+      globalThis.fetch = original
+    }
   })
 })

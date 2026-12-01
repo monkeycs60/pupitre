@@ -5,6 +5,8 @@
  * le catalogue de référence est dans sidecar/src/pupitre-ui-catalog.ts.
  */
 
+import type { ImageKind, ImageQuery } from './imageLookup'
+
 export const PUPITRE_UI_LANGUAGE = 'pupitre-ui'
 
 /** Une note et son échelle : 8 sur 10, 4 sur 5, 99 sur 100. */
@@ -25,6 +27,14 @@ export interface Link {
   href: string
 }
 
+/** Note du public sur un site (Babelio, Allociné, Steam, IMDb…), avec le nombre d'avis. */
+export interface Rating {
+  source: string
+  score: Score
+  count: string | null
+  href: string | null
+}
+
 export interface ChoiceOption {
   id: string
   label: string
@@ -33,6 +43,7 @@ export interface ChoiceOption {
   score: Score | null
   tags: string[]
   image: string | null
+  imageQuery: ImageQuery | null
 }
 
 export interface ChoiceSpec {
@@ -50,6 +61,8 @@ export interface ListItem {
   description: string | null
   meta: string[]
   image: string | null
+  imageQuery: ImageQuery | null
+  ratings: Rating[]
   score: Score | null
   value: string | null
   badge: Badge | null
@@ -136,6 +149,8 @@ export interface InfoCard {
   tags: string[]
   href: string | null
   image: string | null
+  imageQuery: ImageQuery | null
+  ratings: Rating[]
   badge: Badge | null
   shop: string | null
 }
@@ -234,6 +249,61 @@ function image(...candidates: unknown[]): string | null {
   return null
 }
 
+const IMAGE_KINDS: Record<string, ImageKind> = {
+  book: 'book', livre: 'book', books: 'book', livres: 'book', bd: 'book', manga: 'book',
+  game: 'game', jeu: 'game', games: 'game', jeux: 'game', 'video-game': 'game',
+  repo: 'repo', github: 'repo', library: 'repo', framework: 'repo', bibliotheque: 'repo', 'bibliothèque': 'repo', package: 'repo',
+  any: 'any', wikipedia: 'any', film: 'any', movie: 'any', place: 'any', lieu: 'any', person: 'any', tool: 'any', true: 'any',
+}
+
+function imageKind(value: unknown): ImageKind | null {
+  if (value === true) return 'any'
+  return typeof value === 'string' ? IMAGE_KINDS[value.toLowerCase()] ?? null : null
+}
+
+/** Auteur ou réalisateur tiré d'un sous-titre « 2024 · 2 h 46 · Denis Villeneuve » : le premier morceau sans chiffre. */
+function creator(value: string | null): string | null {
+  return value?.split(/\s*[·,|]\s*/u).find((part) => part && !/\d/u.test(part)) ?? null
+}
+
+/**
+ * Recherche d'image confiée à Pupitre : {"image":{"find":"Titre Auteur","kind":"book"}}
+ * sur un élément, ou "find":"book" sur la liste pour chercher chaque titre. Un
+ * élément lié sans image prend l'image d'aperçu de sa page.
+ */
+function imageQuery(record: Raw, title: string, subtitle: string | null, listKind: ImageKind | null): ImageQuery | null {
+  const page = safeHref(record.href ?? record.url ?? record.link)
+  const raw = record.image ?? record.cover ?? record.img
+  if (isRecord(raw)) {
+    const query = text(raw.find, raw.query, raw.search)
+    if (query) return { query, kind: imageKind(raw.kind) ?? listKind ?? 'any', page: safeHref(raw.page) ?? page }
+  }
+  const explicit = text(record.find, record.imageQuery)
+  if (explicit) return { query: explicit, kind: imageKind(record.kind) ?? listKind ?? 'any', page }
+  if (listKind) {
+    const query = listKind === 'book' ? [title, creator(subtitle)].filter(Boolean).join(' ') : title
+    return { query, kind: listKind, page }
+  }
+  return page ? { query: title, kind: 'page', page } : null
+}
+
+const COUNT = new Intl.NumberFormat('fr-FR', { notation: 'compact', maximumFractionDigits: 1 })
+
+function ratings(value: unknown): Rating[] {
+  return list(value).flatMap((entry): Rating[] => {
+    if (!isRecord(entry)) return []
+    const source = text(entry.source, entry.site, entry.name, entry.label)
+    const raw = entry.value ?? entry.score ?? entry.note ?? entry.rating
+    const number = toNumber(raw)
+    const guessed = number === null ? 10 : number <= 5 ? 5 : number <= 10 ? 10 : 100
+    const parsed = score(isRecord(raw) ? raw : entry.max ? { value: raw, max: entry.max } : raw, guessed)
+    if (!source || !parsed) return []
+    const countValue = entry.count ?? entry.votes ?? entry.reviews
+    const count = typeof countValue === 'number' ? `${COUNT.format(countValue)} avis` : text(countValue)
+    return [{ source, score: parsed, count, href: safeHref(entry.href ?? entry.url) }]
+  }).slice(0, 4)
+}
+
 const TONES: Record<string, Tone> = {
   good: 'good', ok: 'good', success: 'good', positive: 'good', bon: 'good', vert: 'good',
   warn: 'warn', warning: 'warn', caution: 'warn', moyen: 'warn', orange: 'warn',
@@ -317,6 +387,7 @@ function choice(raw: Raw): ChoiceSpec | string {
       score: score(record.score ?? record.confidence ?? record.rating),
       tags: tags(record.tags),
       image: image(record.image, record.img, record.cover, record.thumbnail, record.thumb),
+      imageQuery: imageQuery(record, clean, null, imageKind(raw.find)),
     }]
   }).slice(0, MAX_CHOICE_OPTIONS)
   if (options.length < 2) return 'un choix demande au moins deux options'
@@ -435,6 +506,8 @@ function cards(raw: Raw): CardsSpec | string {
       tags: tags(record.tags),
       href: safeHref(record.href ?? record.url ?? record.link),
       image: IMAGE_KEYS(record),
+      imageQuery: imageQuery(record, title, text(record.subtitle, record.meta), imageKind(raw.find)),
+      ratings: ratings(record.ratings ?? record.audience),
       badge: badge(record.badge, record.tone),
       shop: shop(record.shop ?? record.buy, title, null),
     }]
@@ -455,6 +528,8 @@ function listSpec(raw: Raw): ListSpec | string {
       description: text(record.description, record.body, record.detail, record.summary, record.text),
       meta: strings(record.meta ?? record.tags, 5),
       image: IMAGE_KEYS(record),
+      imageQuery: imageQuery(record, title, text(record.subtitle, record.author), imageKind(raw.find)),
+      ratings: ratings(record.ratings ?? record.audience),
       score: score(record.score ?? record.rating ?? record.match),
       value: text(record.value, record.figure),
       badge: badge(record.badge ?? record.status, record.tone),

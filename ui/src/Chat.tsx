@@ -31,7 +31,7 @@ import type { ConnectionState } from './useConversationEvents'
 import { useNow } from './useNow'
 import { appendDebriefQuestionPrompt } from './debriefQuestion'
 import type { DebriefBlock } from './groupEvents'
-import { TaskSelectionContext, TaskStashContext, TaskToggleContext, stashKey } from './taskToggle'
+import { ActionSendContext, TaskSelectionContext, TaskStashContext, TaskToggleContext, stashKey } from './taskToggle'
 import type { StashState, TaskAction, TaskStash } from './taskToggle'
 import { addConversationTodo } from './todos'
 import { toggleAction, withTaskActions } from './taskDraft'
@@ -345,6 +345,8 @@ export function Chat({
     setHitIndex(next)
   }
   const [focusRequest, setFocusRequest] = useState(0)
+  const [sendRequest, setSendRequest] = useState(0)
+  const sendSelection = useCallback(() => setSendRequest((current) => current + 1), [])
   /** Actions *DO THIS* cochées dans le fil, source de la consigne composée. */
   const [selectedActions, setSelectedActions] = useState<TaskAction[]>([])
   // Le premier rendu ne doit rien recomposer : il effacerait le bloc d'un
@@ -738,6 +740,7 @@ export function Chat({
                 <TaskToggleContext.Provider value={handleTaskToggle}>
                   <TaskStashContext.Provider value={taskStash}>
                   <TaskSelectionContext.Provider value={selectedActions}>
+                  <ActionSendContext.Provider value={isRunning ? null : sendSelection}>
                     <EventStream
                       blocks={blocks}
                       onImageOpen={handleImageOpen}
@@ -750,6 +753,7 @@ export function Chat({
                     />
                     {conversation ? <PushTimeline projectId={project.id} conversationId={conversation.id} /> : null}
                     {conversation ? <ConversationWorkspaceCard projectId={project.id} conversationId={conversation.id} onSendReview={addReviewToComposer} turnRunning={isRunning} /> : null}
+                  </ActionSendContext.Provider>
                   </TaskSelectionContext.Provider>
                   </TaskStashContext.Provider>
                 </TaskToggleContext.Provider>
@@ -775,6 +779,7 @@ export function Chat({
             message={message}
             onMessageChange={handleMessageChange}
             focusRequest={focusRequest}
+            sendRequest={sendRequest}
             providerLabel={conversation
               ? `${modelLabel(conversation.model)} · ${conversation.effort ?? 'default'}${conversation.speed === 'fast' ? ' · rapide' : ''}`
               : null}
