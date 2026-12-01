@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { FleetItem, JarvisJob } from './types'
-import type { VoiceEngine, VoiceEngineEvent } from './voiceEngines'
+import { gptLiveCost, type VoiceEngine, type VoiceEngineEvent } from './voiceEngines'
 import { createVoiceController, interviewPrompt, voiceRunOf, type VoiceControllerDeps, type VoiceState } from './voiceSession'
 
 type Update = { delegationId: string | null; text: string; speak: boolean }
@@ -112,7 +112,7 @@ describe('createVoiceController', () => {
     await h.controller.watchAgents()
     expect(h.updates.at(-1)).toEqual({
       delegationId: null,
-      text: 'L’agent « Films Kubrick » a terminé. Sa réponse commence par : Voici trois films : Barry Lyndon, Shining, Eyes Wide Shut.',
+      text: 'L’agent « Films Kubrick » a terminé. Sa réponse : Voici trois films : Barry Lyndon, Shining, Eyes Wide Shut. Résume-la à Clément ; s’il lui pose une question, délègue sa réponse pour qu’elle soit transmise à cet agent.',
       speak: true,
     })
     expect(h.state().agents[0]!.status).toBe('done')
@@ -212,5 +212,17 @@ describe('createVoiceController', () => {
 
     expect(calls).toEqual([])
     expect(interviewPrompt('Clément : test', new Date('2026-12-01T20:00:00Z'))).toContain('le 1 décembre 2026')
+  })
+
+  test('la veille de GPT-Live s’affiche et se facture au tarif réduit', async () => {
+    const h = harness()
+    await h.controller.start()
+    h.emit({ type: 'standby', on: true })
+    expect(h.state().standby).toBe(true)
+    h.emit({ type: 'standby', on: false })
+    expect(h.state().standby).toBe(false)
+    expect(gptLiveCost({ active_seconds: 60, paused_seconds: 60, seconds: 120 })).toBeCloseTo(0.07, 6)
+    expect(gptLiveCost({ seconds: 60 })).toBeCloseTo(0.05, 6)
+    expect(gptLiveCost(undefined)).toBeNull()
   })
 })

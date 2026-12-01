@@ -45,6 +45,11 @@
   background: var(--live-soft);
 }
 
+.voice-status.is-live.is-standby {
+  color: var(--text-muted);
+  background: var(--neutral-soft);
+}
+
 .voice-status.is-error {
   color: var(--danger);
   background: var(--danger-soft);

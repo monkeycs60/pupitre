@@ -106,7 +106,9 @@ export function VoicePanel({
       <header className="voice-top">
         <Icon name="mic" size={15} />
         <strong>Conversation vocale</strong>
-        <span className={`voice-status is-${status}`}>{STATUS_LABELS[status]}</span>
+        <span className={`voice-status is-${status}${state?.standby && status === 'live' ? ' is-standby' : ''}`}>
+          {state?.standby && status === 'live' ? 'En veille' : STATUS_LABELS[status]}
+        </span>
         <button type="button" className="voice-close" aria-label="Fermer" onClick={() => void handleClose()}>
           <Icon name="close" size={14} />
         </button>

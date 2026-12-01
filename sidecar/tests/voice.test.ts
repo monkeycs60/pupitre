@@ -41,6 +41,8 @@ test("GPT-Live : échange l'offre WebRTC avec la délégation client et le scén
   const sent = JSON.parse(String(calls[0]!.init.body));
   expect(sent.session.model).toBe("gpt-live-1.1");
   expect(sent.session.delegation).toEqual({ type: "client" });
+  expect(sent.session.wake_policy).toEqual({ type: "speech" });
+  expect(sent.session.idle_timeout_s).toBe(20);
   expect(sent.session.instructions).toBe(voiceInstructions("films"));
   expect(sent.transport).toEqual({ type: "webrtc", sdp: "offer-sdp" });
   expect((calls[0]!.init.headers as Record<string, string>).authorization).toBe("Bearer sk-test");

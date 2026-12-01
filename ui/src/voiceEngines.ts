@@ -17,6 +17,7 @@ export type VoiceEngineEvent =
   | { type: 'assistant-audio' }
   | { type: 'delegation'; id: string; request: string | null }
   | { type: 'cost'; usd: number }
+  | { type: 'standby'; on: boolean }
   | { type: 'closed' }
   | { type: 'error'; message: string }
 
@@ -36,7 +37,8 @@ export type VoiceEngineFactory = (
 export const createVoiceEngine: VoiceEngineFactory = (engine, scenario, emit) =>
   engine === 'gpt-live' ? createGptLiveEngine(scenario, emit) : createGeminiLiveEngine(scenario, emit)
 
-const GPT_LIVE_USD_PER_SECOND = 0.05 / 60
+const GPT_LIVE_ACTIVE_USD_PER_SECOND = 0.05 / 60
+const GPT_LIVE_STANDBY_USD_PER_SECOND = 0.02 / 60
 const GPT_LIVE_RELAY_RATE = 24_000
 const UPDATE_MAX_CHARS = 1800
 
@@ -83,10 +85,17 @@ function createGptLiveEngine(scenario: VoiceScenarioId, emit: (event: VoiceEngin
         if (delegation.target !== 'responses') emit({ type: 'delegation', id: delegation.id, request: null })
         return
       }
+      case 'session.paused':
+        emit({ type: 'standby', on: true })
+        return
+      case 'session.resumed':
+        emit({ type: 'standby', on: false })
+        return
+      case 'session.usage.updated':
       case 'session.closed': {
-        const seconds = (event.usage as { seconds?: number } | undefined)?.seconds
-        if (typeof seconds === 'number') emit({ type: 'cost', usd: seconds * GPT_LIVE_USD_PER_SECOND })
-        onClosed?.()
+        const usd = gptLiveCost(event.usage)
+        if (usd !== null) emit({ type: 'cost', usd })
+        if (event.type === 'session.closed') onClosed?.()
         return
       }
       case 'error':
@@ -179,6 +188,15 @@ function createGptLiveEngine(scenario: VoiceScenarioId, emit: (event: VoiceEngin
       cleanup()
     },
   }
+}
+
+export function gptLiveCost(usage: unknown): number | null {
+  if (typeof usage !== 'object' || usage === null) return null
+  const { active_seconds: active, paused_seconds: paused, seconds } = usage as Record<string, unknown>
+  if (typeof active === 'number') {
+    return active * GPT_LIVE_ACTIVE_USD_PER_SECOND + (typeof paused === 'number' ? paused : 0) * GPT_LIVE_STANDBY_USD_PER_SECOND
+  }
+  return typeof seconds === 'number' ? seconds * GPT_LIVE_ACTIVE_USD_PER_SECOND : null
 }
 
 function iceGathered(peer: RTCPeerConnection): Promise<void> {

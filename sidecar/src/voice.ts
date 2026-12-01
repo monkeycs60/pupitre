@@ -32,7 +32,7 @@ const COMMON_RULES = [
   "",
   "Interruption policy: Do not interrupt Clément. If he starts speaking while you talk, stop immediately and give him the floor.",
   "",
-  "Delegation policy: Delegate to the backend when Clément asks for an action or for information about agents, projects, files or the Maison. Make each delegation a complete, self-contained request. Delegate to the backend before you say that an action is starting, in progress or done.",
+  "Delegation policy: Delegate to the backend when Clément asks for an action or for information about agents, projects, files or the Maison. Make each delegation a complete, self-contained request. When an agent has asked Clément a question, delegate his answer so it reaches that agent. Delegate to the backend before you say that an action is starting, in progress or done.",
   "N'annonce jamais qu'une action est faite avant d'avoir reçu la confirmation de Pupitre. Les messages qui commencent par [Pupitre] sont des faits envoyés par le système : utilise-les, ne les attribue pas à Clément.",
 ].join("\n");
 
@@ -82,6 +82,7 @@ export interface VoiceClientSocket {
 }
 
 const GPT_LIVE_SOCKET_URL = "wss://api.openai.com/v1/live/sessions";
+export const GPT_LIVE_IDLE_TIMEOUT_S = 20;
 // Le typage DOM masque la surcharge de Bun qui accepte des en-têtes HTTP.
 const BunWebSocket = WebSocket as unknown as new (url: string, options: Bun.WebSocketOptions) => WebSocket;
 export const GPT_LIVE_SOCKET_RATE = 24_000;
@@ -184,7 +185,13 @@ export class VoiceService {
       method: "POST",
       headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
       body: JSON.stringify({
-        session: { model, instructions: voiceInstructions(scenario), delegation: { type: "client" } },
+        session: {
+          model,
+          instructions: voiceInstructions(scenario),
+          delegation: { type: "client" },
+          wake_policy: { type: "speech" },
+          idle_timeout_s: GPT_LIVE_IDLE_TIMEOUT_S,
+        },
         transport: { type: "webrtc", sdp },
       }),
     });

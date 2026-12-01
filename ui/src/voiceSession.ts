@@ -50,6 +50,7 @@ export interface VoiceState {
   agents: VoiceAgent[]
   metrics: VoiceMetrics
   record: VoiceRecord | null
+  standby: boolean
 }
 
 export interface VoiceControllerDeps {
@@ -82,7 +83,7 @@ const SUBSTANTIVE_REPLY_CHARS = 25
 const MIN_INTERVIEW_CHARS = 30
 const PROGRESS_EVERY_MS = 20_000
 const LAUNCH_GRACE_MS = 15_000
-const AGENT_SUMMARY_CHARS = 400
+const AGENT_SUMMARY_CHARS = 1500
 
 export function createVoiceController(options: {
   engine: VoiceEngineId
@@ -107,6 +108,7 @@ export function createVoiceController(options: {
     agents: [],
     metrics: { startedAt: null, readyAt: null, firstAudioAt: null, endedAt: null, costUsd: null, delegations: 0, answerLatenciesMs: [] },
     record: null,
+    standby: false,
   }
 
   function set(patch: Partial<VoiceState>) {
@@ -259,6 +261,9 @@ export function createVoiceController(options: {
       case 'cost':
         setMetrics({ costUsd: event.usd })
         return
+      case 'standby':
+        set({ standby: event.on })
+        return
       case 'error':
         set({ error: event.message })
         return
@@ -327,7 +332,7 @@ export function createVoiceController(options: {
         const final = events.filter((event) => event.type === 'text-final').at(-1)
         const text = final && 'text' in final ? final.text.replace(/\s+/g, ' ').trim() : ''
         const summary = text.length > AGENT_SUMMARY_CHARS ? `${text.slice(0, AGENT_SUMMARY_CHARS)}…` : text
-        engine?.update(null, `L’agent « ${agent.title} » a terminé.${summary ? ` Sa réponse commence par : ${summary}` : ''}`, true)
+        engine?.update(null, `L’agent « ${agent.title} » a terminé.${summary ? ` Sa réponse : ${summary} Résume-la à Clément ; s’il lui pose une question, délègue sa réponse pour qu’elle soit transmise à cet agent.` : ''}`, true)
       }
     },
     state: () => current,
