@@ -226,7 +226,7 @@ describe('bloc pupitre-ui', () => {
       expect(document.querySelector('.ui-image-fallback.is-loading')).not.toBeNull()
       const found = await screen.findByAltText('Dune')
       expect(found.getAttribute('src')).toBe('https://covers.dev/dune.jpg')
-      expect(requests).toEqual(['/api/image-search?q=Dune+Frank+Herbert&kind=book'])
+      expect(requests).toEqual(['/api/image-search?q=Dune&kind=book&author=Frank+Herbert'])
     } finally {
       globalThis.fetch = original
     }

@@ -17,6 +17,8 @@ export interface ImageResult {
 
 export interface ImageSearchOptions {
   kind?: ImageKind;
+  /** Auteur d'un livre : affine Open Library, jamais envoyé à Wikipédia qui trouverait sa page. */
+  author?: string | null;
   lang?: "fr" | "en";
   limit?: number;
   screenshots?: boolean;
@@ -137,11 +139,14 @@ function widerThumbnail(url: string): string {
   return absolute.replace(/\/(\d+)px-/u, "/330px-").replace(/\?.*$/u, "");
 }
 
-async function wikipedia(fetcher: Fetch, query: string, lang: string, limit: number, timeoutMs: number): Promise<ImageResult[]> {
+const PERSON = /(?<!\p{L})(écrivain|écrivaine|auteur|autrice|romancier|romancière|poète|scénariste|réalisateur|réalisatrice|acteur|actrice|chanteur|chanteuse|musicien|philosophe|journaliste|illustrateur|dessinateur|personnalité|homme politique|femme politique|writer|author|novelist|poet|screenwriter|director|actor|actress|singer|musician|politician|illustrator)(?!\p{L})/iu;
+
+async function wikipedia(fetcher: Fetch, query: string, lang: string, limit: number, timeoutMs: number, kind: ImageKind = "any"): Promise<ImageResult[]> {
   const url = `https://${lang}.wikipedia.org/w/rest.php/v1/search/page?q=${encodeURIComponent(query)}&limit=${limit * 2}`;
   const data = await getJson(fetcher, url, timeoutMs);
   return (Array.isArray(data?.pages) ? data.pages : [])
     .filter((page: any) => typeof page?.thumbnail?.url === "string" && titleMatches(String(page.title), query))
+    .filter((page: any) => kind !== "book" || !PERSON.test(String(page.description ?? "")))
     .map((page: any): ImageResult => ({
       source: "wikipedia",
       title: String(page.title),
@@ -171,12 +176,12 @@ export async function findImages(query: string, options: ImageSearchOptions = {}
     if (results.length >= limit) break;
     try {
       const found = source === "openlibrary"
-        ? await openLibrary(fetcher, query, limit, timeoutMs)
+        ? await openLibrary(fetcher, [query, options.author].filter(Boolean).join(" "), limit, timeoutMs)
         : source === "steam"
           ? await steam(fetcher, query, lang, timeoutMs, options.screenshots === true)
           : source === "github"
             ? await github(fetcher, query, timeoutMs)
-            : await wikipedia(fetcher, query, lang, limit, timeoutMs);
+            : await wikipedia(fetcher, query, lang, limit, timeoutMs, kind);
       const checked = await Promise.all(found.slice(0, limit * 2).map(async (result) => (await isImage(fetcher, result.image, timeoutMs) ? result : null)));
       for (const result of checked) {
         if (result && results.length < limit && !results.some((known) => known.image === result.image)) results.push(result);
@@ -244,10 +249,10 @@ const cache = new Map<string, { at: number; result: Promise<ImageResult | null> 
 
 type Search = (query: string, options: ImageSearchOptions) => Promise<{ results: ImageResult[]; errors: string[] }>;
 
-async function lookup(query: string, kind: ImageKind, page: string | null, search: Search, readPage: typeof pageImage): Promise<ImageResult | null> {
+async function lookup(query: string, kind: ImageKind, page: string | null, search: Search, readPage: typeof pageImage, author: string | null): Promise<ImageResult | null> {
   const fromPage = () => (page ? readPage(page) : Promise.resolve(null));
   if (kind === "page") return fromPage();
-  const fromSearch = () => search(query, { kind, limit: 1 }).then((found) => found.results[0] ?? null).catch(() => null);
+  const fromSearch = () => search(query, { kind, limit: 1, author }).then((found) => found.results[0] ?? null).catch(() => null);
   if (kind === "any") return (await fromPage()) ?? fromSearch();
   return (await fromSearch()) ?? fromPage();
 }
@@ -263,11 +268,12 @@ export function firstImage(
   search: Search = findImages,
   page: string | null = null,
   readPage: typeof pageImage = pageImage,
+  author: string | null = null,
 ): Promise<ImageResult | null> {
-  const key = `${kind}:${query.trim().toLowerCase()}:${page ?? ""}`;
+  const key = `${kind}:${query.trim().toLowerCase()}:${author ?? ""}:${page ?? ""}`;
   const known = cache.get(key);
   if (known && Date.now() - known.at < CACHE_TTL_MS) return known.result;
-  const result = lookup(query, kind, page, search, readPage);
+  const result = lookup(query, kind, page, search, readPage, author);
   cache.delete(key);
   cache.set(key, { at: Date.now(), result });
   if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value!);
@@ -276,7 +282,7 @@ export function firstImage(
 
 const KINDS: ImageKind[] = ["book", "game", "repo", "any", "page"];
 
-/** GET /api/image-search?q=…&kind=book|game|repo|any|page&page=https://… → { image, page, title } ou { image: null }. */
+/** GET /api/image-search?q=…&kind=book|game|repo|any|page&author=…&page=https://… → { image, page, title } ou { image: null }. */
 export async function handleImageSearch(request: Request, pathname: string): Promise<{ status: number; body: string } | null> {
   if (pathname !== "/api/image-search" || request.method !== "GET") return null;
   const params = new URL(request.url).searchParams;
@@ -284,6 +290,7 @@ export async function handleImageSearch(request: Request, pathname: string): Pro
   const kind = KINDS.find((candidate) => candidate === params.get("kind")) ?? "any";
   const page = params.get("page");
   if (query.length < 2 && !page) return { status: 400, body: JSON.stringify({ error: "q manquant" }) };
-  const found = await firstImage(query, kind, findImages, page && /^https:\/\//iu.test(page) ? page : null);
+  const author = (params.get("author") ?? "").trim().slice(0, 120) || null;
+  const found = await firstImage(query, kind, findImages, page && /^https:\/\//iu.test(page) ? page : null, pageImage, author);
   return { status: 200, body: JSON.stringify(found ? { image: found.image, page: found.page, title: found.title } : { image: null }) };
 }

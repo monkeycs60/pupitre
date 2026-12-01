@@ -8,6 +8,8 @@ export interface ImageQuery {
   kind: ImageKind
   /** Page citée par l'agent : son image d'aperçu sert d'affiche ou de visuel. */
   page?: string | null
+  /** Auteur d'un livre, cherché avec le titre sur Open Library seulement. */
+  author?: string | null
 }
 
 interface Entry {
@@ -22,7 +24,7 @@ const listeners = new Set<() => void>()
 let loaded = false
 
 function keyOf(lookup: ImageQuery): string {
-  return `${lookup.kind}:${lookup.query.trim().toLocaleLowerCase('fr-FR')}:${lookup.page ?? ''}`
+  return `${lookup.kind}:${lookup.query.trim().toLocaleLowerCase('fr-FR')}:${lookup.author ?? ''}:${lookup.page ?? ''}`
 }
 
 function load() {
@@ -51,7 +53,12 @@ function settle(key: string, url: string | null, remember: boolean) {
 
 function request(key: string, lookup: ImageQuery) {
   entries.set(key, { pending: true, url: null })
-  const params = new URLSearchParams({ q: lookup.query, kind: lookup.kind, ...(lookup.page ? { page: lookup.page } : {}) })
+  const params = new URLSearchParams({
+    q: lookup.query,
+    kind: lookup.kind,
+    ...(lookup.author ? { author: lookup.author } : {}),
+    ...(lookup.page ? { page: lookup.page } : {}),
+  })
   fetch(httpUrl(`/api/image-search?${params}`))
     .then(async (response) => {
       if (!response.ok) return settle(key, null, false)

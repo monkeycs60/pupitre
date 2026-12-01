@@ -90,3 +90,9 @@ test("les composants Pupitre UI sont proposés à chaque tour sans ligne vide", 
   expect(preamble).not.toContain("swipe");
   expect(preamble).not.toContain("\n\n");
 });
+
+test("une fiche demande deux sources de notes du public et un à quatre points forts et faibles", () => {
+  const preamble = actionFormatPreamble(actionFormat(undefined));
+  expect(preamble).toContain("de deux sources du public");
+  expect(preamble).toContain("un à quatre chacun");
+});

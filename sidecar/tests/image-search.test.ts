@@ -143,3 +143,18 @@ test("pour un film, l'aperçu de la page passe avant Wikipédia ; pour un livre,
   await firstImage("Livre unique B", "book", search, "https://x.dev/b", readPage);
   expect(order).toEqual(["search", "page"]);
 });
+
+test("un livre ne prend jamais la photo de son auteur sur Wikipédia", async () => {
+  const asked: string[] = [];
+  const fetcher = fakeFetch([
+    (url) => { if (url.hostname === "openlibrary.org") { asked.push(url.searchParams.get("q") ?? ""); return json({ docs: [] }); } return undefined; },
+    (url) => url.hostname === "fr.wikipedia.org"
+      ? (asked.push(`wiki:${url.searchParams.get("q")}`), json({ pages: [
+        { key: "Brandon_Sanderson", title: "Brandon Sanderson", description: "écrivain américain", thumbnail: { url: "https://thumb.wikimedia.org/b/60px-B.jpg" } },
+      ] }))
+      : undefined,
+  ]);
+  const { results } = await findImages("Fils-des-Brumes Brandon Sanderson", { kind: "book", author: "Brandon Sanderson", fetch: fetcher });
+  expect(results).toEqual([]);
+  expect(asked).toEqual(["Fils-des-Brumes Brandon Sanderson Brandon Sanderson", "wiki:Fils-des-Brumes Brandon Sanderson"]);
+});

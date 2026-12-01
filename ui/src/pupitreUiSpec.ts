@@ -173,6 +173,7 @@ const MAX_GALLERY = 12
 const MAX_CRITERIA = 8
 const MAX_CHART_LABELS = 60
 const MAX_ITEMS = 24
+const MAX_POINTS = 4
 
 const TYPE_ALIASES: Record<string, UiSpec['type']> = {
   choice: 'choice', choices: 'choice', select: 'choice', question: 'choice', options: 'choice', choix: 'choice',
@@ -281,8 +282,7 @@ function imageQuery(record: Raw, title: string, subtitle: string | null, listKin
   const explicit = text(record.find, record.imageQuery)
   if (explicit) return { query: explicit, kind: imageKind(record.kind) ?? listKind ?? 'any', page }
   if (listKind) {
-    const query = listKind === 'book' ? [title, creator(subtitle)].filter(Boolean).join(' ') : title
-    return { query, kind: listKind, page }
+    return { query: title, kind: listKind, page, author: listKind === 'book' ? creator(subtitle) : null }
   }
   return page ? { query: title, kind: 'page', page } : null
 }
@@ -534,8 +534,8 @@ function listSpec(raw: Raw): ListSpec | string {
       value: text(record.value, record.figure),
       badge: badge(record.badge ?? record.status, record.tone),
       bullets: strings(record.bullets ?? record.points, 6),
-      pros: strings(record.pros ?? record.plus ?? record.strengths, 5),
-      cons: strings(record.cons ?? record.minus ?? record.weaknesses, 5),
+      pros: strings(record.pros ?? record.plus ?? record.strengths, MAX_POINTS),
+      cons: strings(record.cons ?? record.minus ?? record.weaknesses, MAX_POINTS),
       links: links(record.links),
       shop: shop(record.shop ?? record.buy, title, text(record.subtitle, record.author)),
     }]
