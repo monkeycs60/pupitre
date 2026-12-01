@@ -18,10 +18,11 @@ rien.
 ## Fiches et classements
 
 Une fiche porte une vignette, un titre lié, un sous-titre, une description,
-des puces, des métadonnées, un badge, une note et des liens.
+des points forts et faibles, des métadonnées, un badge, une note et des liens.
+Pour un produit, les liens Amazon et Vinted cherchent le titre et l'auteur.
 
 ```pupitre-ui
-{"type":"list","title":"Trois classiques à relire","ranked":true,"items":[{"title":"L'Étranger","subtitle":"Albert Camus · 1942","href":"https://openlibrary.org/isbn/9782070360024","image":"https://covers.openlibrary.org/b/isbn/9782070360024-M.jpg?default=false","description":"Un homme ordinaire face à l'absurde, en 120 pages d'une sécheresse parfaite.","meta":["Roman","Folio"],"score":"9/10","badge":{"label":"Court","tone":"good"}},{"title":"Germinal","subtitle":"Émile Zola · 1885","href":"https://openlibrary.org/isbn/9782253004226","image":"https://covers.openlibrary.org/b/isbn/9782253004226-M.jpg?default=false","description":"La grève des mineurs de Montsou, le roman social par excellence.","bullets":["Personnages inoubliables","Fresque dure mais haletante"],"meta":["Roman","Livre de Poche"],"score":"8/10","badge":{"label":"Long","tone":"warn"}},{"title":"Dune","subtitle":"Frank Herbert · 1965","href":"https://openlibrary.org/isbn/9782266320481","image":"https://covers.openlibrary.org/b/isbn/9782266320481-M.jpg?default=false","description":"Politique, écologie et religion sur une planète désertique.","meta":["Science-fiction","Pocket"],"score":"8/10","links":[{"label":"Lire un extrait","href":"https://openlibrary.org/isbn/9782266320481"}]}]}
+{"type":"list","title":"Trois classiques à relire","ranked":true,"items":[{"title":"L'Étranger","subtitle":"Albert Camus · 1942","href":"https://openlibrary.org/isbn/9782070360024","image":"https://covers.openlibrary.org/b/isbn/9782070360024-M.jpg?default=false","description":"Meursault, employé à Alger, tue un homme sur une plage sans pouvoir dire pourquoi. Un roman court et sec qui pose la question de l'absurde mieux que n'importe quel essai.","pros":["120 pages, se lit en une soirée","Une écriture qui ne vieillit pas"],"cons":["Narrateur volontairement froid"],"meta":["Roman","Folio"],"score":"9/10","badge":{"label":"Court","tone":"good"},"shop":true},{"title":"Germinal","subtitle":"Émile Zola · 1885","href":"https://openlibrary.org/isbn/9782253004226","image":"https://covers.openlibrary.org/b/isbn/9782253004226-M.jpg?default=false","description":"La grève des mineurs de Montsou, racontée de l'intérieur. Le roman social par excellence, dur mais haletant dès que la grève éclate.","pros":["Personnages inoubliables","Scènes de foule saisissantes"],"cons":["Long, 600 pages","Premier tiers descriptif"],"meta":["Roman","Livre de Poche"],"score":"8/10","badge":{"label":"Long","tone":"warn"},"shop":true},{"title":"Dune","subtitle":"Frank Herbert · 1965","href":"https://openlibrary.org/isbn/9782266320481","image":"https://covers.openlibrary.org/b/isbn/9782266320481-M.jpg?default=false","description":"Politique, écologie et religion sur une planète désertique où se joue le sort d'un empire. Le premier tome se suffit à lui-même.","pros":["Univers d'une richesse rare"],"cons":["Vocabulaire inventé au début"],"meta":["Science-fiction","Pocket"],"score":"8/10","shop":true}]}
 ```
 
 Sans image ni description, la liste devient un tableau de classement compact.
@@ -46,16 +47,20 @@ Trois tuiles, le reste en compteur. Un clic agrandit l'image.
 
 ## Grille comparative
 
+Chaque note est une jauge ; la meilleure de chaque critère est soulignée.
+
 ```pupitre-ui
 {"type":"compare","title":"Comparatif selon tes critères","detail":"Évaluation personnelle sur 5","max":5,"criteria":["Graphismes","Bots","Mods","Manette"],"rows":[{"label":"Arma Reforger","scores":[4,5,5,4]},{"label":"Arma 3","scores":[3,5,5,1]},{"label":"Kenshi","scores":[2,5,5,2]}]}
 ```
 
 ## Choix
 
-Une ou plusieurs réponses ; la recommandation et la note sautent aux yeux.
+Une ou plusieurs réponses ; la recommandation et la note de l'agent sautent
+aux yeux. Une option retenue affiche ta propre jauge d'envie sur 5,
+facultative, qui part avec la réponse (« Dune (envie 4/5) »).
 
 ```pupitre-ui
-{"type":"choice","question":"Quel stockage pour les brouillons ?","options":[{"label":"SQLite du sidecar","detail":"Déjà sauvegardé avec le reste des données","recommended":true,"score":8},{"label":"localStorage du front","detail":"Zéro code serveur, perdu au changement de machine","score":5},{"label":"Fichiers Markdown","detail":"Lisibles hors de Pupitre, plus lents à indexer","score":4}]}
+{"type":"choice","question":"Quel stockage pour les brouillons ?","multiple":true,"options":[{"label":"SQLite du sidecar","detail":"Déjà sauvegardé avec le reste des données","recommended":true,"score":8},{"label":"localStorage du front","detail":"Zéro code serveur, perdu au changement de machine","score":5},{"label":"Fichiers Markdown","detail":"Lisibles hors de Pupitre, plus lents à indexer","score":4}]}
 ```
 
 ## Graphiques et chiffres clés

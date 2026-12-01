@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import { defaultPort, readInstance } from "./instance";
 import { PUPITRE_UI_CATALOG } from "./pupitre-ui-catalog";
+import { describeImages, findImages } from "./image-search";
 
 function numberFromEnv(key: string, fallback: number): number {
   const value = Number(process.env[key]);
@@ -148,6 +149,20 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
     description: DESCRIPTION,
     inputSchema,
   }, publish);
+  server.registerTool("find_image", {
+    title: "Trouver une image vérifiée",
+    description: "Cherche des images réelles pour un composant ```pupitre-ui : couvertures de livres (Open Library), jaquettes et captures de jeux (Steam), vignettes Wikipédia pour un film, un lieu, une personne ou un objet. Chaque URL rendue a répondu en image : reprends-la telle quelle, ne l'invente jamais. Un appel par élément ; sans résultat, omets l'image.",
+    inputSchema: {
+      query: z.string().min(2).max(200).describe("Titre et auteur, nom du jeu, ISBN ou sujet Wikipédia."),
+      kind: z.enum(["book", "game", "any"]).optional().default("any").describe("book : Open Library puis Wikipédia ; game : Steam puis Wikipédia ; any : Wikipédia seul."),
+      lang: z.enum(["fr", "en"]).optional().default("fr"),
+      limit: z.number().int().min(1).max(5).optional().default(3),
+      screenshots: z.boolean().optional().default(false).describe("Pour un jeu Steam : ajoute jusqu'à six captures, pour une gallery."),
+    },
+  }, async (args: { query: string; kind?: "book" | "game" | "any"; lang?: "fr" | "en"; limit?: number; screenshots?: boolean }) => {
+    const found = await findImages(args.query, args);
+    return text(describeImages(args.query, found), found.results.length === 0 && found.errors.length > 0);
+  });
   server.registerTool("publish_code", {
     title: "Citer et expliquer un passage de code",
     description: "Publie un lecteur de code natif dans la conversation : fichier complet conservé, numéros de ligne, coloration syntaxique, passage ciblé et surligné. "

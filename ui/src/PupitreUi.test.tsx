@@ -132,12 +132,32 @@ describe('bloc pupitre-ui', () => {
     expect(opened).toHaveBeenCalledWith('https://img.dev/1.jpg', 'Capture 1')
   })
 
-  test('un comparatif colore chaque note selon l’échelle', () => {
-    render(<Markdown>{fence({ type: 'compare', max: 5, criteria: ['Bots', 'Manette'], rows: [{ label: 'Arma 3', scores: [5, 1] }] })}</Markdown>)
-    const cells = [...document.querySelectorAll('.pui-heat')] as HTMLElement[]
-    expect(cells.map((cell) => cell.textContent)).toEqual(['5/5', '1/5'])
-    expect(cells.map((cell) => cell.style.getPropertyValue('--heat'))).toEqual(['82%', '24%'])
-    expect(cells[0]!.classList.contains('is-strong')).toBe(true)
+  test('un comparatif montre chaque note en jauge et souligne la meilleure par critère', () => {
+    render(<Markdown>{fence({ type: 'compare', max: 5, criteria: ['Bots', 'Manette'], rows: [{ label: 'Arma 3', scores: [5, 1] }, { label: 'Halo', scores: [4, 5] }] })}</Markdown>)
+    const cells = [...document.querySelectorAll('.pui-compare-table td')]
+    expect(cells.map((cell) => cell.querySelector('.score-gauge-label')?.textContent)).toEqual(['5/5', '1/5', '4/5', '5/5'])
+    expect(cells.map((cell) => cell.classList.contains('is-best'))).toEqual([true, false, false, true])
+    expect(cells[0]!.querySelectorAll('.score-gauge-segments i.is-full')).toHaveLength(5)
+  })
+
+  test('l’envie notée sur une option retenue part avec la réponse, et se retire', () => {
+    const toggle = renderWithComposer(fence({ type: 'choice', question: 'Lesquels ?', multiple: true, options: ['Dune', 'Klara'] }))
+    expect(screen.queryByRole('group', { name: 'Ton envie pour Dune' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Dune' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Klara' }))
+    const dune = screen.getByRole('group', { name: 'Ton envie pour Dune' })
+    fireEvent.click(dune.querySelector('[aria-label="Envie 4 sur 5"]')!)
+    expect(toggle.mock.calls.at(-1)?.[0].label).toBe('Choix « Lesquels ? » : Dune (envie 4/5) · Klara')
+    fireEvent.click(dune.querySelector('[aria-label="Envie 4 sur 5"]')!)
+    expect(toggle.mock.calls.at(-1)?.[0].label).toBe('Choix « Lesquels ? » : Dune · Klara')
+  })
+
+  test('une fiche produit montre points forts, points faibles et liens Amazon et Vinted', () => {
+    render(<Markdown>{fence({ type: 'list', items: [{ title: 'Dune', subtitle: 'Frank Herbert, 1965', description: 'Un classique.', pros: ['Univers immense'], cons: ['Début lent'], shop: true }] })}</Markdown>)
+    expect([...document.querySelectorAll('.pui-pros li')].map((item) => item.textContent)).toEqual(['Univers immense'])
+    expect([...document.querySelectorAll('.pui-cons li')].map((item) => item.textContent)).toEqual(['Début lent'])
+    expect(screen.getByRole('link', { name: 'Amazon' }).getAttribute('href')).toBe('https://www.amazon.fr/s?k=Dune%20Frank%20Herbert')
+    expect(screen.getByRole('link', { name: 'Vinted' }).getAttribute('href')).toBe('https://www.vinted.fr/catalog?search_text=Dune%20Frank%20Herbert')
   })
 
   test('des cartes illustrées ouvrent leur lien et gardent leur badge', () => {

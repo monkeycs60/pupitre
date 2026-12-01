@@ -54,7 +54,10 @@ export interface ListItem {
   value: string | null
   badge: Badge | null
   bullets: string[]
+  pros: string[]
+  cons: string[]
   links: Link[]
+  shop: string | null
 }
 
 export interface ListSpec {
@@ -134,6 +137,7 @@ export interface InfoCard {
   href: string | null
   image: string | null
   badge: Badge | null
+  shop: string | null
 }
 
 export interface CardsSpec {
@@ -261,6 +265,18 @@ function strings(value: unknown, limit: number): string[] {
   if (typeof value === 'string') return value.split(/\s*[·|]\s*/u).filter(Boolean).slice(0, limit)
   return list(value).map((entry) => text(entry)).filter((entry): entry is string => entry !== null).slice(0, limit)
 }
+
+/** Recherche marchande d'un produit : une chaîne, ou true pour reprendre le titre. */
+function shop(value: unknown, title: string, subtitle: string | null): string | null {
+  if (value === true) return [title, subtitle?.replace(/[\s,·-]*\b\d{4}\b/gu, '').trim()].filter(Boolean).join(' ')
+  if (isRecord(value)) return text(value.query, value.search)
+  return text(value)
+}
+
+export const SHOPS = [
+  { name: 'Amazon', url: (query: string) => `https://www.amazon.fr/s?k=${encodeURIComponent(query)}` },
+  { name: 'Vinted', url: (query: string) => `https://www.vinted.fr/catalog?search_text=${encodeURIComponent(query)}` },
+] as const
 
 /** Accepte les nombres, et les chaînes « 1 234,5 », « 12 % » ou « 3.2k ». */
 export function toNumber(value: unknown): number | null {
@@ -420,6 +436,7 @@ function cards(raw: Raw): CardsSpec | string {
       href: safeHref(record.href ?? record.url ?? record.link),
       image: IMAGE_KEYS(record),
       badge: badge(record.badge, record.tone),
+      shop: shop(record.shop ?? record.buy, title, null),
     }]
   }).slice(0, MAX_ITEMS)
   if (items.length === 0) return 'des cartes demandent au moins un élément {title}'
@@ -442,7 +459,10 @@ function listSpec(raw: Raw): ListSpec | string {
       value: text(record.value, record.figure),
       badge: badge(record.badge ?? record.status, record.tone),
       bullets: strings(record.bullets ?? record.points, 6),
+      pros: strings(record.pros ?? record.plus ?? record.strengths, 5),
+      cons: strings(record.cons ?? record.minus ?? record.weaknesses, 5),
       links: links(record.links),
+      shop: shop(record.shop ?? record.buy, title, text(record.subtitle, record.author)),
     }]
   }).slice(0, MAX_ITEMS)
   if (items.length === 0) return 'une liste demande au moins un élément {title}'
@@ -534,9 +554,13 @@ export function parseUi(source: string): UiParse {
   return specs.length > 0 ? { ok: true, specs } : { ok: false, error: 'aucun composant' }
 }
 
-/** Ligne ajoutée au message suivant pour un choix, ou null sans sélection. */
-export function choiceReply(spec: ChoiceSpec, selected: string[]): string | null {
-  const labels = spec.options.filter((option) => selected.includes(option.id)).map((option) => option.label)
+export const DESIRE_STEPS = 5
+
+/** Ligne ajoutée au message suivant pour un choix, ou null sans sélection. L'envie notée par l'utilisateur suit l'option. */
+export function choiceReply(spec: ChoiceSpec, selected: string[], desire: Record<string, number> = {}): string | null {
+  const labels = spec.options
+    .filter((option) => selected.includes(option.id))
+    .map((option) => (desire[option.id] ? `${option.label} (envie ${desire[option.id]}/${DESIRE_STEPS})` : option.label))
   if (labels.length === 0) return null
   return `Choix « ${spec.question} » : ${labels.join(' · ')}`
 }

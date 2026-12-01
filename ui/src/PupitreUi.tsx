@@ -1,11 +1,11 @@
 import { useContext, useRef, useState } from 'react'
-import type { CSSProperties, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { TaskSelectionContext, TaskToggleContext } from './taskToggle'
 import type { TaskAction } from './taskToggle'
 import { ExternalLink } from './externalLink'
 import { ScoreGauge, UiImage } from './ScoreGauge'
 import { UiChart } from './PupitreUiChart'
-import { choiceReply, parseUi } from './pupitreUiSpec'
+import { DESIRE_STEPS, SHOPS, choiceReply, parseUi } from './pupitreUiSpec'
 import type { Badge, CardsSpec, ChoiceSpec, CompareSpec, GallerySpec, ListItem, ListSpec, StatsSpec, UiSpec } from './pupitreUiSpec'
 
 const STATE_KEY = 'pupitre.ui-state'
@@ -112,14 +112,52 @@ function MaybeLink({ href, className, children }: { href: string | null; classNa
   return href ? <ExternalLink href={href} className={className}>{children}</ExternalLink> : <span className={className}>{children}</span>
 }
 
+const isDesire = (value: unknown): value is Record<string, number> => (
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+  && Object.values(value).every((item) => Number.isInteger(item) && (item as number) >= 1 && (item as number) <= DESIRE_STEPS)
+)
+
+/** La jauge que l'utilisateur remplit lui-même : son envie pour une option retenue. */
+function DesireControl({ label, value, onChange }: { label: string; value: number; onChange: (next: number) => void }) {
+  return (
+    <span className="pui-desire" role="group" aria-label={`Ton envie pour ${label}`}>
+      <span className="pui-desire-label">Ton envie</span>
+      {Array.from({ length: DESIRE_STEPS }, (_, index) => {
+        const step = index + 1
+        return (
+          <button
+            key={step}
+            type="button"
+            className={step <= value ? 'is-on' : undefined}
+            aria-label={`Envie ${step} sur ${DESIRE_STEPS}`}
+            aria-pressed={step === value}
+            onClick={() => onChange(step === value ? 0 : step)}
+          />
+        )
+      })}
+      <span className="pui-desire-value">{value > 0 ? `${value}/${DESIRE_STEPS}` : 'facultatif'}</span>
+    </span>
+  )
+}
+
 function Choice({ spec, scope, stateKey }: { spec: ChoiceSpec; scope: string; stateKey: string }) {
-  const [selected, updateSelected] = useStoredState<string[]>(stateKey, [], isStringArray)
+  const [selected, updateSelected, readSelected] = useStoredState<string[]>(stateKey, [], isStringArray)
+  const [desire, updateDesire, readDesire] = useStoredState<Record<string, number>>(`${stateKey}:envie`, {}, isDesire)
   const reply = useReply(scope, stateKey)
   const toggle = (id: string) => {
     const next = updateSelected((current) => (spec.multiple
       ? (current.includes(id) ? current.filter((item) => item !== id) : [...current, id])
       : (current.includes(id) ? [] : [id])))
-    reply.send(choiceReply(spec, next))
+    reply.send(choiceReply(spec, next, readDesire()))
+  }
+  const rate = (id: string, value: number) => {
+    const next = updateDesire((current) => {
+      const copy = { ...current }
+      if (value === 0) delete copy[id]
+      else copy[id] = value
+      return copy
+    })
+    reply.send(choiceReply(spec, readSelected(), next))
   }
   const count = selected.filter((id) => spec.options.some((option) => option.id === id)).length
   const withImages = spec.options.some((option) => option.image !== null)
@@ -130,33 +168,35 @@ function Choice({ spec, scope, stateKey }: { spec: ChoiceSpec; scope: string; st
         {spec.options.map((option) => {
           const isSelected = selected.includes(option.id)
           return (
-            <button
+            <div
               key={option.id}
-              type="button"
               className={`pui-option${isSelected ? ' is-selected' : ''}${option.recommended ? ' is-recommended' : ''}${withImages ? ' has-image' : ''}`}
-              aria-pressed={isSelected}
-              onClick={() => toggle(option.id)}
             >
-              <span className="pui-option-mark" aria-hidden="true">
-                <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="m3.5 8.5 3 3 6-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
-              </span>
-              {withImages ? <UiImage src={option.image} alt={option.label} className="pui-option-image" /> : null}
-              <span className="pui-option-body">
-                <span className="pui-option-label">
-                  {option.label}
-                  {option.recommended ? <span className="pui-chip is-accent">Recommandé</span> : null}
+              <button type="button" className="pui-option-main" aria-pressed={isSelected} onClick={() => toggle(option.id)}>
+                <span className="pui-option-mark" aria-hidden="true">
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="m3.5 8.5 3 3 6-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
                 </span>
-                {option.detail ? <span className="pui-option-detail">{option.detail}</span> : null}
-                {option.tags.length > 0 ? (
-                  <span className="pui-tags">{option.tags.map((tag) => <span key={tag} className="pui-tag">{tag}</span>)}</span>
+                {withImages ? <UiImage src={option.image} alt={option.label} className="pui-option-image" /> : null}
+                <span className="pui-option-body">
+                  <span className="pui-option-label">
+                    {option.label}
+                    {option.recommended ? <span className="pui-chip is-accent">Recommandé</span> : null}
+                  </span>
+                  {option.detail ? <span className="pui-option-detail">{option.detail}</span> : null}
+                  {option.tags.length > 0 ? (
+                    <span className="pui-tags">{option.tags.map((tag) => <span key={tag} className="pui-tag">{tag}</span>)}</span>
+                  ) : null}
+                </span>
+                {option.score ? (
+                  <span className="pui-option-side">
+                    <ScoreGauge value={option.score.value} max={option.score.max} emphasis={option.recommended} />
+                  </span>
                 ) : null}
-              </span>
-              {option.score ? (
-                <span className="pui-option-side">
-                  <ScoreGauge value={option.score.value} max={option.score.max} emphasis={option.recommended} />
-                </span>
+              </button>
+              {isSelected ? (
+                <DesireControl label={option.label} value={desire[option.id] ?? 0} onChange={(value) => rate(option.id, value)} />
               ) : null}
-            </button>
+            </div>
           )
         })}
       </div>
@@ -168,6 +208,37 @@ function Choice({ spec, scope, stateKey }: { spec: ChoiceSpec; scope: string; st
         />
       </footer>
     </section>
+  )
+}
+
+function ShopLinks({ query }: { query: string }) {
+  return (
+    <span className="pui-shop">
+      {SHOPS.map((store) => (
+        <ExternalLink key={store.name} href={store.url(query)} className={`pui-shop-link is-${store.name.toLowerCase()}`}>
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 2.5h1.6l1.6 8h7.3l1.5-5.5H4.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /><circle cx="6.2" cy="13.2" r="1" fill="currentColor" /><circle cx="11.6" cy="13.2" r="1" fill="currentColor" /></svg>
+          {store.name}
+        </ExternalLink>
+      ))}
+    </span>
+  )
+}
+
+function ProsCons({ pros, cons }: { pros: string[]; cons: string[] }) {
+  if (pros.length === 0 && cons.length === 0) return null
+  return (
+    <span className="pui-proscons">
+      {pros.length > 0 ? (
+        <ul className="pui-pros" aria-label="Points forts">
+          {pros.map((point) => <li key={point}>{point}</li>)}
+        </ul>
+      ) : null}
+      {cons.length > 0 ? (
+        <ul className="pui-cons" aria-label="Points faibles">
+          {cons.map((point) => <li key={point}>{point}</li>)}
+        </ul>
+      ) : null}
+    </span>
   )
 }
 
@@ -201,7 +272,7 @@ function ItemAside({ item }: { item: ListItem }) {
 }
 
 function List({ spec, onImageOpen }: { spec: ListSpec; onImageOpen?: OpenImage }) {
-  const rich = spec.items.some((item) => item.image || item.description || item.bullets.length > 0)
+  const rich = spec.items.some((item) => item.image || item.description || item.bullets.length > 0 || item.pros.length > 0 || item.cons.length > 0)
   const withImages = spec.items.some((item) => item.image)
   return (
     <section className={`pui pui-list${rich ? ' is-rich' : ' is-compact'}`} aria-label={spec.title ?? 'Liste'}>
@@ -214,10 +285,12 @@ function List({ spec, onImageOpen }: { spec: ListSpec; onImageOpen?: OpenImage }
               <ItemHeader item={item} index={index} ranked={spec.ranked} />
               {item.description ? <span className="pui-item-description">{item.description}</span> : null}
               {item.bullets.length > 0 ? <ul className="pui-item-bullets">{item.bullets.map((bullet) => <li key={bullet}>{bullet}</li>)}</ul> : null}
+              <ProsCons pros={item.pros} cons={item.cons} />
               {item.meta.length > 0 ? <span className="pui-item-meta">{item.meta.join(' · ')}</span> : null}
-              {item.links.length > 0 ? (
+              {item.links.length > 0 || item.shop ? (
                 <span className="pui-item-links">
                   {item.links.map((link) => <ExternalLink key={link.href} href={link.href} className="pui-item-link">{link.label} ↗</ExternalLink>)}
+                  {item.shop ? <ShopLinks query={item.shop} /> : null}
                 </span>
               ) : null}
             </span>
@@ -246,16 +319,20 @@ function Cards({ spec }: { spec: CardsSpec }) {
               ) : null}
               <span className="pui-info-text">
                 {item.meta ? <span className="pui-kicker">{item.meta}</span> : null}
-                <strong className="pui-card-title">{item.title}{item.href ? <span className="pui-card-arrow" aria-hidden="true"> ↗</span> : null}</strong>
+                <strong className="pui-card-title">
+                  {item.shop && item.href ? <ExternalLink href={item.href}>{item.title}</ExternalLink> : item.title}
+                  {item.href ? <span className="pui-card-arrow" aria-hidden="true"> ↗</span> : null}
+                </strong>
                 {!withImages && item.badge ? <BadgeChip badge={item.badge} /> : null}
                 {item.body ? <span className="pui-card-body">{item.body}</span> : null}
                 {item.tags.length > 0 ? (
                   <span className="pui-tags">{item.tags.map((tag) => <span key={tag} className="pui-tag">{tag}</span>)}</span>
                 ) : null}
+                {item.shop ? <ShopLinks query={item.shop} /> : null}
               </span>
             </>
           )
-          return item.href
+          return item.href && !item.shop
             ? <ExternalLink key={`${item.title}-${index}`} href={item.href} className="pui-info-card is-link">{content}</ExternalLink>
             : <div key={`${item.title}-${index}`} className="pui-info-card">{content}</div>
         })}
@@ -286,12 +363,12 @@ function Gallery({ spec, onImageOpen }: { spec: GallerySpec; onImageOpen?: OpenI
 }
 
 function Compare({ spec }: { spec: CompareSpec }) {
-  const steps = spec.max <= 10 && Number.isInteger(spec.max) ? spec.max : 5
+  const best = spec.criteria.map((_, index) => Math.max(...spec.rows.map((row) => row.scores[index] ?? Number.NEGATIVE_INFINITY)))
   return (
     <section className="pui pui-compare" aria-label={spec.title ?? 'Comparatif'}>
       <Title title={spec.title} detail={spec.detail ?? `Notes sur ${spec.max}`} />
       <div className="pui-compare-scroll">
-        <table className="pui-compare-table" style={{ '--criteria': spec.criteria.length } as CSSProperties}>
+        <table className="pui-compare-table">
           <thead>
             <tr>
               <th scope="col"><span className="pui-sr">Élément</span></th>
@@ -302,31 +379,18 @@ function Compare({ spec }: { spec: CompareSpec }) {
             {spec.rows.map((row) => (
               <tr key={row.label}>
                 <th scope="row"><MaybeLink href={row.href} className="pui-compare-label">{row.label}</MaybeLink></th>
-                {row.scores.map((value, index) => {
-                  const ratio = value === null ? 0 : Math.max(0, Math.min(1, value / spec.max))
-                  return (
-                    <td key={spec.criteria[index]}>
-                      <span
-                        className={`pui-heat${value === null ? ' is-empty' : ratio >= 0.6 ? ' is-strong' : ''}`}
-                        style={{ '--heat': `${Math.round(10 + ratio * 72)}%` } as CSSProperties}
-                        title={`${row.label} · ${spec.criteria[index]} : ${value === null ? 'non noté' : `${value}/${spec.max}`}`}
-                      >
-                        {value === null ? '—' : `${value}/${spec.max}`}
-                      </span>
-                    </td>
-                  )
-                })}
+                {row.scores.map((value, index) => (
+                  <td key={spec.criteria[index]} className={value !== null && value === best[index] ? 'is-best' : undefined}>
+                    {value === null
+                      ? <span className="pui-compare-empty" title="Non noté">—</span>
+                      : <ScoreGauge value={value} max={spec.max} emphasis={value === best[index]} />}
+                  </td>
+                ))}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <footer className="pui-heat-legend" aria-hidden="true">
-        {Array.from({ length: steps }, (_, index) => {
-          const value = Math.round(((index + 1) / steps) * spec.max * 10) / 10
-          return <span key={index}><i style={{ '--heat': `${Math.round(10 + ((index + 1) / steps) * 72)}%` } as CSSProperties} />{value}</span>
-        })}
-      </footer>
     </section>
   )
 }
