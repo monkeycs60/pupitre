@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { dollars } from './dollars'
 import { Icon } from './Icon'
-import { defaultVoiceDeps, readVoiceRuns, saveVoiceRun } from './voiceDefaults'
+import { defaultVoiceDeps, readVoiceRuns, saveLastTranscript, saveVoiceRun } from './voiceDefaults'
 import { VOICE_ENGINE_LABELS, type VoiceEngineId, type VoiceScenarioId } from './voiceEngines'
 import {
   createVoiceController,
@@ -72,6 +72,7 @@ export function VoicePanel({
     if (!run || savedRef.current === run.id) return
     savedRef.current = run.id
     setRuns(saveVoiceRun(run))
+    saveLastTranscript(state.lines)
   }, [state])
 
   useEffect(() => {
@@ -149,6 +150,7 @@ export function VoicePanel({
       </div>
 
       {state?.error ? <p className="voice-error" role="alert">{state.error}</p> : null}
+      {state?.record ? <p className={`voice-record is-${state.record.status}`} role="status">{state.record.detail}</p> : null}
 
       <div className="voice-body">
         <ol className="voice-transcript" ref={transcriptRef} aria-label="Transcription">

@@ -4,14 +4,32 @@ import {
   getConversationEvents,
   getFleet,
   getJarvisJob,
+  listProjects,
   sendMessage,
 } from './api'
 import { startConversationInProject } from './jarvisActions'
 import { createVoiceEngine } from './voiceEngines'
-import type { VoiceControllerDeps, VoiceRun } from './voiceSession'
+import { fullTranscript, type VoiceControllerDeps, type VoiceLine, type VoiceRun } from './voiceSession'
 
 const RUNS_KEY = 'pupitre.voice.runs'
 const RUNS_KEPT = 20
+const TRANSCRIPT_KEY = 'pupitre.voice.lastTranscript'
+
+async function recordInterview(prompt: string) {
+  const maison = (await listProjects()).find((project) => /\/maison\/?$/.test(project.path))
+  if (!maison) throw new Error('projet Maison introuvable dans Pupitre')
+  const conversation = await startConversationInProject(maison.id, prompt)
+  return { title: conversation.title }
+}
+
+export function saveLastTranscript(lines: VoiceLine[]) {
+  if (lines.length === 0) return
+  try {
+    localStorage.setItem(TRANSCRIPT_KEY, JSON.stringify({ savedAt: new Date().toISOString(), text: fullTranscript(lines) }))
+  } catch {
+    return
+  }
+}
 
 export const defaultVoiceDeps: VoiceControllerDeps = {
   createEngine: createVoiceEngine,
@@ -22,6 +40,7 @@ export const defaultVoiceDeps: VoiceControllerDeps = {
   startConversation: (projectId, prompt) => startConversationInProject(projectId, prompt),
   sendMessage: (conversationId, message) => sendMessage(conversationId, { message }),
   cancelConversation,
+  recordInterview,
 }
 
 export function readVoiceRuns(): VoiceRun[] {

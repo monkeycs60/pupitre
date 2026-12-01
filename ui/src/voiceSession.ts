@@ -35,6 +35,11 @@ export interface VoiceMetrics {
   answerLatenciesMs: number[]
 }
 
+export interface VoiceRecord {
+  status: 'pending' | 'done' | 'error'
+  detail: string
+}
+
 export interface VoiceState {
   engine: VoiceEngineId
   scenario: VoiceScenarioId
@@ -44,6 +49,7 @@ export interface VoiceState {
   tasks: VoiceTask[]
   agents: VoiceAgent[]
   metrics: VoiceMetrics
+  record: VoiceRecord | null
 }
 
 export interface VoiceControllerDeps {
@@ -55,6 +61,7 @@ export interface VoiceControllerDeps {
   startConversation: (projectId: string, prompt: string) => Promise<{ id: string; title: string }>
   sendMessage: (conversationId: string, message: string) => Promise<void>
   cancelConversation: (conversationId: string) => Promise<void>
+  recordInterview?: (prompt: string) => Promise<{ title: string }>
   now?: () => number
   wait?: (ms: number) => Promise<void>
 }
@@ -69,8 +76,10 @@ export interface VoiceController {
 
 const JOB_POLL_MS = 700
 const JOB_TIMEOUT_MS = 180_000
-const TRANSCRIPT_LINES = 8
-const TRANSCRIPT_CHARS = 1500
+const TRANSCRIPT_CHARS = 4000
+const REQUEST_CHARS = 800
+const SUBSTANTIVE_REPLY_CHARS = 25
+const MIN_INTERVIEW_CHARS = 30
 const PROGRESS_EVERY_MS = 20_000
 const LAUNCH_GRACE_MS = 15_000
 const AGENT_SUMMARY_CHARS = 400
@@ -97,6 +106,7 @@ export function createVoiceController(options: {
     tasks: [],
     agents: [],
     metrics: { startedAt: null, readyAt: null, firstAudioAt: null, endedAt: null, costUsd: null, delegations: 0, answerLatenciesMs: [] },
+    record: null,
   }
 
   function set(patch: Partial<VoiceState>) {
@@ -134,11 +144,20 @@ export function createVoiceController(options: {
     set({ agents: [...current.agents, { conversationId, title, status: 'running', lastEvent: null, startedAt: now(), seenRunning: false }] })
   }
 
-  function transcript(): string {
-    const text = current.lines.slice(-TRANSCRIPT_LINES)
-      .map((line) => `${line.role === 'user' ? 'Clément' : 'Voix'} : ${line.text.trim()}`)
-      .join('\n')
-    return text.length > TRANSCRIPT_CHARS ? `…${text.slice(-TRANSCRIPT_CHARS)}` : text
+  function transcript(limit = TRANSCRIPT_CHARS): string {
+    const text = fullTranscript(current.lines)
+    return text.length > limit ? `…${text.slice(-limit)}` : text
+  }
+
+  function lastUserRequest(): string {
+    const lastReply = current.lines.findLastIndex((line) => line.role === 'assistant' && line.text.trim().length >= SUBSTANTIVE_REPLY_CHARS)
+    const said = current.lines.slice(lastReply + 1)
+      .filter((line) => line.role === 'user')
+      .map((line) => line.text.trim())
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+    return said.length > REQUEST_CHARS ? `…${said.slice(-REQUEST_CHARS)}` : said
   }
 
   function agentsSummary(): string {
@@ -182,8 +201,7 @@ export function createVoiceController(options: {
   }
 
   async function delegate(id: string, request: string | null) {
-    const lastUser = [...current.lines].reverse().find((line) => line.role === 'user')?.text.trim() ?? ''
-    const ask = request?.trim() || lastUser || 'Demande inaudible'
+    const ask = request?.trim() || lastUserRequest() || 'Demande inaudible'
     const startedAt = now()
     set({ tasks: [...current.tasks, { id, request: ask, status: 'thinking', answer: null, actions: [], startedAt, answeredAt: null }] })
     setMetrics({ delegations: current.metrics.delegations + 1 })
@@ -193,6 +211,7 @@ export function createVoiceController(options: {
         `Extrait récent de la conversation vocale :\n${transcript()}`,
         agentsSummary(),
         'Ta réponse sera lue à voix haute : une à trois phrases simples, sans liste ni markdown.',
+        'Tu n’as aucun moyen d’enregistrer une information toi-même : n’écris jamais « c’est noté » ni « je retiens ». Seul un agent que tu lances peut écrire quelque part.',
         'Les actions que tu proposes (lancer une conversation, écrire à un agent, l’arrêter) sont exécutées aussitôt, sans autre confirmation : propose-les seulement si Clément les a demandées.',
       ].join('\n\n')
       const { jobId } = await deps.askJarvis({ question, projectId: options.projectId, conversationId: null, history: history.slice(-6), mode: 'auto' })
@@ -245,7 +264,25 @@ export function createVoiceController(options: {
         return
       case 'closed':
         if (current.status !== 'error') set({ status: 'ended' })
-        if (current.metrics.endedAt === null) setMetrics({ endedAt: now() })
+        void finish()
+    }
+  }
+
+  let finished = false
+
+  async function finish() {
+    if (finished) return
+    finished = true
+    if (current.metrics.endedAt === null) setMetrics({ endedAt: now() })
+    if (current.scenario !== 'films' || !deps.recordInterview) return
+    const said = current.lines.filter((line) => line.role === 'user').map((line) => line.text).join(' ').trim()
+    if (said.length < MIN_INTERVIEW_CHARS) return
+    set({ record: { status: 'pending', detail: 'Transcription confiée à un agent de la Maison…' } })
+    try {
+      const { title } = await deps.recordInterview(interviewPrompt(fullTranscript(current.lines), new Date(now())))
+      set({ record: { status: 'done', detail: `Agent « ${title} » lancé dans la Maison pour ranger les notes.` } })
+    } catch (error) {
+      set({ record: { status: 'error', detail: `Transcription non rangée : ${error instanceof Error ? error.message : 'erreur inconnue'}` } })
     }
   }
 
@@ -266,7 +303,7 @@ export function createVoiceController(options: {
       set({ status: 'closing' })
       await engine.stop()
       set({ status: 'ended' })
-      if (current.metrics.endedAt === null) setMetrics({ endedAt: now() })
+      await finish()
     },
     async watchAgents() {
       const running = current.agents.filter((agent) => agent.status === 'running')
@@ -324,4 +361,20 @@ export function voiceRunOf(state: VoiceState): VoiceRun | null {
     medianAnswerMs: latencies.length > 0 ? latencies[Math.floor(latencies.length / 2)]! : null,
     costUsd: metrics.costUsd,
   }
+}
+
+export function fullTranscript(lines: VoiceLine[]): string {
+  return lines.map((line) => `${line.role === 'user' ? 'Clément' : 'Voix'} : ${line.text.trim()}`).join('\n')
+}
+
+export function interviewPrompt(transcript: string, date: Date): string {
+  const day = date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })
+  return [
+    `Transcription d’une interview vocale sur les films avec Clément, le ${day}.`,
+    'Range dans `wiki/films.md` tout ce qu’elle apprend : films cités, notes sur 10, commentaires et goûts. Garde ce qui y est déjà et indique la date et la source des ajouts.',
+    'Ne retiens que ce que Clément a dit ou confirmé, pas les propositions de la voix. La transcription automatique coupe les phrases et écorche parfois les noms : reconstitue-les avec prudence.',
+    'Commit puis push, comme le demande le CLAUDE.md de la Maison.',
+    '',
+    transcript,
+  ].join('\n')
 }

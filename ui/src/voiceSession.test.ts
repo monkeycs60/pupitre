@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import type { FleetItem, JarvisJob } from './types'
 import type { VoiceEngine, VoiceEngineEvent } from './voiceEngines'
-import { createVoiceController, voiceRunOf, type VoiceControllerDeps, type VoiceState } from './voiceSession'
+import { createVoiceController, interviewPrompt, voiceRunOf, type VoiceControllerDeps, type VoiceState } from './voiceSession'
 
 type Update = { delegationId: string | null; text: string; speak: boolean }
 
-function harness(overrides: Partial<VoiceControllerDeps> = {}) {
+function harness(overrides: Partial<VoiceControllerDeps> = {}, scenario: 'films' | 'orchestration' = 'orchestration') {
   let clock = 1_000
   let emit: (event: VoiceEngineEvent) => void = () => undefined
   const updates: Update[] = []
@@ -59,7 +59,7 @@ function harness(overrides: Partial<VoiceControllerDeps> = {}) {
     ...overrides,
   }
   let state: VoiceState | null = null
-  const controller = createVoiceController({ engine: 'gpt-live', scenario: 'orchestration', projectId: 'maison', deps, onChange: (next) => { state = next } })
+  const controller = createVoiceController({ engine: 'gpt-live', scenario, projectId: 'maison', deps, onChange: (next) => { state = next } })
   return {
     controller,
     updates,
@@ -161,5 +161,56 @@ describe('createVoiceController', () => {
       medianAnswerMs: null,
       costUsd: 0.04,
     })
+  })
+
+  test('une note donnée en fragments part à Jarvis avec le titre dit plus haut', async () => {
+    const h = harness()
+    await h.controller.start()
+    h.emit({ type: 'assistant-text', text: 'Est-ce qu’il y a un film que tout le monde adore mais que toi, tu n’aimes pas ?' })
+    for (const [role, text] of [
+      ['user', 'Bah... Pulp Fiction'], ['assistant', 'Ah.'], ['user', 'Je trouve ça'], ['assistant', 'D’accord.'],
+      ['user', 'extrêmement mauvais'], ['assistant', 'Ah ouais'], ['user', 'nul'], ['assistant', 'Tu lui donnerais combien ?'],
+      ['user', '1'], ['assistant', 'Ah ouais, d’accord. Qu’est-ce que tu n’aimes pas dans ce film ?'],
+      ['user', 'Y a pas d’histoire.'], ['assistant', 'D’accord.'], ['user', 'C’est de la branlette intellectuelle'],
+    ] as const) h.emit({ type: role === 'user' ? 'user-text' : 'assistant-text', text })
+    h.emit({ type: 'delegation', id: 'd1', request: null })
+    await settle()
+
+    expect(h.questions[0]).toContain('Demande vocale de Clément : Y a pas d’histoire. C’est de la branlette intellectuelle')
+    expect(h.questions[0]).toContain('Clément : Bah... Pulp Fiction')
+    expect(h.questions[0]).toContain('n’écris jamais « c’est noté »')
+  })
+
+  test('une interview films confie sa transcription complète à un agent de la Maison en fin d’appel', async () => {
+    const prompts: string[] = []
+    const h = harness({ recordInterview: async (prompt) => { prompts.push(prompt); return { title: 'Ranger l’interview films' } } }, 'films')
+    await h.controller.start()
+    h.emit({ type: 'user-text', text: 'Eyes Wide Shut, 10 sur 10.' })
+    h.emit({ type: 'assistant-text', text: 'Et Pulp Fiction ?' })
+    h.emit({ type: 'user-text', text: '1 sur 10.' })
+    await h.controller.stop()
+
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0]).toContain('wiki/films.md')
+    expect(prompts[0]).toContain('Clément : Eyes Wide Shut, 10 sur 10.\nVoix : Et Pulp Fiction ?\nClément : 1 sur 10.')
+    expect(h.state().record).toEqual({ status: 'done', detail: 'Agent « Ranger l’interview films » lancé dans la Maison pour ranger les notes.' })
+  })
+
+  test('ne confie rien quand l’appel n’est pas une interview films ou reste vide', async () => {
+    const calls: string[] = []
+    const recordInterview = async (prompt: string) => { calls.push(prompt); return { title: 'x' } }
+    const pilot = harness({ recordInterview })
+    await pilot.controller.start()
+    pilot.emit({ type: 'user-text', text: 'Lance un agent.' })
+    pilot.emit({ type: 'assistant-text', text: 'Je le lance.' })
+    pilot.emit({ type: 'user-text', text: 'Merci.' })
+    await pilot.controller.stop()
+    const empty = harness({ recordInterview }, 'films')
+    await empty.controller.start()
+    empty.emit({ type: 'user-text', text: 'Bonjour.' })
+    await empty.controller.stop()
+
+    expect(calls).toEqual([])
+    expect(interviewPrompt('Clément : test', new Date('2026-12-01T20:00:00Z'))).toContain('le 1 décembre 2026')
   })
 })
