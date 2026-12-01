@@ -51,7 +51,7 @@ export async function startPcm16Capture(stream: MediaStream, rate: number, onChu
     node.port.onmessage = null
     source.disconnect()
     node.disconnect()
-    void context.close()
+    if (context.state !== 'closed') void context.close().catch(() => undefined)
   }
 }
 
@@ -88,6 +88,6 @@ export class Pcm16Player {
 
   close() {
     this.flush()
-    void this.context.close()
+    if (this.context.state !== 'closed') void this.context.close().catch(() => undefined)
   }
 }
