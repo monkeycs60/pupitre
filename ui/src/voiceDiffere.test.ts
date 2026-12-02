@@ -7,6 +7,7 @@ import {
   type DiffereDeps,
   type DiffereOptions,
 } from './voiceDiffere'
+import type { VoiceTurnLine } from './api'
 import type { VoiceEngineEvent } from './voiceEngines'
 
 const CHUNK = 1600
@@ -25,11 +26,7 @@ const tick = async () => {
 
 type TurnInput = { conversationId: string | null; text: string; closing?: boolean }
 
-function deferred<T>() {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => { resolve = done })
-  return { promise, resolve }
-}
+type Pending = { onLine: (line: VoiceTurnLine) => void; finish: () => void }
 
 function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
   let clock = 0
@@ -38,13 +35,17 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
   const turns: TurnInput[] = []
   const cancelled: string[] = []
   const spoken: string[] = []
-  const pendingTurns: Array<ReturnType<typeof deferred<{ projectId: string; conversationId: string; text: string; cancelled: boolean }>>> = []
+  const pending: Pending[] = []
+  let stops = 0
+  let holdPlayback = false
+  let releasePlayback: (() => void) | null = null
   let autoReply = true
   const transcripts = [...said]
   let speakImpl: DiffereDeps['speak'] = async (text) => {
     spoken.push(text)
-    return { audio: 'UklGRg==', usd: 0 }
+    return { audio: 'UklGRg==' }
   }
+  const done: VoiceTurnLine = { type: 'done', cancelled: false, error: null }
   const deps: DiffereDeps = {
     openMicrophone: async () => ({ getTracks: () => [] }) as unknown as MediaStream,
     capture: async (_stream, onChunk) => {
@@ -52,21 +53,35 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
       return () => undefined
     },
     transcribe: async () => ({ text: transcripts.shift() ?? '' }),
-    turn: async (input) => {
+    turn: async (input, onLine) => {
       turns.push(input)
-      if (input.closing) return { projectId: 'maison', conversationId: 'conv-1', text: '', cancelled: false }
-      if (input.conversationId === null) return { projectId: 'maison', conversationId: 'conv-1', text: 'Bonjour Clément, quel film ?', cancelled: false }
-      if (autoReply) return { projectId: 'maison', conversationId: 'conv-1', text: `Réponse à « ${input.text} ».`, cancelled: false }
-      const waiting = deferred<{ projectId: string; conversationId: string; text: string; cancelled: boolean }>()
-      pendingTurns.push(waiting)
-      return waiting.promise
+      onLine({ type: 'conversation', projectId: 'maison', conversationId: 'conv-1' })
+      if (input.closing) return onLine(done)
+      if (input.conversationId === null) {
+        onLine({ type: 'say', text: 'Bonjour Clément, quel film ?' })
+        return onLine(done)
+      }
+      if (autoReply) {
+        onLine({ type: 'say', text: 'Je regarde.' })
+        onLine({ type: 'action', tool: 'mcp__vrac__add_items' })
+        onLine({ type: 'say', text: `Réponse à « ${input.text} ».\n\n\`\`\`pupitre-ui\n{"kind":"cards"}\n\`\`\`` })
+        return onLine(done)
+      }
+      await new Promise<void>((resolve) => pending.push({ onLine, finish: resolve }))
     },
     cancel: async (conversationId) => { cancelled.push(conversationId) },
     speak: (text, voice) => speakImpl(text, voice),
-    player: () => ({ play: async () => undefined, stop: () => undefined, close: () => undefined }),
+    player: () => ({
+      play: () => holdPlayback ? new Promise<void>((resolve) => { releasePlayback = resolve }) : Promise.resolve(),
+      stop: () => {
+        stops += 1
+        releasePlayback?.()
+      },
+      close: () => releasePlayback?.(),
+    }),
     now: () => clock,
   }
-  const engine = createDiffereEngine('films', { voice: 'phonon', silenceMs: 2000, codeWord: 'à toi', ...options }, (event) => events.push(event), deps)
+  const engine = createDiffereEngine('films', { voice: 'phonon', silenceMs: 2000, codeWord: 'à toi', person: null, headset: false, ...options }, (event) => events.push(event), deps)
   async function push(chunk: () => Int16Array, ms: number) {
     for (let elapsed = 0; elapsed < ms; elapsed += 100) {
       clock += 100
@@ -80,11 +95,16 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
     turns,
     cancelled,
     spoken,
-    pendingTurns,
+    pending,
+    stops: () => stops,
+    phases: () => events.filter((event) => event.type === 'phase').map((event) => event.phase),
     manualReplies: () => { autoReply = false },
+    holdPlayback: () => { holdPlayback = true },
     setSpeak: (impl: DiffereDeps['speak']) => { speakImpl = impl },
     talk: (ms: number) => push(voiced, ms),
     pause: (ms: number) => push(quiet, ms),
+    settle: tick,
+    done,
   }
 }
 
@@ -121,7 +141,7 @@ describe('texte lu', () => {
 })
 
 describe('moteur différé', () => {
-  test('la voix ouvre l’appel, puis la réplique part après le silence choisi', async () => {
+  test('la voix ouvre l’appel, puis lit chaque texte de l’agent dès qu’il arrive, sans le bloc visuel', async () => {
     const h = harness({}, ['Je mets huit à Alien.'])
     await h.engine.start()
     expect(h.spoken).toEqual(['Bonjour Clément, quel film ?'])
@@ -131,11 +151,12 @@ describe('moteur différé', () => {
     expect(h.turns).toHaveLength(1)
     await h.pause(800)
 
-    expect(h.turns[1]).toEqual({ conversationId: 'conv-1', scenario: 'films', text: 'Je mets huit à Alien.' } as never)
-    expect(h.spoken.at(-1)).toBe('Réponse à « Je mets huit à Alien. ».')
-    expect(h.events.some((event) => event.type === 'turn')).toBe(true)
+    expect(h.turns[1]).toEqual({ conversationId: 'conv-1', scenario: 'films', text: 'Je mets huit à Alien.', person: null } as never)
+    expect(h.spoken.slice(1)).toEqual(['Je regarde.', 'Réponse à « Je mets huit à Alien. ».'])
     expect(h.events.filter((event) => event.type === 'sent')).toHaveLength(1)
+    expect(h.events.find((event) => event.type === 'action')).toEqual({ type: 'action', tool: 'mcp__vrac__add_items' })
     expect(h.events.find((event) => event.type === 'conversation')).toEqual({ type: 'conversation', projectId: 'maison', conversationId: 'conv-1' })
+    expect(h.phases().at(-1)).toBe('listening')
   })
 
   test('le mot de fin envoie sans attendre le silence', async () => {
@@ -169,11 +190,52 @@ describe('moteur différé', () => {
 
     await h.talk(800)
     expect(h.cancelled).toEqual(['conv-1'])
-    h.pendingTurns[0]!.resolve({ projectId: 'maison', conversationId: 'conv-1', text: '', cancelled: true })
+    h.pending[0]!.onLine({ type: 'say', text: 'Réponse trop tardive.' })
+    h.pending[0]!.onLine({ type: 'done', cancelled: true, error: null })
+    h.pending[0]!.finish()
     await h.talk(700)
     await h.pause(2200)
 
     expect(h.turns.at(-1)?.text).toBe('Inception, je mets trois parce que la narration est confuse.')
+    expect(h.spoken).not.toContain('Réponse trop tardive.')
+  })
+
+  test('sans casque, le micro se tait pendant que la voix parle', async () => {
+    const h = harness({}, ['Alien, huit.'])
+    await h.engine.start()
+    h.manualReplies()
+    h.holdPlayback()
+    await h.talk(1500)
+    await h.pause(2200)
+    h.pending[0]!.onLine({ type: 'say', text: 'Huit, noté.' })
+    await h.settle()
+
+    await h.talk(1500)
+
+    expect(h.stops()).toBe(0)
+    expect(h.phases().at(-1)).toBe('speaking')
+  })
+
+  test('avec un casque, parler pendant la voix la coupe et ouvre une nouvelle demande', async () => {
+    const h = harness({ headset: true }, ['Alien, huit.', 'Attends, plutôt neuf.'])
+    await h.engine.start()
+    h.manualReplies()
+    h.holdPlayback()
+    await h.talk(1500)
+    await h.pause(2200)
+    h.pending[0]!.onLine({ type: 'say', text: 'Huit, noté. Et Aliens, le deuxième ?' })
+    await h.settle()
+    expect(h.phases().at(-1)).toBe('speaking')
+
+    await h.talk(800)
+    expect(h.stops()).toBe(1)
+    expect(h.cancelled).toEqual(['conv-1'])
+    h.pending[0]!.onLine({ type: 'done', cancelled: true, error: null })
+    h.pending[0]!.finish()
+    await h.talk(400)
+    await h.pause(2200)
+
+    expect(h.turns.at(-1)?.text).toBe('Attends, plutôt neuf.')
   })
 
   test('une voix payante en échec bascule sur la voix locale', async () => {
@@ -182,14 +244,14 @@ describe('moteur différé', () => {
     h.setSpeak(async (_text, voice) => {
       tried.push(voice)
       if (voice === 'google') throw new Error('quota dépassé (429)')
-      return { audio: 'UklGRg==', usd: 0 }
+      return { audio: 'UklGRg==' }
     })
 
     await h.engine.start()
+    await h.settle()
 
     expect(tried).toEqual(['google', 'phonon'])
     expect(h.events.some((event) => event.type === 'error' && event.message.includes('voix Phonon à la place'))).toBe(true)
-    expect(h.events.filter((event) => event.type === 'assistant-audio')).toHaveLength(1)
   })
 
   test('raccrocher sans avoir parlé ne lance aucun rangement', async () => {
@@ -209,7 +271,7 @@ describe('moteur différé', () => {
 
     await h.engine.stop()
 
-    expect(h.turns.at(-1)).toEqual({ conversationId: 'conv-1', scenario: 'films', text: '', closing: true } as never)
+    expect(h.turns.at(-1)).toEqual({ conversationId: 'conv-1', scenario: 'films', text: '', person: null, closing: true } as never)
     expect(h.events.at(-1)).toEqual({ type: 'closed' })
   })
 })

@@ -1592,15 +1592,40 @@ export function speakVoice(text: string, voice: VoiceSpeechVoice): Promise<{ aud
   return fetchJson('/api/voice/speak', jsonPost({ text, voice }))
 }
 
-export function voiceTurn(input: {
+export type VoiceTurnLine =
+  | { type: 'conversation'; projectId: string; conversationId: string }
+  | { type: 'say'; text: string }
+  | { type: 'action'; tool: string }
+  | { type: 'done'; cancelled: boolean; error: string | null }
+
+export interface VoiceTurnInput {
   conversationId: string | null
   scenario: 'films' | 'orchestration' | 'portrait'
   text: string
   /** Fiche `wiki/gens/<slug>.md` du scénario portrait. */
   person?: string | null
   closing?: boolean
-}): Promise<{ projectId: string; conversationId: string; text: string; cancelled: boolean }> {
-  return fetchJson('/api/voice/turn', jsonPost(input))
+}
+
+/** Le tour arrive ligne à ligne : chaque texte de l'agent dès qu'il l'écrit, puis la fin du tour. */
+export async function voiceTurn(input: VoiceTurnInput, onLine: (line: VoiceTurnLine) => void): Promise<void> {
+  const response = await ensureOk(await fetch(httpUrl('/api/voice/turn'), jsonPost(input)))
+  if (!response.body) throw new ApiError(502, 'réponse vocale vide')
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  while (true) {
+    const { done, value } = await reader.read()
+    buffer += decoder.decode(value, { stream: !done })
+    let newline = buffer.indexOf('\n')
+    while (newline >= 0) {
+      const line = buffer.slice(0, newline).trim()
+      buffer = buffer.slice(newline + 1)
+      if (line) onLine(JSON.parse(line) as VoiceTurnLine)
+      newline = buffer.indexOf('\n')
+    }
+    if (done) return
+  }
 }
 
 export interface VoicePerson {

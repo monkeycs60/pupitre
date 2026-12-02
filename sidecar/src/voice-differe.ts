@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { StoredEvent } from "./events";
 import type { ConversationRunner } from "./runner";
 import { isSpeechVoice, SpeechError, type LocalSpeech } from "./speech";
 import type { ConversationStore } from "./stores/conversations";
@@ -10,18 +11,29 @@ export type DiffereScenario = "films" | "orchestration" | "portrait";
 const VOICE_MODEL = "sonnet-5.5";
 const VOICE_EFFORT = "low";
 const MAX_SPOKEN_CHARS = 2000;
+const IDLE_WAIT_MS = 20_000;
+const IDLE_POLL_MS = 150;
 
 const SPOKEN_RULES = [
-  "Conversation vocale en différé avec Clément. Ce qu'il dit est transcrit automatiquement, et ta réponse est lue à voix haute par une voix de synthèse.",
-  "Chaque réponse : une à trois phrases courtes, en français parlé, sans markdown, sans liste, sans emoji, sans lien, sans bloc TODO ni FOLLOW-UP. Une seule question à la fois.",
-  "Écris les notes et les nombres comme on les dit (« huit et demi sur dix »), et les titres sans guillemets.",
+  "Appel vocal en différé avec Clément. Ce qu'il dit est transcrit automatiquement ; chacun de tes textes est lu à voix haute dès qu'il arrive, et tout s'affiche aussi dans le fil de cette conversation Pupitre.",
+  "Texte lu : une à trois phrases courtes, en français parlé, sans markdown, liste, emoji ni lien, sans bloc TODO ni FOLLOW-UP. Une seule question à la fois. Écris notes et nombres comme on les dit (« huit et demi sur dix »).",
+  "Écris d'abord la phrase à dire, avant toute recherche ou action. Quand tu agis (Vrac, wiki, rappel, recherche), annonce-le en une phrase, puis donne le résultat en une phrase.",
+  "Pour montrer des films, des livres, des lieux ou des choix, termine par un bloc ```pupitre-ui (list ou cards, catalogue dans les instructions du serveur MCP pupitre, images par l'outil find_image) : il s'affiche à l'écran et n'est jamais lu.",
   "La transcription peut écorcher les noms propres et couper une idée en deux : reconstitue avec bon sens, et ne fais répéter Clément que si c'est vraiment ambigu.",
-  "Réponds vite : pas de recherche longue ni de commande lente pendant l'appel.",
 ].join("\n");
 
-const SCENARIOS: Record<Exclude<DiffereScenario, "portrait">, { title: string; brief: string; opening: string; closing: string }> = {
+const TURN_REMINDER = "Appel vocal : la phrase à dire d'abord, une à trois phrases lues à voix haute, le visuel éventuel dans un bloc pupitre-ui à la fin.";
+
+interface Script {
+  label: string;
+  brief: string;
+  opening: string;
+  closing: string;
+}
+
+const SCENARIOS: Record<Exclude<DiffereScenario, "portrait">, Script> = {
   films: {
-    title: "Interview films à voix haute",
+    label: "Appel vocal : interview films",
     brief: [
       "Scénario : interview cinéma, pour connaître les goûts de Clément et lui recommander des films ensuite.",
       "Avant ta première question, lis `wiki/films.md` : ne repose pas une question déjà traitée et ne propose pas un film déjà noté.",
@@ -32,7 +44,7 @@ const SCENARIOS: Record<Exclude<DiffereScenario, "portrait">, { title: string; b
     closing: "Range maintenant dans `wiki/films.md` tout ce que l'appel a appris : films, notes sur dix, commentaires et goûts, avec la date et la source « interview vocale ». Ne retiens que ce que Clément a dit ou confirmé.",
   },
   orchestration: {
-    title: "Conversation vocale avec la Maison",
+    label: "Appel vocal : conversation libre",
     brief: [
       "Scénario : Clément te parle comme à son bras droit. Réponds avec ce que sait la Maison (wiki, Vrac, agenda) et fais ce qu'il demande.",
       "Une tâche de plus d'une minute part en arrière-plan (outil Agent avec run_in_background) : réponds aussitôt que c'est lancé, et donne le résultat quand il arrive.",
@@ -56,11 +68,11 @@ export interface PortraitSubject extends Person {
   fiche: string;
 }
 
-function portraitScript(person: PortraitSubject, date: Date) {
+function portraitScript(person: PortraitSubject, date: Date): Script {
   const path = `wiki/gens/${person.slug}.md`;
   const day = date.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
   return {
-    title: `Portrait de ${person.name} à voix haute`,
+    label: `Appel vocal : portrait de ${person.name}`,
     brief: [
       `Scénario : portrait d'un proche. Clément te parle de ${person.name}${person.link ? ` (${person.link})` : ""}, pour mieux connaître cette personne et lui faire de meilleurs cadeaux.`,
       `Voici sa fiche actuelle, \`${path}\` :\n<fiche>\n${person.fiche.trim()}\n</fiche>`,
@@ -73,20 +85,35 @@ function portraitScript(person: PortraitSubject, date: Date) {
   };
 }
 
-function scriptOf(scenario: DiffereScenario, person: PortraitSubject | null, date: Date) {
+function scriptOf(scenario: DiffereScenario, person: PortraitSubject | null, date: Date): Script {
   if (scenario !== "portrait") return SCENARIOS[scenario];
   if (!person) throw new VoiceTurnError(400, "choisir la personne du portrait");
   return portraitScript(person, date);
 }
 
-export function openingPrompt(scenario: DiffereScenario, said: string, person: PortraitSubject | null = null, date = new Date()): string {
-  const { title, brief, opening } = scriptOf(scenario, person, date);
-  const start = said ? `Première réplique de Clément : ${said}` : opening;
-  return `${title}\n\n${SPOKEN_RULES}\n\n${brief}\n\n${start}`;
+/** Le fil n'affiche que `visible` ; les consignes partent en préambule, hors du fil. */
+export interface VoicePrompt {
+  visible: string;
+  preamble: string;
 }
 
-export function closingPrompt(scenario: DiffereScenario, person: PortraitSubject | null = null, date = new Date()): string {
-  return `L'appel vocal est terminé. ${scriptOf(scenario, person, date).closing}\nCommit puis push, comme le demande le CLAUDE.md de la Maison. Cette réponse ne sera pas lue à voix haute.`;
+export function openingPrompt(scenario: DiffereScenario, said: string, person: PortraitSubject | null = null, date = new Date()): VoicePrompt {
+  const { label, brief, opening } = scriptOf(scenario, person, date);
+  return {
+    visible: said ? `${label}\n\n${said}` : label,
+    preamble: `${SPOKEN_RULES}\n\n${brief}${said ? "" : `\n\n${opening}`}`,
+  };
+}
+
+export function turnPrompt(said: string): VoicePrompt {
+  return { visible: said, preamble: TURN_REMINDER };
+}
+
+export function closingPrompt(scenario: DiffereScenario, person: PortraitSubject | null = null, date = new Date()): VoicePrompt {
+  return {
+    visible: "Fin de l'appel vocal.",
+    preamble: `L'appel vocal est terminé. ${scriptOf(scenario, person, date).closing}\nCommit puis push, comme le demande le CLAUDE.md de la Maison. Cette réponse n'est pas lue à voix haute : un compte rendu écrit court suffit.`,
+  };
 }
 
 /** Les fiches de `wiki/gens`, les plus fournies d'abord : ce sont les proches. */
@@ -115,18 +142,19 @@ export class VoiceTurnError extends Error {
   }
 }
 
+export type VoiceTurnLine =
+  | { type: "conversation"; projectId: string; conversationId: string }
+  | { type: "say"; text: string }
+  | { type: "action"; tool: string }
+  | { type: "done"; cancelled: boolean; error: string | null };
+
 export interface VoiceDiffereDeps {
   speech: Pick<LocalSpeech, "transcribe" | "speak">;
-  conversations: Pick<ConversationStore, "create" | "get" | "listEvents" | "markRead">;
+  conversations: Pick<ConversationStore, "create" | "get" | "markRead">;
   runner: Pick<ConversationRunner, "runTurn" | "isRunning">;
   projects: { list(): Pick<Project, "id" | "path">[] };
-}
-
-export interface VoiceTurnResult {
-  projectId: string;
-  conversationId: string;
-  text: string;
-  cancelled: boolean;
+  subscribe: (listener: (conversationId: string, event: StoredEvent) => void) => () => void;
+  wait?: (ms: number) => Promise<void>;
 }
 
 export class VoiceDiffere {
@@ -152,7 +180,7 @@ export class VoiceDiffere {
       }
       if (pathname === "/api/voice/turn") {
         const body = await request.json().catch(() => null) as Record<string, unknown> | null;
-        return Response.json(await this.turn(body ?? {}));
+        return await this.turn(body ?? {});
       }
       return null;
     } catch (error) {
@@ -175,7 +203,17 @@ export class VoiceDiffere {
     return { ...personOf(slug, fiche), fiche };
   }
 
-  private async turn(body: Record<string, unknown>): Promise<VoiceTurnResult> {
+  /** Une réplique repartie juste après une annulation attend la fin du tour annulé. */
+  private async idle(conversationId: string) {
+    const wait = this.deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    const deadline = Date.now() + IDLE_WAIT_MS;
+    while (this.deps.runner.isRunning(conversationId)) {
+      if (Date.now() > deadline) throw new VoiceTurnError(409, "l'agent répond encore");
+      await wait(IDLE_POLL_MS);
+    }
+  }
+
+  private async turn(body: Record<string, unknown>): Promise<Response> {
     const said = typeof body.text === "string" ? body.text.trim() : "";
     const scenario = isDiffereScenario(body.scenario) ? body.scenario : "orchestration";
     const conversationId = typeof body.conversationId === "string" && body.conversationId ? body.conversationId : null;
@@ -189,35 +227,57 @@ export class VoiceDiffere {
         provider: "claude",
         model: VOICE_MODEL,
         effort: VOICE_EFFORT,
-        firstMessage: prompt,
+        firstMessage: prompt.visible,
       });
-      return this.run(maison.id, conversation.id, prompt);
+      return this.stream(maison.id, conversation.id, prompt);
     }
     if (!this.deps.conversations.get(conversationId)) throw new VoiceTurnError(404, "conversation vocale inconnue");
-    if (this.deps.runner.isRunning(conversationId)) throw new VoiceTurnError(409, "l'agent répond encore");
+    if (body.closing !== true && !said) throw new VoiceTurnError(400, "réplique vide");
+    await this.idle(conversationId);
     if (body.closing === true) {
-      void this.deps.runner.runTurn(conversationId, closingPrompt(scenario, person), [], [], { responseFormat: false })
+      const prompt = closingPrompt(scenario, person);
+      void this.deps.runner.runTurn(conversationId, prompt.visible, [], [], { responseFormat: false, preamble: prompt.preamble })
         .then((outcome) => {
           if (outcome.state === "done" && !outcome.cancelled) this.deps.conversations.markRead(conversationId);
         })
         .catch((error) => console.error("Rangement de l'appel vocal en échec", error));
-      return { projectId: maison.id, conversationId, text: "", cancelled: false };
+      return ndjson([
+        { type: "conversation", projectId: maison.id, conversationId },
+        { type: "done", cancelled: false, error: null },
+      ]);
     }
-    if (!said) throw new VoiceTurnError(400, "réplique vide");
-    return this.run(maison.id, conversationId, `Clément : ${said}`);
+    return this.stream(maison.id, conversationId, turnPrompt(said));
   }
 
-  /** La réponse est lue à voix haute : Clément l'a entendue, la conversation n'a plus rien « à lire ». */
-  private async run(projectId: string, conversationId: string, prompt: string): Promise<VoiceTurnResult> {
-    const before = this.deps.conversations.listEvents(conversationId).length;
-    const outcome = await this.deps.runner.runTurn(conversationId, prompt, [], [], { responseFormat: false });
-    if (outcome.cancelled) return { projectId, conversationId, text: "", cancelled: true };
-    if (outcome.state !== "done") throw new VoiceTurnError(502, outcome.error ?? "l'agent n'a pas répondu");
-    const final = this.deps.conversations.listEvents(conversationId).slice(before)
-      .filter((event) => event.type === "text-final")
-      .at(-1);
-    const text = final && "text" in final && typeof final.text === "string" ? final.text : "";
-    this.deps.conversations.markRead(conversationId);
-    return { projectId, conversationId, text, cancelled: false };
+  /** Chaque texte de l'agent part dès qu'il arrive : la voix le lit pendant que l'agent continue. */
+  private stream(projectId: string, conversationId: string, prompt: VoicePrompt): Response {
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start: async (controller) => {
+        const write = (line: VoiceTurnLine) => controller.enqueue(encoder.encode(`${JSON.stringify(line)}\n`));
+        write({ type: "conversation", projectId, conversationId });
+        const unsubscribe = this.deps.subscribe((id, event) => {
+          if (id !== conversationId) return;
+          if (event.type === "text-final" && event.text.trim()) write({ type: "say", text: event.text });
+          else if (event.type === "tool-start") write({ type: "action", tool: event.toolName });
+        });
+        try {
+          const outcome = await this.deps.runner.runTurn(conversationId, prompt.visible, [], [], { responseFormat: false, preamble: prompt.preamble });
+          // La réponse a été entendue : la conversation n'a plus rien « à lire ».
+          if (outcome.state === "done" && !outcome.cancelled) this.deps.conversations.markRead(conversationId);
+          write({ type: "done", cancelled: outcome.cancelled === true, error: outcome.state === "error" && !outcome.cancelled ? outcome.error ?? "l'agent n'a pas répondu" : null });
+        } catch (error) {
+          write({ type: "done", cancelled: false, error: error instanceof Error ? error.message : "l'agent n'a pas répondu" });
+        } finally {
+          unsubscribe();
+          controller.close();
+        }
+      },
+    });
+    return new Response(body, { headers: { "content-type": "application/x-ndjson" } });
   }
+}
+
+function ndjson(lines: VoiceTurnLine[]): Response {
+  return new Response(lines.map((line) => `${JSON.stringify(line)}\n`).join(""), { headers: { "content-type": "application/x-ndjson" } });
 }

@@ -5,14 +5,17 @@ import { join } from "node:path";
 import { cleanTranscript, LocalSpeech, pcm16ToWav, wavSeconds, whisperContext } from "../src/speech";
 import { VoiceDiffere, type VoiceDiffereDeps } from "../src/voice-differe";
 
-type Turn = { conversationId: string; prompt: string; options: unknown };
+type Turn = { conversationId: string; prompt: string; options: { responseFormat?: boolean; preamble?: string } };
+type Listener = (conversationId: string, event: { type: string; text?: string; toolName?: string }) => void;
 
 function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?: string } = { state: "done" }) {
-  const events = new Map<string, Array<{ type: string; text?: string }>>();
+  const known = new Set<string>();
   const turns: Turn[] = [];
   const created: Array<Record<string, unknown>> = [];
   const reads: string[] = [];
+  const listeners = new Set<Listener>();
   let running = false;
+  let runningChecks = 0;
   const deps: VoiceDiffereDeps = {
     speech: {
       transcribe: async (wav) => ({ text: `transcrit ${wav.length} octets`, ms: 12 }),
@@ -21,25 +24,37 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
     conversations: {
       create: ((input: Record<string, unknown>) => {
         created.push(input);
-        events.set("conv-1", []);
+        known.add("conv-1");
         return { id: "conv-1" };
       }) as never,
-      get: ((id: string) => events.has(id) ? { id } : null) as never,
-      listEvents: ((id: string) => events.get(id) ?? []) as never,
+      get: ((id: string) => known.has(id) ? { id } : null) as never,
       markRead: ((id: string) => {
         reads.push(id);
         return null;
       }) as never,
     },
     runner: {
-      runTurn: (async (conversationId: string, prompt: string, _images: string[], _attachments: unknown[], options: unknown) => {
+      runTurn: (async (conversationId: string, prompt: string, _images: string[], _attachments: unknown[], options: Turn["options"]) => {
         turns.push({ conversationId, prompt, options });
-        events.get(conversationId)!.push({ type: "text-final", text: `réponse ${turns.length}` });
+        for (const listener of listeners) {
+          listener("autre", { type: "text-final", text: "ailleurs" });
+          listener(conversationId, { type: "text-final", text: `Je regarde.` });
+          listener(conversationId, { type: "tool-start", toolName: "mcp__vrac__add_items" });
+          listener(conversationId, { type: "text-final", text: `réponse ${turns.length}` });
+        }
         return outcome;
       }) as never,
-      isRunning: () => running,
+      isRunning: () => {
+        runningChecks += 1;
+        return running && runningChecks < 3;
+      },
     },
     projects: { list: () => [{ id: "p-code", path: "/home/clement/Desktop/pupitre" }, { id: "p-maison", path: "/home/clement/maison" }] },
+    subscribe: (listener) => {
+      listeners.add(listener as Listener);
+      return () => listeners.delete(listener as Listener);
+    },
+    wait: async () => undefined,
   };
   return { service: new VoiceDiffere(deps), turns, created, reads, setRunning: (value: boolean) => { running = value; } };
 }
@@ -52,56 +67,77 @@ function post(path: string, body: unknown): [Request, string] {
   }), path];
 }
 
-test("premier tour : conversation Claude dans la Maison, sans bloc de format Pupitre", async () => {
+async function lines(response: Response | null) {
+  const text = await response!.text();
+  return text.trim().split("\n").map((line) => JSON.parse(line));
+}
+
+test("premier tour : conversation Claude dans la Maison, consignes hors du fil", async () => {
   const { service, turns, created } = harness();
 
   const response = await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "films", text: "" }));
 
-  expect(await response!.json()).toEqual({ projectId: "p-maison", conversationId: "conv-1", text: "réponse 1", cancelled: false });
-  expect(created[0]).toMatchObject({ projectId: "p-maison", provider: "claude", model: "sonnet-5.5", effort: "low" });
-  expect(turns[0]!.options).toEqual({ responseFormat: false });
-  expect(turns[0]!.prompt).toContain("wiki/films.md");
-  expect(turns[0]!.prompt).toContain("Commence : salue Clément");
+  expect(response!.headers.get("content-type")).toBe("application/x-ndjson");
+  expect(await lines(response)).toEqual([
+    { type: "conversation", projectId: "p-maison", conversationId: "conv-1" },
+    { type: "say", text: "Je regarde." },
+    { type: "action", tool: "mcp__vrac__add_items" },
+    { type: "say", text: "réponse 1" },
+    { type: "done", cancelled: false, error: null },
+  ]);
+  expect(created[0]).toMatchObject({ projectId: "p-maison", provider: "claude", model: "sonnet-5.5", effort: "low", firstMessage: "Appel vocal : interview films" });
+  expect(turns[0]!.prompt).toBe("Appel vocal : interview films");
+  expect(turns[0]!.options.responseFormat).toBe(false);
+  expect(turns[0]!.options.preamble).toContain("wiki/films.md");
+  expect(turns[0]!.options.preamble).toContain("Commence : salue Clément");
+  expect(turns[0]!.options.preamble).toContain("pupitre-ui");
 });
 
-test("tour suivant : la réplique part dans la même conversation", async () => {
+test("tour suivant : la réplique s'affiche telle quelle, la consigne vocale reste en préambule", async () => {
   const { service, turns, reads } = harness();
-  await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "orchestration", text: "" }));
+  await (await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "orchestration", text: "" })))!.text();
 
   const response = await service.handle(...post("/api/voice/turn", { conversationId: "conv-1", scenario: "orchestration", text: "Où en est le budget ?" }));
 
-  expect(await response!.json()).toEqual({ projectId: "p-maison", conversationId: "conv-1", text: "réponse 2", cancelled: false });
+  expect((await lines(response)).at(-2)).toEqual({ type: "say", text: "réponse 2" });
+  expect(turns[1]!.prompt).toBe("Où en est le budget ?");
+  expect(turns[1]!.options.preamble).toContain("Appel vocal");
   expect(reads).toEqual(["conv-1", "conv-1"]);
-  expect(turns[1]!.prompt).toBe("Clément : Où en est le budget ?");
 });
 
-test("un tour annulé rend une réponse vide marquée annulée", async () => {
-  const { service } = harness({ state: "done", cancelled: true });
+test("un tour annulé se termine marqué annulé, sans être marqué lu", async () => {
+  const { service, reads } = harness({ state: "done", cancelled: true });
 
   const response = await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "films", text: "" }));
 
-  expect(await response!.json()).toEqual({ projectId: "p-maison", conversationId: "conv-1", text: "", cancelled: true });
+  expect((await lines(response)).at(-1)).toEqual({ type: "done", cancelled: true, error: null });
+  expect(reads).toEqual([]);
 });
 
-test("une réplique pendant que l'agent répond encore est refusée", async () => {
-  const { service, setRunning } = harness();
-  await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "films", text: "" }));
+test("une réplique pendant que l'agent finit attend la fin du tour", async () => {
+  const { service, turns, setRunning } = harness();
+  await (await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "films", text: "" })))!.text();
   setRunning(true);
 
   const response = await service.handle(...post("/api/voice/turn", { conversationId: "conv-1", scenario: "films", text: "suite" }));
 
-  expect(response!.status).toBe(409);
+  expect((await lines(response)).at(-1)).toEqual({ type: "done", cancelled: false, error: null });
+  expect(turns).toHaveLength(2);
 });
 
-test("fin d'appel : le rangement part sans attendre la réponse", async () => {
+test("fin d'appel : le rangement part sans attendre la réponse, consignes hors du fil", async () => {
   const { service, turns } = harness();
-  await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "films", text: "" }));
+  await (await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "films", text: "" })))!.text();
 
   const response = await service.handle(...post("/api/voice/turn", { conversationId: "conv-1", scenario: "films", text: "", closing: true }));
 
-  expect(await response!.json()).toEqual({ projectId: "p-maison", conversationId: "conv-1", text: "", cancelled: false });
-  expect(turns[1]!.prompt).toContain("L'appel vocal est terminé");
-  expect(turns[1]!.prompt).toContain("Commit puis push");
+  expect(await lines(response)).toEqual([
+    { type: "conversation", projectId: "p-maison", conversationId: "conv-1" },
+    { type: "done", cancelled: false, error: null },
+  ]);
+  expect(turns[1]!.prompt).toBe("Fin de l'appel vocal.");
+  expect(turns[1]!.options.preamble).toContain("L'appel vocal est terminé");
+  expect(turns[1]!.options.preamble).toContain("Commit puis push");
 });
 
 test("sans projet Maison, le premier tour échoue proprement", async () => {
@@ -225,14 +261,14 @@ test("portrait : la liste des proches suit la taille des fiches, sans l'index", 
 test("portrait : la fiche est donnée d'emblée à l'agent, et rangée à sa place en fin d'appel", async () => {
   const { service, turns } = portraitHarness();
 
-  await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "portrait", person: "solenn-toupin", text: "" }));
-  await service.handle(...post("/api/voice/turn", { conversationId: "conv-1", scenario: "portrait", person: "solenn-toupin", text: "", closing: true }));
+  await (await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "portrait", person: "solenn-toupin", text: "" })))!.text();
+  await (await service.handle(...post("/api/voice/turn", { conversationId: "conv-1", scenario: "portrait", person: "solenn-toupin", text: "", closing: true })))!.text();
 
-  expect(turns[0]!.prompt).toContain("Portrait de Solenn Toupin");
-  expect(turns[0]!.prompt).toContain("Née à Quimper");
-  expect(turns[0]!.prompt).toContain("première question sur Solenn Toupin");
-  expect(turns[1]!.prompt).toContain("Mets à jour `wiki/gens/solenn-toupin.md`");
-  expect(turns[1]!.prompt).toContain("interview vocale du");
+  expect(turns[0]!.prompt).toBe("Appel vocal : portrait de Solenn Toupin");
+  expect(turns[0]!.options.preamble).toContain("Née à Quimper");
+  expect(turns[0]!.options.preamble).toContain("première question sur Solenn Toupin");
+  expect(turns[1]!.options.preamble).toContain("Mets à jour `wiki/gens/solenn-toupin.md`");
+  expect(turns[1]!.options.preamble).toContain("interview vocale du");
 });
 
 test("portrait : sans personne ou avec une fiche inconnue, refus clair", async () => {

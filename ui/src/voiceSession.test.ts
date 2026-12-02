@@ -1,9 +1,8 @@
 import { expect, test } from 'bun:test'
 import type { VoiceEngine, VoiceEngineEvent } from './voiceEngines'
-import { createVoiceController, voiceRunOf, type VoiceState } from './voiceSession'
+import { createVoiceController, toolActivity, type VoiceState } from './voiceSession'
 
 function harness(startError: Error | null = null) {
-  let clock = 1_000
   let emit: (event: VoiceEngineEvent) => void = () => undefined
   const states: VoiceState[] = []
   const engine: VoiceEngine = {
@@ -22,14 +21,12 @@ function harness(startError: Error | null = null) {
         emit = onEvent
         return engine
       },
-      now: () => clock,
     },
     onChange: (state) => states.push(state),
   })
   return {
     controller,
     emit: (event: VoiceEngineEvent) => emit(event),
-    tick: (ms: number) => { clock += ms },
     last: () => states.at(-1)!,
   }
 }
@@ -60,20 +57,35 @@ test('la conversation de l’appel est connue dès le premier tour', async () =>
   expect(h.last().conversation).toEqual({ projectId: 'maison', conversationId: 'conv-1' })
 })
 
-test('raccrocher après une réplique envoyée annonce le rangement et donne la ligne d’historique', async () => {
+test('raccrocher après une réplique envoyée annonce le rangement', async () => {
   const h = harness()
   await h.controller.start()
-  h.emit({ type: 'cost', usd: 0 })
   h.emit({ type: 'user-text', text: ' Alien, huit.' })
   h.emit({ type: 'sent' })
-  h.emit({ type: 'turn', latencyMs: 2_900 })
-  h.tick(65_000)
 
   await h.controller.stop()
 
   expect(h.last().status).toBe('ended')
   expect(h.last().filing).toBe(true)
-  expect(voiceRunOf(h.last())).toMatchObject({ engine: 'differe', scenario: 'films', durationS: 65, delegations: 1, medianAnswerMs: 2_900, costUsd: 0 })
+})
+
+test('l’action en cours de l’agent s’affiche, puis s’efface quand la voix rend la main', async () => {
+  const h = harness()
+  await h.controller.start()
+
+  h.emit({ type: 'phase', phase: 'thinking' })
+  h.emit({ type: 'action', tool: 'mcp__vrac__add_items' })
+  expect(h.last().activity).toBe('met à jour Vrac')
+
+  h.emit({ type: 'phase', phase: 'listening' })
+  expect(h.last().activity).toBeNull()
+})
+
+test('les outils courants se disent en mots simples', () => {
+  expect(toolActivity('Read')).toBe('lit la Maison')
+  expect(toolActivity('mcp__pupitre__find_image')).toBe('cherche des images')
+  expect(toolActivity('WebSearch')).toBe('cherche sur le web')
+  expect(toolActivity('mcp__clickup__get_task')).toBe('utilise get_task')
 })
 
 test('raccrocher sans avoir rien envoyé n’annonce aucun rangement', async () => {

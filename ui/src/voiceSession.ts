@@ -8,32 +8,22 @@ export interface VoiceLine {
   sent?: boolean
 }
 
-export interface VoiceMetrics {
-  startedAt: number | null
-  readyAt: number | null
-  firstAudioAt: number | null
-  endedAt: number | null
-  costUsd: number | null
-  turns: number
-  answerLatenciesMs: number[]
-}
-
 export interface VoiceState {
   scenario: VoiceScenarioId
   status: 'idle' | 'connecting' | 'live' | 'closing' | 'ended' | 'error'
   error: string | null
   lines: VoiceLine[]
-  metrics: VoiceMetrics
   phase: 'listening' | 'thinking' | 'speaking' | null
   /** Conversation Pupitre où l'appel est enregistré. */
   conversation: { projectId: string; conversationId: string } | null
   /** L'agent range l'appel dans la Maison après le raccrochage. */
   filing: boolean
+  /** Dernière action de l'agent pendant le tour en cours. */
+  activity: string | null
 }
 
 export interface VoiceControllerDeps {
   createEngine: VoiceEngineFactory
-  now?: () => number
 }
 
 export interface VoiceController {
@@ -51,17 +41,16 @@ export function createVoiceController(options: {
   differe?: DiffereOptions
 }): VoiceController {
   const { deps } = options
-  const now = deps.now ?? Date.now
   let engine: VoiceEngine | null = null
   let current: VoiceState = {
     scenario: options.scenario,
     status: 'idle',
     error: null,
     lines: [],
-    metrics: { startedAt: null, readyAt: null, firstAudioAt: null, endedAt: null, costUsd: null, turns: 0, answerLatenciesMs: [] },
     phase: null,
     conversation: null,
     filing: false,
+    activity: null,
   }
 
   function set(patch: Partial<VoiceState>) {
@@ -69,9 +58,6 @@ export function createVoiceController(options: {
     options.onChange(current)
   }
 
-  function setMetrics(patch: Partial<VoiceMetrics>) {
-    set({ metrics: { ...current.metrics, ...patch } })
-  }
 
   function appendText(role: VoiceLine['role'], text: string) {
     if (text === '') return
@@ -92,7 +78,6 @@ export function createVoiceController(options: {
     switch (event.type) {
       case 'ready':
         set({ status: 'live' })
-        setMetrics({ readyAt: now() })
         return
       case 'user-text':
         appendText('user', event.text)
@@ -100,37 +85,29 @@ export function createVoiceController(options: {
       case 'assistant-text':
         appendText('assistant', event.text)
         return
-      case 'assistant-audio':
-        if (current.metrics.firstAudioAt === null) setMetrics({ firstAudioAt: now() })
-        return
       case 'sent':
         markSent()
         return
       case 'conversation':
         set({ conversation: { projectId: event.projectId, conversationId: event.conversationId } })
         return
-      case 'cost':
-        setMetrics({ costUsd: event.usd })
-        return
       case 'phase':
-        set({ phase: event.phase })
+        set(event.phase === 'listening' ? { phase: event.phase, activity: null } : { phase: event.phase })
         return
-      case 'turn':
-        setMetrics({ turns: current.metrics.turns + 1, answerLatenciesMs: [...current.metrics.answerLatenciesMs, event.latencyMs] })
+      case 'action':
+        set({ activity: toolActivity(event.tool) })
         return
       case 'error':
         set({ error: event.message })
         return
       case 'closed':
         if (current.status !== 'error') set({ status: 'ended', phase: null })
-        if (current.metrics.endedAt === null) setMetrics({ endedAt: now() })
     }
   }
 
   return {
     async start() {
       set({ status: 'connecting', error: null })
-      setMetrics({ startedAt: now() })
       engine = deps.createEngine(options.scenario, handle, options.differe)
       try {
         await engine.start()
@@ -144,7 +121,6 @@ export function createVoiceController(options: {
       set({ status: 'closing', filing: current.lines.some((line) => line.role === 'user' && line.sent) })
       await engine.stop()
       set({ status: 'ended', phase: null })
-      if (current.metrics.endedAt === null) setMetrics({ endedAt: now() })
     },
     flush: () => engine?.flush(),
     interrupt: () => engine?.interrupt(),
@@ -152,31 +128,15 @@ export function createVoiceController(options: {
   }
 }
 
-export interface VoiceRun {
-  id: string
-  engine: 'differe'
-  scenario: VoiceScenarioId
-  startedAt: string
-  durationS: number
-  connectMs: number | null
-  delegations: number
-  medianAnswerMs: number | null
-  costUsd: number | null
-}
-
-export function voiceRunOf(state: VoiceState): VoiceRun | null {
-  const { metrics } = state
-  if (metrics.startedAt === null || metrics.endedAt === null || metrics.readyAt === null) return null
-  const latencies = [...metrics.answerLatenciesMs].sort((a, b) => a - b)
-  return {
-    id: `${metrics.startedAt}`,
-    engine: 'differe',
-    scenario: state.scenario,
-    startedAt: new Date(metrics.startedAt).toISOString(),
-    durationS: Math.round((metrics.endedAt - metrics.readyAt) / 1000),
-    connectMs: metrics.readyAt - metrics.startedAt,
-    delegations: metrics.turns,
-    medianAnswerMs: latencies.length > 0 ? latencies[Math.floor(latencies.length / 2)]! : null,
-    costUsd: metrics.costUsd,
-  }
+/** Ce que fait l'agent, dit en quelques mots à partir du nom de son outil. */
+export function toolActivity(tool: string): string {
+  const name = tool.replace(/^mcp__/, '').toLowerCase()
+  if (name.startsWith('vrac')) return 'met à jour Vrac'
+  if (name.includes('find_image')) return 'cherche des images'
+  if (name.includes('search') || name.includes('fetch') || name === 'websearch') return 'cherche sur le web'
+  if (name === 'read' || name === 'grep' || name === 'glob') return 'lit la Maison'
+  if (name === 'edit' || name === 'write' || name === 'multiedit') return 'écrit dans la Maison'
+  if (name === 'bash') return 'lance une commande'
+  if (name === 'agent' || name === 'task') return 'lance un sous-agent'
+  return `utilise ${tool.replace(/^mcp__[^_]+__/, '')}`
 }

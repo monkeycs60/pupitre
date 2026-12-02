@@ -497,6 +497,7 @@ if (process.argv.includes("--pupitre-mcp")) {
       conversations,
       runner,
       projects,
+      subscribe: (listener) => events.subscribe(listener),
     }),
   }), port);
   void problems.resume();

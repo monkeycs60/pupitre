@@ -1,9 +1,7 @@
 import { DIFFERE_DEFAULTS, type DiffereOptions } from './voiceDiffere'
 import { createVoiceEngine } from './voiceEngines'
-import type { VoiceControllerDeps, VoiceRun } from './voiceSession'
+import type { VoiceControllerDeps } from './voiceSession'
 
-const RUNS_KEY = 'pupitre.voice.runs'
-const RUNS_KEPT = 20
 const DIFFERE_KEY = 'pupitre.voice.differe'
 
 export const defaultVoiceDeps: VoiceControllerDeps = { createEngine: createVoiceEngine }
@@ -27,6 +25,7 @@ export function readDiffereOptions(): DiffereOptions {
       silenceMs: saved.silenceMs === null || typeof saved.silenceMs === 'number' ? saved.silenceMs : DIFFERE_DEFAULTS.silenceMs,
       codeWord: typeof saved.codeWord === 'string' ? saved.codeWord : DIFFERE_DEFAULTS.codeWord,
       person: typeof saved.person === 'string' ? saved.person : DIFFERE_DEFAULTS.person,
+      headset: saved.headset === true,
     }
   } catch {
     return DIFFERE_DEFAULTS
@@ -39,23 +38,4 @@ export function saveDiffereOptions(options: DiffereOptions) {
   } catch {
     return
   }
-}
-
-export function readVoiceRuns(): VoiceRun[] {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(RUNS_KEY) ?? '[]') as unknown
-    return Array.isArray(parsed) ? (parsed as VoiceRun[]).filter((run) => run.engine === 'differe') : []
-  } catch {
-    return []
-  }
-}
-
-export function saveVoiceRun(run: VoiceRun): VoiceRun[] {
-  const runs = [run, ...readVoiceRuns().filter((entry) => entry.id !== run.id)].slice(0, RUNS_KEPT)
-  try {
-    localStorage.setItem(RUNS_KEY, JSON.stringify(runs))
-  } catch {
-    return runs
-  }
-  return runs
 }

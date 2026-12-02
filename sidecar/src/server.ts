@@ -1452,7 +1452,7 @@ export function createServer(deps: ServerDeps) {
         const jarvisResponse = await deps.jarvis?.handle(request, pathname);
         if (jarvisResponse) return new Response(jarvisResponse.body, {status: jarvisResponse.status, headers: {...TAURI_CORS_HEADERS, "content-type": "application/json"}});
         const differeResponse = await deps.voiceDiffere?.handle(request, pathname);
-        if (differeResponse) return new Response(differeResponse.body, {status: differeResponse.status, headers: {...TAURI_CORS_HEADERS, "content-type": "application/json"}});
+        if (differeResponse) return new Response(differeResponse.body, {status: differeResponse.status, headers: {...TAURI_CORS_HEADERS, "content-type": differeResponse.headers.get("content-type") ?? "application/json"}});
 
         const imageSearchResponse = await handleImageSearch(request, pathname);
         if (imageSearchResponse) return new Response(imageSearchResponse.body, {status: imageSearchResponse.status, headers: {...TAURI_CORS_HEADERS, "content-type": "application/json"}});

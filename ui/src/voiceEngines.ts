@@ -6,12 +6,10 @@ export type VoiceEngineEvent =
   | { type: 'ready' }
   | { type: 'user-text'; text: string }
   | { type: 'assistant-text'; text: string }
-  | { type: 'assistant-audio' }
   | { type: 'sent' }
   | { type: 'conversation'; projectId: string; conversationId: string }
-  | { type: 'cost'; usd: number }
+  | { type: 'action'; tool: string }
   | { type: 'phase'; phase: 'listening' | 'thinking' | 'speaking' }
-  | { type: 'turn'; latencyMs: number }
   | { type: 'closed' }
   | { type: 'error'; message: string }
 

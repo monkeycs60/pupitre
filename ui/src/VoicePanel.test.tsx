@@ -6,6 +6,7 @@ if (typeof document === 'undefined') GlobalRegistrator.register()
 
 const { act, cleanup, fireEvent, render, screen } = await import('@testing-library/react')
 const { VoicePanel } = await import('./VoicePanel')
+type VoiceEngineEvent = import('./voiceEngines').VoiceEngineEvent
 
 afterEach(() => {
   cleanup()
@@ -32,7 +33,6 @@ test('le portrait choisit d’emblée le proche le plus documenté, sans recharg
     },
   }))
   expect(scenarioOptions()).toEqual(['films', 'orchestration', 'portrait'])
-  expect(screen.queryByRole('radio')).toBeNull()
 
   await act(async () => {
     fireEvent.change(screen.getByLabelText('Scénario'), { target: { value: 'portrait' } })
@@ -44,7 +44,7 @@ test('le portrait choisit d’emblée le proche le plus documenté, sans recharg
     'Catherine Serizay · mère de Clément',
   ])
   expect(person.value).toBe('solenn-toupin')
-  expect((screen.getByRole('button', { name: 'Parler' }) as HTMLButtonElement).disabled).toBe(false)
+  expect((screen.getByRole('button', { name: 'Démarrer' }) as HTMLButtonElement).disabled).toBe(false)
   expect(JSON.parse(localStorage.getItem('pupitre.voice.differe') ?? '{}').person).toBe('solenn-toupin')
 
   await act(async () => {
@@ -57,13 +57,45 @@ test('le portrait choisit d’emblée le proche le plus documenté, sans recharg
   expect(calls).toBe(1)
 })
 
-test('l’historique ne garde que les appels en différé', () => {
-  localStorage.setItem('pupitre.voice.runs', JSON.stringify([
-    { id: '1', engine: 'gpt-live', scenario: 'films', startedAt: '', durationS: 60, connectMs: 100, delegations: 3, medianAnswerMs: 2000, costUsd: 0.3 },
-    { id: '2', engine: 'differe', scenario: 'portrait', startedAt: '', durationS: 222, connectMs: 100, delegations: 5, medianAnswerMs: 5800, costUsd: 0 },
-  ]))
-  render(createElement(VoicePanel, { open: true, onOpenChange: () => undefined }))
+test('démarrer bascule sur la barre d’appel et ouvre la conversation dans le fil', async () => {
+  let emit: (event: VoiceEngineEvent) => void = () => undefined
+  const opened: string[] = []
+  render(createElement(VoicePanel, {
+    open: true,
+    onOpenChange: () => undefined,
+    onOpenConversation: (projectId: string, conversationId: string) => opened.push(`${projectId}/${conversationId}`),
+    deps: {
+      createEngine: (_scenario, onEvent) => {
+        emit = onEvent
+        return {
+          async start() {
+            onEvent({ type: 'ready' })
+            onEvent({ type: 'conversation', projectId: 'maison', conversationId: 'conv-1' })
+            onEvent({ type: 'phase', phase: 'listening' })
+          },
+          async stop() { onEvent({ type: 'closed' }) },
+          flush() {},
+          interrupt() {},
+        }
+      },
+    },
+  }))
+  expect(screen.getByRole('dialog', { name: 'Démarrer un appel vocal' })).toBeTruthy()
 
-  const rows = screen.getAllByRole('row').slice(1).map((row) => row.textContent)
-  expect(rows).toEqual(['Portrait d’un proche3 min 4255.8 s0 $'])
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Démarrer' }))
+  })
+
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.getByRole('region', { name: 'Appel vocal en cours' })).toBeTruthy()
+  expect(opened).toEqual(['maison/conv-1'])
+
+  act(() => emit({ type: 'user-text', text: ' Alien, huit sur dix' }))
+  expect(screen.getByText('Alien, huit sur dix')).toBeTruthy()
+  act(() => {
+    emit({ type: 'sent' })
+    emit({ type: 'phase', phase: 'thinking' })
+  })
+  expect(screen.getByRole('status').textContent).toBe('Envoyé · l’agent réfléchit…')
+  expect(screen.queryByText('Alien, huit sur dix')).toBeNull()
 })

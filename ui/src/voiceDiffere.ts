@@ -10,9 +10,11 @@ export interface DiffereOptions {
   codeWord: string
   /** Fiche de la personne, pour le scénario portrait. */
   person: string | null
+  /** Casque sur les oreilles : le micro reste ouvert pendant que la voix parle, et parler la coupe. */
+  headset: boolean
 }
 
-export const DIFFERE_DEFAULTS: DiffereOptions = { voice: 'phonon', silenceMs: 2000, codeWord: 'à toi', person: null }
+export const DIFFERE_DEFAULTS: DiffereOptions = { voice: 'phonon', silenceMs: 2000, codeWord: 'à toi', person: null, headset: false }
 
 const BARGE_IN_MS = 600
 const LISTEN_AGAIN_MS = 300
@@ -80,7 +82,7 @@ export interface DiffereDeps {
   transcribe: (wav: Blob) => Promise<{ text: string }>
   turn: typeof voiceTurn
   cancel: (conversationId: string) => Promise<void>
-  speak: (text: string, voice: VoiceSpeechVoice) => Promise<{ audio: string; usd: number }>
+  speak: (text: string, voice: VoiceSpeechVoice) => Promise<{ audio: string }>
   player: () => DiffereAudioPlayer
   now: () => number
 }
@@ -153,12 +155,14 @@ export function createDiffereEngine(
   let player: DiffereAudioPlayer | null = null
   let parts: Array<{ text: string | null }> = []
   let carry = ''
-  let inflight: number | null = null
+  let token = 0
+  /** Les tours jusqu'à ce numéro sont abandonnés : leurs textes ne sont plus lus. */
+  let droppedUpTo = 0
+  let openTurn: number | null = null
   let settledChain: Promise<void> = Promise.resolve()
   let transcriptions: Promise<void> = Promise.resolve()
-  let token = 0
-  let spokeAt: number | null = null
-  let costUsd = 0
+  let speech: Promise<void> = Promise.resolve()
+  let pendingSpeech = 0
   let resumeAt = 0
   let voice = options.voice
   let sentTurns = 0
@@ -171,13 +175,6 @@ export function createDiffereEngine(
 
   function heard(): string {
     return [carry, ...parts.map((part) => part.text ?? '')].filter(Boolean).join(' ').trim()
-  }
-
-  function resumeSpeech() {
-    if (inflight === null || !conversationId) return
-    inflight = null
-    void deps.cancel(conversationId).catch(() => undefined)
-    setPhase('listening')
   }
 
   function onSegment(pcm: Int16Array) {
@@ -216,77 +213,54 @@ export function createDiffereEngine(
     wait()
   }
 
-  async function send(text: string) {
-    const endedAt = deps.now() - (Number.isFinite(segmenter.silenceMs(deps.now())) ? segmenter.silenceMs(deps.now()) : 0)
-    parts = []
-    carry = text
-    if (!text) return
-    setPhase('thinking')
-    emit({ type: 'sent' })
-    sentTurns += 1
-    const mine = ++token
-    let release!: () => void
-    const previous = settledChain
-    settledChain = new Promise<void>((resolve) => { release = resolve })
-    inflight = mine
-    try {
-      await previous
-      const result = await deps.turn({ conversationId, scenario, text, person: options.person })
-      if (conversationId === null) emit({ type: 'conversation', projectId: result.projectId, conversationId: result.conversationId })
-      conversationId = result.conversationId
-      if (inflight !== mine) {
-        if (!result.cancelled) carry = ''
-        return
-      }
-      inflight = null
-      carry = ''
-      if (result.cancelled) {
-        setPhase('listening')
-        return
-      }
-      if (segmenter.speaking || parts.length > 0) {
-        setPhase('listening')
-        return
-      }
-      await say(result.text, endedAt)
-    } catch (error) {
-      if (inflight === mine) inflight = null
-      emit({ type: 'error', message: error instanceof Error ? error.message : 'réponse impossible' })
-      setPhase('listening')
-    } finally {
-      release()
-    }
+  /** Abandonne le tour en cours : sa voix se tait, ses textes restants ne seront pas lus. */
+  function dropTurn() {
+    droppedUpTo = token
+    player?.stop()
+    if (openTurn !== null && conversationId) void deps.cancel(conversationId).catch(() => undefined)
+    openTurn = null
+    setPhase('listening')
   }
 
-  async function say(reply: string, endedAt: number | null) {
-    const text = speakableText(reply)
-    if (!text) {
-      setPhase('listening')
+  function afterSpeech() {
+    if (phase === 'closed' || pendingSpeech > 0) return
+    if (openTurn !== null) {
+      setPhase('thinking')
       return
     }
+    if (phase === 'speaking') resumeAt = deps.now() + LISTEN_AGAIN_MS
+    if (phase !== 'listening') setPhase('listening')
+  }
+
+  function enqueueSay(raw: string, mine: number) {
+    const text = speakableText(raw)
+    if (!text) return
     emit({ type: 'assistant-text', text })
+    pendingSpeech += 1
+    speech = speech
+      .then(() => speakText(text, mine))
+      .catch((error: unknown) => emit({ type: 'error', message: `Voix : ${error instanceof Error ? error.message : 'échec'}` }))
+      .finally(() => {
+        pendingSpeech -= 1
+        afterSpeech()
+      })
+  }
+
+  async function speakText(text: string, mine: number) {
+    if (mine <= droppedUpTo || phase === 'closed') return
     setPhase('speaking')
-    segmenter.reset()
-    parts = []
+    if (!options.headset) {
+      segmenter.reset()
+      parts = []
+    }
     const chunks = spokenChunks(text)
     let next = chunks.length > 0 ? speakChunk(chunks[0]!) : null
     for (let i = 0; i < chunks.length && next; i++) {
       const spoken = await next
       next = i + 1 < chunks.length ? speakChunk(chunks[i + 1]!) : null
       next?.catch(() => undefined)
-      costUsd += spoken.usd
-      if (spoken.usd > 0) emit({ type: 'cost', usd: costUsd })
-      if (phase !== 'speaking') break
-      emit({ type: 'assistant-audio' })
-      if (i === 0 && endedAt !== null) {
-        spokeAt = deps.now()
-        emit({ type: 'turn', latencyMs: spokeAt - endedAt })
-      }
+      if (mine <= droppedUpTo || phase !== 'speaking') return
       await player?.play(spoken.audio)
-    }
-    if (phase === 'speaking') {
-      resumeAt = deps.now() + LISTEN_AGAIN_MS
-      setPhase('listening')
     }
   }
 
@@ -301,11 +275,68 @@ export function createDiffereEngine(
     }
   }
 
+  async function runTurn(text: string) {
+    const mine = ++token
+    openTurn = mine
+    let release!: () => void
+    const previous = settledChain
+    settledChain = new Promise<void>((resolve) => { release = resolve })
+    try {
+      await previous
+      await deps.turn({ conversationId, scenario, text, person: options.person }, (line) => {
+        if (line.type === 'conversation') {
+          if (conversationId === null) emit({ type: 'conversation', projectId: line.projectId, conversationId: line.conversationId })
+          conversationId = line.conversationId
+          return
+        }
+        if (mine <= droppedUpTo) return
+        if (line.type === 'say') {
+          // L'agent a commencé à répondre : une reprise de parole sera une nouvelle demande.
+          carry = ''
+          enqueueSay(line.text, mine)
+        } else if (line.type === 'action') {
+          emit({ type: 'action', tool: line.tool })
+        } else {
+          openTurn = null
+          if (!line.cancelled) carry = ''
+          if (line.error) emit({ type: 'error', message: line.error })
+          afterSpeech()
+        }
+      })
+    } catch (error) {
+      if (mine > droppedUpTo) {
+        openTurn = null
+        emit({ type: 'error', message: error instanceof Error ? error.message : 'réponse impossible' })
+        afterSpeech()
+      }
+    } finally {
+      if (openTurn === mine) openTurn = null
+      release()
+    }
+  }
+
+  async function send(text: string) {
+    parts = []
+    carry = text
+    if (!text) return
+    setPhase('thinking')
+    emit({ type: 'sent' })
+    sentTurns += 1
+    await runTurn(text)
+  }
+
   function onChunk(pcm: Int16Array) {
-    if (phase === 'speaking' || phase === 'closed' || deps.now() < resumeAt) return
+    if (phase === 'closed' || deps.now() < resumeAt) return
+    if (phase === 'speaking' && !options.headset) return
     segmenter.push(pcm, deps.now())
-    // Clément reprend la parole avant la réponse : la demande en cours repart, complétée par la suite.
-    if (phase === 'thinking' && segmenter.speechMs >= BARGE_IN_MS) resumeSpeech()
+    if (segmenter.speechMs >= BARGE_IN_MS) {
+      // Clément reprend la parole : avant la réponse, sa demande repart complétée ; pendant la voix, elle se tait.
+      if (phase === 'thinking' && openTurn !== null && conversationId) dropTurn()
+      else if (phase === 'speaking') {
+        carry = ''
+        dropTurn()
+      }
+    }
     check()
   }
 
@@ -315,42 +346,29 @@ export function createDiffereEngine(
       microphone = await deps.openMicrophone()
       stopCapture = await deps.capture(microphone, onChunk)
       emit({ type: 'ready' })
-      emit({ type: 'cost', usd: 0 })
       setPhase('thinking')
-      let release!: () => void
-      settledChain = new Promise<void>((resolve) => { release = resolve })
-      try {
-        const opening = await deps.turn({ conversationId: null, scenario, text: '', person: options.person })
-        conversationId = opening.conversationId
-        emit({ type: 'conversation', projectId: opening.projectId, conversationId })
-        if (parts.length > 0 || segmenter.speaking) setPhase('listening')
-        else await say(opening.text, null)
-      } catch (error) {
-        emit({ type: 'error', message: error instanceof Error ? error.message : 'agent injoignable' })
-        setPhase('listening')
-      } finally {
-        release()
-      }
+      await runTurn('')
+      if (phase === 'thinking' && openTurn === null && pendingSpeech === 0) setPhase('listening')
     },
     flush,
     interrupt() {
       if (phase !== 'speaking') return
-      player?.stop()
-      setPhase('listening')
+      carry = ''
+      dropTurn()
     },
     async stop() {
-      const wasThinking = phase === 'thinking' && inflight !== null
+      const wasOpen = openTurn !== null
       const pending = settledChain
       phase = 'closed'
       stopCapture?.()
       microphone?.getTracks().forEach((track) => track.stop())
       player?.close()
-      if (conversationId && wasThinking) {
+      if (conversationId && wasOpen) {
         await deps.cancel(conversationId).catch(() => undefined)
         await pending
       }
       if (conversationId && sentTurns > 0) {
-        await deps.turn({ conversationId, scenario, text: '', person: options.person, closing: true }).catch(() => undefined)
+        await deps.turn({ conversationId, scenario, text: '', person: options.person, closing: true }, () => undefined).catch(() => undefined)
       }
       emit({ type: 'closed' })
     },
