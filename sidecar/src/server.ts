@@ -3936,6 +3936,7 @@ export function createServer(deps: ServerDeps) {
           if (deps.runner.activity.isBusy(messageConversationId)) {
             throw new HttpError(409, "un tour est déjà en cours");
           }
+          deps.voiceDiffere?.written(messageConversationId);
           void deps.runner.runTurn(messageConversationId, message, images, attachments)
             .catch((error) => console.error("Échec du tour", error));
           return json({ delivery: "started" }, 202);

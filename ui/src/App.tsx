@@ -52,7 +52,8 @@ import { ProjectSettingsDialog } from './ProjectSettingsDialog'
 import { branchOfWorktree } from './conversationBranch'
 import { ConversationHeader } from './ConversationHeader'
 import { Jarvis } from './Jarvis'
-import { VoicePanel } from './VoicePanel'
+import { VoiceCallPill } from './VoiceCallPill'
+import { isCalledAgent } from './voiceCall'
 import { isVoiceConversation } from './voiceDefaults'
 import type { JarvisActionContext } from './jarvisActions'
 import { LevelCard } from './LevelCard'
@@ -195,7 +196,6 @@ function App() {
   }
   const viewedConversations = useViewedConversations()
   const [jarvisOpen, setJarvisOpen] = useState(false)
-  const [voiceOpen, setVoiceOpen] = useState(false)
   const [jarvisHighlight, setJarvisHighlight] = useState<{ conversationId: string; eventIds: number[] } | null>(null)
   const [projectSurface, setProjectSurface] = useState<{
     section: ProjectSection
@@ -314,15 +314,6 @@ function App() {
     }
     window.addEventListener('keydown', handleNavigationShortcut)
     return () => window.removeEventListener('keydown', handleNavigationShortcut)
-  }, [])
-
-  useEffect(() => {
-    function handleOpenVoice() {
-      track('voice.open')
-      setVoiceOpen(true)
-    }
-    window.addEventListener('pupitre:open-voice', handleOpenVoice)
-    return () => window.removeEventListener('pupitre:open-voice', handleOpenVoice)
   }, [])
 
   useEffect(() => {
@@ -451,12 +442,16 @@ function App() {
   selectedConversationIdRef.current = selectedConversationId
   const openFleetConversationRef = useRef(handleRoutineConversationSelect)
   openFleetConversationRef.current = handleRoutineConversationSelect
+  const openConversationFromVoice = useStableHandler((projectId: string, conversationId: string) => {
+    void handleRoutineConversationSelect(projectId, conversationId)
+  })
 
   function handleFleetSettled(item: FleetHistoryItem) {
     const failed = item.outcome === 'error'
     const cancelled = item.outcome === 'cancelled'
     const inFront = document.hasFocus() && item.conversationId === selectedConversationIdRef.current
-    if ((inFront || isVoiceConversation(item.conversationId)) && !failed) return
+    const spoken = isVoiceConversation(item.conversationId) || isCalledAgent(item.conversationId)
+    if ((inFront || spoken) && !failed) return
     const noun = item.kind === 'routine' ? 'Routine' : 'Tour'
     const feminine = item.kind === 'routine' ? 'e' : ''
     pushToast({
@@ -1148,6 +1143,9 @@ function App() {
         onRestart={restartApp}
         destinations={destinations}
         workspaceView={railView}
+        call={<VoiceCallPill
+          shownConversationId={workspaceView === 'conversations' && projectSurface?.layout !== 'full' ? selectedConversation?.id ?? null : null}
+        />}
         island={<FleetIsland
           items={fleet.items}
           unread={attention.items}
@@ -1292,6 +1290,7 @@ function App() {
               project={selectedProject}
               quotas={quotas.snapshot}
               onConversationCreated={handleConversationCreated}
+              onOpenConversation={openConversationFromVoice}
               focusEventId={focusEventId}
               highlightEventIds={jarvisHighlight !== null && jarvisHighlight.conversationId === selectedConversation?.id ? jarvisHighlight.eventIds : null}
               onClearHighlight={() => setJarvisHighlight(null)}
@@ -1381,11 +1380,6 @@ function App() {
         projectId={selectedProject?.id ?? null}
         conversationId={selectedConversation?.id ?? null}
         context={jarvisContext}
-      />
-      <VoicePanel
-        open={voiceOpen}
-        onOpenChange={setVoiceOpen}
-        onOpenConversation={(projectId, conversationId) => void handleRoutineConversationSelect(projectId, conversationId)}
       />
       <CommandPalette
         open={paletteOpen}

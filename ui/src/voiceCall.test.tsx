@@ -1,0 +1,186 @@
+import { afterEach, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import { createElement } from 'react'
+
+if (typeof document === 'undefined') GlobalRegistrator.register()
+
+const { act, cleanup, fireEvent, render, screen } = await import('@testing-library/react')
+const { closeVoiceSetup, hangUp, isCalledAgent, openVoiceSetup } = await import('./voiceCall')
+const { VoiceCallBar } = await import('./VoiceCallBar')
+const { VoiceCallPill } = await import('./VoiceCallPill')
+const { VoiceSetup } = await import('./VoiceSetup')
+const { VoiceAgentCards } = await import('./VoiceAgentCards')
+const { createVoiceAgentFeed } = await import('./voiceAgentFeed')
+type VoiceEngineEvent = import('./voiceEngines').VoiceEngineEvent
+type VoiceAgent = import('./api').VoiceAgent
+
+afterEach(async () => {
+  await act(async () => {
+    await hangUp()
+    await closeVoiceSetup()
+  })
+  cleanup()
+  localStorage.clear()
+})
+
+function fakeDeps(startError: Error | null = null) {
+  const said: string[] = []
+  let emit: (event: VoiceEngineEvent) => void = () => undefined
+  return {
+    said,
+    emit: (event: VoiceEngineEvent) => act(() => emit(event)),
+    deps: {
+      createEngine: (onEvent: (event: VoiceEngineEvent) => void) => {
+        emit = onEvent
+        return {
+          async start() {
+            if (startError) throw startError
+            onEvent({ type: 'ready' })
+            onEvent({ type: 'conversation', projectId: 'maison', conversationId: 'conv-1' })
+            onEvent({ type: 'phase', phase: 'listening' })
+          },
+          async stop() { onEvent({ type: 'closed' }) },
+          flush() {},
+          interrupt() {},
+          say(text: string) { said.push(text) },
+          configure() {},
+        }
+      },
+    },
+  }
+}
+
+async function call(fake: ReturnType<typeof fakeDeps>, opened: string[] = []) {
+  render(createElement(VoiceSetup, { deps: fake.deps, onOpenConversation: (project: string, id: string) => { opened.push(`${project}/${id}`) } }))
+  act(() => openVoiceSetup())
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Démarrer' })) })
+}
+
+test('le micro demande confirmation en une ligne, sans choix de sujet', () => {
+  render(createElement(VoiceSetup, { onOpenConversation: () => undefined }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+
+  act(() => openVoiceSetup())
+
+  expect(screen.getByText('Démarrer un appel vocal ?')).toBeTruthy()
+  expect(screen.queryByRole('combobox')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Voix' }))
+  expect(screen.getAllByRole('combobox')).toHaveLength(2)
+})
+
+test('démarrer ouvre la conversation et ferme la confirmation', async () => {
+  const opened: string[] = []
+  await call(fakeDeps(), opened)
+
+  expect(opened).toEqual(['maison/conv-1'])
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test('un micro refusé garde la confirmation ouverte avec la raison', async () => {
+  await call(fakeDeps(new Error('Permission refusée')))
+
+  expect(screen.getByRole('alert').textContent).toBe('Permission refusée')
+  expect((screen.getByRole('button', { name: 'Démarrer' }) as HTMLButtonElement).disabled).toBe(false)
+})
+
+test('la barre suit l’appel : écoute, voix entendue, micro muet, réflexion', async () => {
+  const fake = fakeDeps()
+  await call(fake)
+  render(createElement(VoiceCallBar))
+
+  expect(screen.getByRole('status').textContent).toBe('Parlez, je vous écoute')
+  expect(screen.queryByRole('button', { name: 'Envoyer' })).toBeNull()
+  fake.emit({ type: 'microphone', silent: false, hearing: true, level: 3 })
+  expect(screen.getByRole('status').textContent).toBe('Je vous entends')
+  fake.emit({ type: 'microphone', silent: true, hearing: false, level: 0 })
+  expect(screen.getByRole('alert').textContent).toContain('aucun son')
+  fake.emit({ type: 'microphone', silent: false, hearing: false, level: 0 })
+  fake.emit({ type: 'user-text', text: ' Alien, huit sur dix' })
+  expect(screen.getByText('Alien, huit sur dix')).toBeTruthy()
+  fake.emit({ type: 'sent' })
+  fake.emit({ type: 'phase', phase: 'thinking' })
+  expect(screen.getByRole('status').textContent).toBe('L’agent réfléchit…')
+  fake.emit({ type: 'phase', phase: 'speaking' })
+  expect(screen.getByRole('button', { name: 'Couper la voix' })).toBeTruthy()
+})
+
+test('on peut écrire pendant l’appel', async () => {
+  const fake = fakeDeps()
+  await call(fake)
+  render(createElement(VoiceCallBar))
+
+  fireEvent.click(screen.getByRole('button', { name: 'Écrire' }))
+  fireEvent.change(screen.getByLabelText('Écrire pendant l’appel'), { target: { value: 'Lance un agent' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Envoyer' }))
+
+  expect(fake.said).toEqual(['Lance un agent'])
+  expect(screen.queryByLabelText('Écrire pendant l’appel')).toBeNull()
+})
+
+test('la pastille n’apparaît qu’ailleurs, ramène à l’appel et raccroche', async () => {
+  const opened: string[] = []
+  await call(fakeDeps(), opened)
+  const { rerender } = render(createElement(VoiceCallPill, { shownConversationId: 'conv-1' }))
+  expect(screen.queryByText('Appel en cours')).toBeNull()
+
+  rerender(createElement(VoiceCallPill, { shownConversationId: 'autre' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Revenir' }))
+  expect(opened).toEqual(['maison/conv-1', 'maison/conv-1'])
+
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Raccrocher' })) })
+  expect(screen.queryByText('Appel en cours')).toBeNull()
+})
+
+test('le micro cliqué pendant un appel ramène à l’appel', async () => {
+  const opened: string[] = []
+  await call(fakeDeps(), opened)
+
+  act(() => openVoiceSetup())
+
+  expect(opened).toEqual(['maison/conv-1', 'maison/conv-1'])
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test('les agents lancés par la voix ne notifient pas pendant l’appel, puis de nouveau après', async () => {
+  const fake = fakeDeps()
+  await call(fake)
+  fake.emit({ type: 'agents', conversationIds: ['a1'] })
+  expect(isCalledAgent('a1')).toBe(true)
+  expect(isCalledAgent('a2')).toBe(false)
+
+  await act(async () => { await hangUp() })
+
+  expect(isCalledAgent('a1')).toBe(false)
+})
+
+const agent: VoiceAgent = { conversationId: 'a1', projectId: 'affilae', projectName: 'affilae-mono', title: 'Export CSV', state: 'running', tool: 'Bash', answer: null, news: null }
+
+test('chaque agent lancé a sa carte, qui ouvre sa vraie conversation', async () => {
+  const opened: string[] = []
+  render(createElement(VoiceAgentCards, {
+    callId: 'conv-1',
+    onOpen: (project: string, id: string) => { opened.push(`${project}/${id}`) },
+    load: async () => [agent, { ...agent, conversationId: 'a2', title: 'Titre', state: 'question', answer: 'Quel `format` ?\n\n*TODO*\n1. Choisir' }],
+  }))
+  await act(async () => { await Promise.resolve() })
+
+  expect(screen.getByText('Export CSV')).toBeTruthy()
+  expect(screen.getByText('L’agent lance une commande…')).toBeTruthy()
+  expect(screen.getByText('Attend une réponse')).toBeTruthy()
+  expect(screen.getByText('Quel format ?')).toBeTruthy()
+  fireEvent.click(screen.getAllByRole('button', { name: 'Ouvrir' })[1]!)
+  expect(opened).toEqual(['affilae/a2'])
+})
+
+test('sans agent, aucune carte, et le suivi s’arrête quand la conversation se ferme', async () => {
+  let loads = 0
+  const feed = createVoiceAgentFeed('conv-1', () => false, async () => {
+    loads += 1
+    return []
+  })
+  const stop = feed.subscribe(() => undefined)
+  await Promise.resolve()
+  stop()
+  expect(loads).toBe(1)
+  expect(feed.snapshot()).toEqual([])
+})

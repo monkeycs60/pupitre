@@ -1,25 +1,25 @@
-import { cancelConversation, speakVoice, transcribeVoice, voiceTurn, type VoiceSpeechVoice } from './api'
+import { cancelConversation, listVoiceAgents, speakVoice, transcribeVoice, voiceTurn, type VoiceAgent, type VoiceSpeechVoice } from './api'
 import { startPcm16Capture } from './voicePcm'
 import { HighPass, isDigitalSilence, levelSteps, RATE, Segmenter, wavOf } from './voiceSegmenter'
-import type { VoiceEngine, VoiceEngineEvent, VoiceScenarioId } from './voiceEngines'
+import type { VoiceEngine, VoiceEngineEvent } from './voiceEngines'
 
 export interface DiffereOptions {
   voice: VoiceSpeechVoice
   /** null : seul le mot de fin ou le bouton envoie la réplique. */
   silenceMs: number | null
   codeWord: string
-  /** Fiche de la personne, pour le scénario portrait. */
-  person: string | null
   /** Casque sur les oreilles : le micro reste ouvert pendant que la voix parle, et parler la coupe. */
   headset: boolean
 }
 
-export const DIFFERE_DEFAULTS: DiffereOptions = { voice: 'phonon', silenceMs: 2000, codeWord: 'à toi', person: null, headset: false }
+export const DIFFERE_DEFAULTS: DiffereOptions = { voice: 'phonon', silenceMs: 2000, codeWord: 'à toi', headset: false }
 
 const BARGE_IN_MS = 600
 const LISTEN_AGAIN_MS = 300
 const MUTED_AFTER_MS = 2000
 const MICROPHONE_WATCH_MS = 500
+const NEWS_WATCH_MS = 2500
+const NEWS_ATTEMPTS = 2
 const MIN_SPOKEN_CHUNK = 60
 const FIRST_CHUNK_MAX = 70
 const FIRST_CHUNK_MIN = 20
@@ -83,6 +83,7 @@ export interface DiffereDeps {
   capture: (stream: MediaStream, onChunk: (pcm: Int16Array) => void) => Promise<() => void>
   transcribe: (wav: Blob) => Promise<{ text: string }>
   turn: typeof voiceTurn
+  agents: (callId: string) => Promise<VoiceAgent[]>
   cancel: (conversationId: string) => Promise<void>
   speak: (text: string, voice: VoiceSpeechVoice) => Promise<{ audio: string }>
   player: () => DiffereAudioPlayer
@@ -134,6 +135,7 @@ const defaultDeps: DiffereDeps = {
   capture: (stream, onChunk) => startPcm16Capture(stream, RATE, (buffer) => onChunk(new Int16Array(buffer))),
   transcribe: transcribeVoice,
   turn: voiceTurn,
+  agents: listVoiceAgents,
   cancel: cancelConversation,
   speak: speakVoice,
   player: () => new WebAudioPlayer(),
@@ -145,11 +147,11 @@ export type DiffereEvent = VoiceEngineEvent
 type Phase = 'opening' | 'listening' | 'thinking' | 'speaking' | 'closed'
 
 export function createDiffereEngine(
-  scenario: VoiceScenarioId,
-  options: DiffereOptions,
+  initialOptions: DiffereOptions,
   emit: (event: DiffereEvent) => void,
   deps: DiffereDeps = defaultDeps,
 ): VoiceEngine {
+  let options = initialOptions
   let phase: Phase = 'opening'
   let conversationId: string | null = null
   let microphone: MediaStream | null = null
@@ -168,6 +170,9 @@ export function createDiffereEngine(
   let resumeAt = 0
   let voice = options.voice
   let sentTurns = 0
+  let newsCheckedAt = 0
+  let newsPending = false
+  const newsAttempts = new Map<string, number>()
   const segmenter = new Segmenter({ segment: onSegment })
   const highPass = new HighPass()
   let lastSoundAt = 0
@@ -288,7 +293,7 @@ export function createDiffereEngine(
     }
   }
 
-  async function runTurn(text: string) {
+  async function runTurn(text: string, news?: string) {
     const mine = ++token
     openTurn = mine
     let release!: () => void
@@ -296,7 +301,7 @@ export function createDiffereEngine(
     settledChain = new Promise<void>((resolve) => { release = resolve })
     try {
       await previous
-      await deps.turn({ conversationId, scenario, text, person: options.person }, (line) => {
+      await deps.turn({ conversationId, text, ...(news ? { news } : {}) }, (line) => {
         if (line.type === 'conversation') {
           if (conversationId === null) emit({ type: 'conversation', projectId: line.projectId, conversationId: line.conversationId })
           conversationId = line.conversationId
@@ -338,10 +343,47 @@ export function createDiffereEngine(
     await runTurn(text)
   }
 
+  function say(text: string) {
+    const typed = text.trim()
+    if (!typed || phase === 'closed' || conversationId === null) return
+    const before = phase === 'speaking' ? '' : heard()
+    if (phase !== 'listening') dropTurn()
+    segmenter.reset()
+    emit({ type: 'user-text', text: ` ${typed}` })
+    void send([before, typed].filter(Boolean).join(' '))
+  }
+
+  function free(): boolean {
+    return phase === 'listening' && openTurn === null && pendingSpeech === 0 && !segmenter.speaking && parts.length === 0 && carry === ''
+  }
+
+  async function checkNews() {
+    if (conversationId === null || newsPending || deps.now() - newsCheckedAt < NEWS_WATCH_MS) return
+    newsPending = true
+    try {
+      const agents = await deps.agents(conversationId)
+      if (agents.length > 0) emit({ type: 'agents', conversationIds: agents.map((agent) => agent.conversationId) })
+      if (!free()) return
+      const attemptsOf = (agent: VoiceAgent) => newsAttempts.get(`${agent.conversationId} ${agent.news}`) ?? 0
+      const agent = agents.find((candidate) => candidate.news !== null && attemptsOf(candidate) < NEWS_ATTEMPTS)
+      if (!agent) return
+      newsAttempts.set(`${agent.conversationId} ${agent.news}`, attemptsOf(agent) + 1)
+      setPhase('thinking')
+      emit({ type: 'news', title: agent.title })
+      await runTurn('', agent.conversationId)
+    } catch {
+      return
+    } finally {
+      newsPending = false
+      newsCheckedAt = deps.now()
+    }
+  }
+
   function onChunk(raw: Int16Array) {
     if (phase === 'closed') return
     if (!isDigitalSilence(raw)) lastSoundAt = deps.now()
     const pcm = highPass.process(raw)
+    void checkNews()
     if (deps.now() < resumeAt || (phase === 'speaking' && !options.headset)) {
       showMicrophone(0)
       return
@@ -372,6 +414,11 @@ export function createDiffereEngine(
       if (phase === 'thinking' && openTurn === null && pendingSpeech === 0) setPhase('listening')
     },
     flush,
+    say,
+    configure(next) {
+      if (next.voice !== options.voice) voice = next.voice
+      options = next
+    },
     interrupt() {
       if (phase !== 'speaking') return
       carry = ''
@@ -390,7 +437,7 @@ export function createDiffereEngine(
         await pending
       }
       if (conversationId && sentTurns > 0) {
-        await deps.turn({ conversationId, scenario, text: '', person: options.person, closing: true }, () => undefined).catch(() => undefined)
+        await deps.turn({ conversationId, text: '', closing: true }, () => undefined).catch(() => undefined)
       }
       emit({ type: 'closed' })
     },

@@ -1,3 +1,4 @@
+import { openVoiceSetup } from './voiceCall'
 import { Icon } from './Icon'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { track } from './analytics'
@@ -888,7 +889,7 @@ export function Composer({
             <button
               type="button"
               className="composer-icon-button"
-              onClick={() => window.dispatchEvent(new CustomEvent('pupitre:open-voice'))}
+              onClick={openVoiceSetup}
               title="Conversation vocale avec l’agent de la Maison"
               aria-label="Conversation vocale"
             >

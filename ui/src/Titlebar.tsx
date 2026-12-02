@@ -29,6 +29,7 @@ interface TitlebarProps {
   workspaceView?: WorkspaceView
   /** Exécutions en cours et réponses à lire, au centre de la barre. */
   island?: ReactNode
+  call?: ReactNode
   navigationOpen?: boolean
   onNavigationToggle?: () => void
   /** Réponses à lire : sur mobile, l'îlot central est masqué et le bouton de
@@ -54,6 +55,7 @@ export function Titlebar({
   destinations = [],
   workspaceView,
   island,
+  call,
   navigationOpen = false,
   onNavigationToggle,
   navigationBadge = 0,
@@ -88,6 +90,7 @@ export function Titlebar({
         {visibleCrumbs.map((crumb, index) => (
           <span className="titlebar-crumb" key={`${index}-${crumb}`} {...drag}>{crumb}</span>
         ))}
+        {call}
       </div>
 
       <div className="titlebar-center" {...drag}>{island}</div>

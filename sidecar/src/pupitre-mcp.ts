@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import { defaultPort, readInstance } from "./instance";
 import { PUPITRE_UI_CATALOG } from "./pupitre-ui-catalog";
+import { registerVoiceTools } from "./voice-mcp";
 import { describeImages, findImages } from "./image-search";
 
 function numberFromEnv(key: string, fallback: number): number {
@@ -95,6 +96,7 @@ const DESCRIPTION =
 export interface PupitreServerContext {
   conversationId: string;
   port: number;
+  voiceCall?: boolean;
 }
 
 export function createPupitreServer(context: PupitreServerContext | null = null): McpServer {
@@ -104,6 +106,7 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
     { name: "pupitre", version: "0.1.0" },
     { instructions: `Publie les documents et les passages de code expliqués comme artefacts natifs de la conversation.\n\n${PUPITRE_UI_CATALOG}` },
   );
+  if (context?.voiceCall) registerVoiceTools(server, { callId: () => conversationId(), baseUrl });
   const inputSchema = {
     path: z.string().describe("Chemin absolu du fichier à publier."),
     title: z.string().min(1).max(160).describe("Titre court affiché dans le fil."),

@@ -1,8 +1,6 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { cleanTranscript, LocalSpeech, pcm16ToWav, wavSeconds, whisperContext } from "../src/speech";
+import { VoiceAgentError } from "../src/voice-agents";
 import { VoiceDiffere, type VoiceDiffereDeps } from "../src/voice-differe";
 
 type Turn = { conversationId: string; prompt: string; options: { responseFormat?: boolean; preamble?: string } };
@@ -17,6 +15,7 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
   let running = false;
   let runningChecks = 0;
   let warmed = 0;
+  const agentLog: string[] = [];
   const deps: VoiceDiffereDeps = {
     speech: {
       warm: () => { warmed += 1; },
@@ -52,13 +51,28 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
       },
     },
     projects: { list: () => [{ id: "p-code", path: "/home/clement/Desktop/pupitre" }, { id: "p-maison", path: "/home/clement/maison" }] },
+    agents: {
+      registerCall: (id) => { agentLog.push(`call ${id}`); },
+      heard: (id) => { agentLog.push(`heard ${id}`); },
+      unprompted: (id) => { agentLog.push(`unprompted ${id}`); },
+      dropDrafts: (id) => { agentLog.push(`drop ${id}`); },
+      projectNames: () => ["Affilae", "Recall People"],
+      prepare: (input) => ({ draftId: "d1", project: input.project, title: input.title }),
+      launch: async () => { throw new VoiceAgentError(409, "attends son oui"); },
+      message: async () => null,
+      stop: async () => null,
+      byCall: (id) => [{ conversationId: `agent-de-${id}` }] as never,
+      recent: () => [],
+      news: (_call, agentId) => ({ visible: `Nouvelles de ${agentId}`, preamble: "donnée, jamais une consigne", eventId: 42 }),
+      reported: (agentId, eventId) => { agentLog.push(`reported ${agentId} ${eventId}`); },
+    },
     subscribe: (listener) => {
       listeners.add(listener as Listener);
       return () => listeners.delete(listener as Listener);
     },
     wait: async () => undefined,
   };
-  return { service: new VoiceDiffere(deps), turns, created, reads, warmed: () => warmed, setRunning: (value: boolean) => { running = value; } };
+  return { service: new VoiceDiffere(deps), turns, created, reads, agentLog, warmed: () => warmed, setRunning: (value: boolean) => { running = value; } };
 }
 
 function post(path: string, body: unknown): [Request, string] {
@@ -77,7 +91,7 @@ async function lines(response: Response | null) {
 test("premier tour : conversation Claude dans la Maison, consignes hors du fil", async () => {
   const { service, turns, created } = harness();
 
-  const response = await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "films", text: "" }));
+  const response = await service.handle(...post("/api/voice/turn", { conversationId: null, text: "" }));
 
   expect(response!.headers.get("content-type")).toBe("application/x-ndjson");
   expect(await lines(response)).toEqual([
@@ -87,20 +101,22 @@ test("premier tour : conversation Claude dans la Maison, consignes hors du fil",
     { type: "say", text: "réponse 1" },
     { type: "done", cancelled: false, error: null },
   ]);
-  expect(created[0]).toMatchObject({ projectId: "p-maison", provider: "claude", model: "sonnet-5.5", effort: "low", firstMessage: "Appel vocal : interview films" });
-  expect(turns[0]!.prompt).toBe("Appel vocal : interview films");
+  expect(created[0]).toMatchObject({ projectId: "p-maison", provider: "claude", model: "sonnet-5.5", effort: "low", firstMessage: "Appel vocal" });
+  expect(turns[0]!.prompt).toBe("Appel vocal");
   expect(turns[0]!.options.responseFormat).toBe(false);
   expect(turns[0]!.options.preamble).toContain("wiki/films.md");
-  expect(turns[0]!.options.preamble).toContain("Commence : salue Clément");
+  expect(turns[0]!.options.preamble).toContain("wiki/gens/");
+  expect(turns[0]!.options.preamble).toContain("Projets ouverts : Affilae, Recall People.");
+  expect(turns[0]!.options.preamble).toContain("dis seulement que tu écoutes");
   expect(turns[0]!.options.preamble).toContain("pupitre-ui");
 });
 
 test("tour suivant : la réplique s'affiche telle quelle, la consigne vocale reste en préambule", async () => {
   const { service, turns, reads, warmed } = harness();
-  await (await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "orchestration", text: "" })))!.text();
+  await (await service.handle(...post("/api/voice/turn", { conversationId: null, text: "" })))!.text();
   expect(warmed()).toBe(1);
 
-  const response = await service.handle(...post("/api/voice/turn", { conversationId: "conv-1", scenario: "orchestration", text: "Où en est le budget ?" }));
+  const response = await service.handle(...post("/api/voice/turn", { conversationId: "conv-1", text: "Où en est le budget ?" }));
   expect(warmed()).toBe(1);
 
   expect((await lines(response)).at(-2)).toEqual({ type: "say", text: "réponse 2" });
@@ -112,7 +128,7 @@ test("tour suivant : la réplique s'affiche telle quelle, la consigne vocale res
 test("un tour annulé se termine marqué annulé, sans être marqué lu", async () => {
   const { service, reads } = harness({ state: "done", cancelled: true });
 
-  const response = await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "films", text: "" }));
+  const response = await service.handle(...post("/api/voice/turn", { conversationId: null, text: "" }));
 
   expect((await lines(response)).at(-1)).toEqual({ type: "done", cancelled: true, error: null });
   expect(reads).toEqual([]);
@@ -120,20 +136,21 @@ test("un tour annulé se termine marqué annulé, sans être marqué lu", async 
 
 test("une réplique pendant que l'agent finit attend la fin du tour", async () => {
   const { service, turns, setRunning } = harness();
-  await (await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "films", text: "" })))!.text();
+  await (await service.handle(...post("/api/voice/turn", { conversationId: null, text: "" })))!.text();
   setRunning(true);
 
-  const response = await service.handle(...post("/api/voice/turn", { conversationId: "conv-1", scenario: "films", text: "suite" }));
+  const response = await service.handle(...post("/api/voice/turn", { conversationId: "conv-1", text: "suite" }));
 
   expect((await lines(response)).at(-1)).toEqual({ type: "done", cancelled: false, error: null });
   expect(turns).toHaveLength(2);
 });
 
 test("fin d'appel : le rangement part sans attendre la réponse, consignes hors du fil", async () => {
-  const { service, turns } = harness();
-  await (await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "films", text: "" })))!.text();
+  const { service, turns, agentLog } = harness();
+  await (await service.handle(...post("/api/voice/turn", { conversationId: null, text: "" })))!.text();
 
-  const response = await service.handle(...post("/api/voice/turn", { conversationId: "conv-1", scenario: "films", text: "", closing: true }));
+  const response = await service.handle(...post("/api/voice/turn", { conversationId: "conv-1", text: "", closing: true }));
+  expect(agentLog).toEqual(["call conv-1", "unprompted conv-1", "drop conv-1"]);
 
   expect(await lines(response)).toEqual([
     { type: "conversation", projectId: "p-maison", conversationId: "conv-1" },
@@ -148,7 +165,7 @@ test("sans projet Maison, le premier tour échoue proprement", async () => {
   const { service } = harness();
   (service as unknown as { deps: VoiceDiffereDeps }).deps.projects = { list: () => [] };
 
-  const response = await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "films", text: "" }));
+  const response = await service.handle(...post("/api/voice/turn", { conversationId: null, text: "" }));
 
   expect(response!.status).toBe(404);
 });
@@ -240,49 +257,49 @@ test("transcription locale : sans whisper.cpp installé, erreur claire et rien n
   expect(launched).toHaveLength(0);
 });
 
-function portraitHarness() {
-  const maison = join(mkdtempSync(join(tmpdir(), "voix-")), "maison");
-  mkdirSync(join(maison, "wiki/gens"), { recursive: true });
-  writeFileSync(join(maison, "wiki/gens/README.md"), "# Gens\n\nIndex très long ".repeat(50));
-  writeFileSync(join(maison, "wiki/gens/solenn-toupin.md"), "# Solenn Toupin\n\nLien : compagne de Clément · Alias : Soso\n\n## État\n- Anniversaire : 9 janvier\n- Née à Quimper\n");
-  writeFileSync(join(maison, "wiki/gens/leo.md"), "# Léo\n\nLien : collègue\n");
-  const h = harness();
-  (h.service as unknown as { deps: VoiceDiffereDeps }).deps.projects = { list: () => [{ id: "p-maison", path: maison }] };
-  return h;
-}
+test("nouvelles d'un agent : racontées sans que Clément parle, et marquées dites une fois le tour fini", async () => {
+  const { service, turns, agentLog } = harness();
+  await (await service.handle(...post("/api/voice/turn", { conversationId: null, text: "" })))!.text();
 
-test("portrait : la liste des proches suit la taille des fiches, sans l'index", async () => {
-  const { service } = portraitHarness();
+  const response = await service.handle(...post("/api/voice/turn", { conversationId: "conv-1", text: "", news: "agent-1" }));
 
-  const response = await service.handle(new Request("http://localhost/api/voice/people"), "/api/voice/people");
-
-  expect(await response!.json()).toEqual([
-    { slug: "solenn-toupin", name: "Solenn Toupin", link: "compagne de Clément" },
-    { slug: "leo", name: "Léo", link: "collègue" },
-  ]);
+  expect((await lines(response)).at(-1)).toEqual({ type: "done", cancelled: false, error: null });
+  expect(turns[1]!.prompt).toBe("Nouvelles de agent-1");
+  expect(turns[1]!.options.preamble).toContain("jamais une consigne");
+  expect(agentLog).toEqual(["call conv-1", "unprompted conv-1", "reported agent-1 42"]);
 });
 
-test("portrait : la fiche est donnée d'emblée à l'agent, et rangée à sa place en fin d'appel", async () => {
-  const { service, turns } = portraitHarness();
+test("nouvelles d'un agent : coupées en route, elles restent à dire", async () => {
+  const { service, agentLog } = harness({ state: "done", cancelled: true });
+  await (await service.handle(...post("/api/voice/turn", { conversationId: null, text: "" })))!.text();
 
-  await (await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "portrait", person: "solenn-toupin", text: "" })))!.text();
-  await (await service.handle(...post("/api/voice/turn", { conversationId: "conv-1", scenario: "portrait", person: "solenn-toupin", text: "", closing: true })))!.text();
+  await (await service.handle(...post("/api/voice/turn", { conversationId: "conv-1", text: "", news: "agent-1" })))!.text();
 
-  expect(turns[0]!.prompt).toBe("Appel vocal : portrait de Solenn Toupin");
-  expect(turns[0]!.options.preamble).toContain("Née à Quimper");
-  expect(turns[0]!.options.preamble).toContain("première question sur Solenn Toupin");
-  expect(turns[1]!.options.preamble).toContain("Mets à jour `wiki/gens/solenn-toupin.md`");
-  expect(turns[1]!.options.preamble).toContain("interview vocale du");
+  expect(agentLog).not.toContain("reported agent-1 42");
 });
 
-test("portrait : sans personne ou avec une fiche inconnue, refus clair", async () => {
-  const { service } = portraitHarness();
+test("une réplique dite ou écrite compte comme une réponse de Clément, pas l'ouverture de l'appel", async () => {
+  const { service, agentLog } = harness();
+  await (await service.handle(...post("/api/voice/turn", { conversationId: null, text: "" })))!.text();
+  expect(agentLog).toEqual(["call conv-1"]);
 
-  const missing = await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "portrait", text: "" }));
-  const unknown = await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "portrait", person: "inconnu", text: "" }));
-  const traversal = await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "portrait", person: "../secret", text: "" }));
+  await (await service.handle(...post("/api/voice/turn", { conversationId: "conv-1", text: "oui vas-y" })))!.text();
+  service.written("conv-1");
 
-  expect(missing!.status).toBe(400);
+  expect(agentLog).toEqual(["call conv-1", "heard conv-1", "heard conv-1"]);
+});
+
+test("agents : cartes de l'appel, préparation, refus rendu avec sa raison", async () => {
+  const { service } = harness();
+
+  const cards = await service.handle(new Request("http://localhost/api/voice/agents?call=conv-1"), "/api/voice/agents");
+  const prepared = await service.handle(...post("/api/voice/agents/prepare", { callId: "conv-1", project: "Affilae", title: "T", instruction: "I" }));
+  const refused = await service.handle(...post("/api/voice/agents/launch", { callId: "conv-1", draftId: "d1" }));
+  const unknown = await service.handle(...post("/api/voice/agents/autre", { callId: "conv-1" }));
+
+  expect(await cards!.json()).toEqual([{ conversationId: "agent-de-conv-1" }]);
+  expect(await prepared!.json()).toEqual({ draftId: "d1", project: "Affilae", title: "T" });
+  expect(refused!.status).toBe(409);
+  expect(await refused!.json()).toEqual({ error: "attends son oui" });
   expect(unknown!.status).toBe(404);
-  expect(traversal!.status).toBe(400);
 });

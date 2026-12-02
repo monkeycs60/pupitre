@@ -362,13 +362,15 @@ export class McpHub {
   private readonly token = randomUUID();
   private readonly upstreams = new Map<string, Upstream>();
   private port: (() => number) | null = null;
+  private isVoiceCall: (conversationId: string) => boolean = () => false;
 
   constructor(
     private readonly options: { idleMs?: number; home?: string } = {},
   ) {}
 
-  attach(port: () => number): void {
+  attach(port: () => number, isVoiceCall: (conversationId: string) => boolean = () => false): void {
     this.port = port;
+    this.isVoiceCall = isVoiceCall;
   }
 
   private get enabled(): boolean {
@@ -442,7 +444,7 @@ export class McpHub {
   }
 
   private async handlePupitre(request: Request, conversationId: string, port: number): Promise<Response> {
-    const server = createPupitreServer({ conversationId, port });
+    const server = createPupitreServer({ conversationId, port, voiceCall: this.isVoiceCall(conversationId) });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     try {

@@ -1,0 +1,91 @@
+import { useState, type FormEvent } from 'react'
+import { Icon } from './Icon'
+import { flushVoice, hangUp, interruptVoice, sayInCall, useVoiceCall } from './voiceCall'
+import type { DiffereOptions } from './voiceDiffere'
+import { VoiceLevel } from './VoiceLevel'
+import { VoiceSettings } from './VoiceSettings'
+import type { VoiceState } from './voiceSession'
+
+function statusLabel(state: VoiceState): string {
+  if (state.status === 'connecting') return 'Démarrage…'
+  if (state.status === 'closing') return 'Fin de l’appel…'
+  if (state.phase === 'speaking') return 'La voix parle'
+  if (state.phase === 'listening' || state.phase === null) {
+    if (state.microphone.silent) return 'Aucun son du micro'
+    return state.microphone.hearing ? 'Je vous entends' : 'Parlez, je vous écoute'
+  }
+  if (state.activity) return `L’agent ${state.activity}…`
+  return state.lines.some((line) => line.sent) ? 'L’agent réfléchit…' : 'L’agent prépare l’appel…'
+}
+
+function sendHint(options: DiffereOptions): string {
+  const word = options.codeWord.trim()
+  if (options.silenceMs !== null) return `Votre phrase part toute seule après ${options.silenceMs / 1000} s de silence.`
+  return word ? `Terminez par « ${word} » pour envoyer votre phrase.` : 'Cliquez sur Envoyer quand vous avez fini.'
+}
+
+export function VoiceCallBar() {
+  const state = useVoiceCall((call) => call.state)
+  const options = useVoiceCall((call) => call.options)
+  const [settings, setSettings] = useState(false)
+  const [draft, setDraft] = useState<string | null>(null)
+  if (state === null) return null
+
+  const live = state.status === 'live'
+  const last = state.lines.at(-1)
+  const heard = last?.role === 'user' && !last.sent ? last.text : null
+
+  function handleWrite(event: FormEvent) {
+    event.preventDefault()
+    if (!draft?.trim()) return
+    sayInCall(draft)
+    setDraft(null)
+  }
+
+  return (
+    <section className={`voice-call is-${state.phase ?? 'listening'}`} role="region" aria-label="Appel vocal en cours">
+      <div className="voice-row">
+        <span className="voice-mic" aria-hidden="true"><Icon name="mic" size={15} /></span>
+        <VoiceLevel level={state.microphone.level} />
+        <span className="voice-status" role="status">{statusLabel(state)}</span>
+        {live && state.phase === 'speaking' ? (
+          <button type="button" className="voice-secondary" onClick={interruptVoice}>Couper la voix</button>
+        ) : live && options.silenceMs === null ? (
+          <button type="button" className="voice-secondary" disabled={state.phase !== 'listening'} onClick={flushVoice}>Envoyer</button>
+        ) : null}
+        <button type="button" className="voice-quiet" aria-expanded={settings} onClick={() => setSettings(!settings)}>
+          <Icon name="settings" size={14} />
+          Voix
+        </button>
+        <button type="button" className="voice-quiet" aria-expanded={draft !== null} onClick={() => setDraft(draft === null ? '' : null)}>
+          <Icon name="text" size={14} />
+          Écrire
+        </button>
+        <button type="button" className="voice-primary is-stop" disabled={state.status === 'closing'} onClick={() => void hangUp()}>Raccrocher</button>
+      </div>
+      {heard ? <p className="voice-heard"><span>Vous</span>{heard}</p> : null}
+      {!heard && draft === null && state.phase === 'listening' && !state.microphone.silent ? <p className="voice-hint">{sendHint(options)}</p> : null}
+      {draft !== null ? (
+        <form className="voice-write" onSubmit={handleWrite}>
+          <input
+            type="text"
+            autoFocus
+            aria-label="Écrire pendant l’appel"
+            placeholder="La voix vous répondra"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => { if (event.key === 'Escape') setDraft(null) }}
+          />
+          <button type="submit" className="voice-secondary" disabled={!draft.trim() || !live}>Envoyer</button>
+        </form>
+      ) : null}
+      {settings ? <VoiceSettings /> : null}
+      {state.microphone.silent ? (
+        <p className="voice-error" role="alert">
+          Le micro n’envoie aucun son à Pupitre. Vérifiez qu’il n’est pas coupé, puis raccrochez et rappelez.
+        </p>
+      ) : null}
+      {state.error ? <p className="voice-error" role="alert">{state.error}</p> : null}
+    </section>
+  )
+}

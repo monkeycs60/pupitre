@@ -7,7 +7,7 @@ import {
   type DiffereDeps,
   type DiffereOptions,
 } from './voiceDiffere'
-import type { VoiceTurnLine } from './api'
+import type { VoiceAgent, VoiceTurnLine } from './api'
 import type { VoiceEngineEvent } from './voiceEngines'
 
 const CHUNK = 1600
@@ -24,7 +24,7 @@ const tick = async () => {
   for (let i = 0; i < 8; i++) await new Promise((resolve) => setTimeout(resolve, 0))
 }
 
-type TurnInput = { conversationId: string | null; text: string; closing?: boolean }
+type TurnInput = { conversationId: string | null; text: string; news?: string; closing?: boolean }
 
 type Pending = { onLine: (line: VoiceTurnLine) => void; finish: () => void }
 
@@ -40,6 +40,7 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
   let holdPlayback = false
   let releasePlayback: (() => void) | null = null
   let autoReply = true
+  let agents: VoiceAgent[] = []
   const transcripts = [...said]
   let speakImpl: DiffereDeps['speak'] = async (text) => {
     spoken.push(text)
@@ -69,6 +70,7 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
       }
       await new Promise<void>((resolve) => pending.push({ onLine, finish: resolve }))
     },
+    agents: async () => agents,
     cancel: async (conversationId) => { cancelled.push(conversationId) },
     speak: (text, voice) => speakImpl(text, voice),
     player: () => ({
@@ -81,7 +83,7 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
     }),
     now: () => clock,
   }
-  const engine = createDiffereEngine('films', { voice: 'phonon', silenceMs: 2000, codeWord: 'à toi', person: null, headset: false, ...options }, (event) => events.push(event), deps)
+  const engine = createDiffereEngine({ voice: 'phonon', silenceMs: 2000, codeWord: 'à toi', headset: false, ...options }, (event) => events.push(event), deps)
   async function push(chunk: () => Int16Array, ms: number) {
     for (let elapsed = 0; elapsed < ms; elapsed += 100) {
       clock += 100
@@ -98,6 +100,7 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
     pending,
     stops: () => stops,
     phases: () => events.filter((event) => event.type === 'phase').map((event) => event.phase),
+    setAgents: (next: VoiceAgent[]) => { agents = next },
     manualReplies: () => { autoReply = false },
     holdPlayback: () => { holdPlayback = true },
     setSpeak: (impl: DiffereDeps['speak']) => { speakImpl = impl },
@@ -153,7 +156,7 @@ describe('moteur différé', () => {
     expect(h.turns).toHaveLength(1)
     await h.pause(800)
 
-    expect(h.turns[1]).toEqual({ conversationId: 'conv-1', scenario: 'films', text: 'Je mets huit à Alien.', person: null } as never)
+    expect(h.turns[1]).toEqual({ conversationId: 'conv-1', text: 'Je mets huit à Alien.' })
     expect(h.spoken.slice(1)).toEqual(['Je regarde.', 'Réponse à « Je mets huit à Alien. ».'])
     expect(h.events.filter((event) => event.type === 'sent')).toHaveLength(1)
     expect(h.events.find((event) => event.type === 'action')).toEqual({ type: 'action', tool: 'mcp__vrac__add_items' })
@@ -298,7 +301,118 @@ describe('moteur différé', () => {
 
     await h.engine.stop()
 
-    expect(h.turns.at(-1)).toEqual({ conversationId: 'conv-1', scenario: 'films', text: '', person: null, closing: true } as never)
+    expect(h.turns.at(-1)).toEqual({ conversationId: 'conv-1', text: '', closing: true })
     expect(h.events.at(-1)).toEqual({ type: 'closed' })
+  })
+
+  const finished: VoiceAgent = { conversationId: 'agent-1', projectId: 'p', projectName: 'Affilae', title: 'Export CSV', state: 'done', tool: null, answer: 'Corrigé.', news: 7 }
+
+  test('un agent qui finit est annoncé quand Clément se tait, puis plus jamais', async () => {
+    const h = harness()
+    await h.engine.start()
+    await h.settle()
+    await h.pause(3000)
+    expect(h.turns).toHaveLength(1)
+
+    h.setAgents([finished])
+    await h.pause(3000)
+    h.setAgents([{ ...finished, news: null }])
+    await h.pause(6000)
+
+    expect(h.turns.slice(1)).toEqual([{ conversationId: 'conv-1', text: '', news: 'agent-1' }])
+    expect(h.events).toContainEqual({ type: 'agents', conversationIds: ['agent-1'] })
+    expect(h.events).toContainEqual({ type: 'news', title: 'Export CSV' })
+    expect(h.phases().at(-1)).toBe('listening')
+  })
+
+  test('une nouvelle impossible à dire n’est retentée qu’une fois', async () => {
+    const h = harness()
+    await h.engine.start()
+    await h.settle()
+
+    h.setAgents([finished])
+    await h.pause(20_000)
+
+    expect(h.turns.filter((turn) => turn.news)).toHaveLength(2)
+  })
+
+  test('une nouvelle attend que Clément ait fini de parler', async () => {
+    const h = harness({ silenceMs: 5000 }, ['Attends.'])
+    await h.engine.start()
+    await h.settle()
+    await h.talk(1500)
+    h.setAgents([finished])
+
+    await h.pause(3000)
+    expect(h.turns.some((turn) => turn.news)).toBe(false)
+
+    await h.pause(3000)
+    expect(h.turns[1]?.text).toBe('Attends.')
+    await h.pause(3000)
+    expect(h.turns[2]?.news).toBe('agent-1')
+  })
+
+  test('reprendre la parole pendant une nouvelle la coupe', async () => {
+    const h = harness({}, ['Stop.'])
+    await h.engine.start()
+    await h.settle()
+    h.manualReplies()
+    h.setAgents([finished])
+    await h.pause(3000)
+    expect(h.turns.at(-1)?.news).toBe('agent-1')
+
+    await h.talk(800)
+    h.pending[0]?.finish()
+    await h.settle()
+    await h.pause(2500)
+
+    expect(h.cancelled).toEqual(['conv-1'])
+    expect(h.turns.at(-1)).toEqual({ conversationId: 'conv-1', text: 'Stop.' })
+  })
+
+  test('une phrase écrite part tout de suite et coupe la voix', async () => {
+    const h = harness()
+    await h.engine.start()
+    await h.settle()
+    h.holdPlayback()
+    h.engine.say('Première question')
+    await h.settle()
+    expect(h.phases().at(-1)).toBe('speaking')
+
+    h.engine.say('  Plutôt la seconde ')
+    await h.settle()
+
+    expect(h.stops()).toBe(1)
+    expect(h.turns.slice(1).map((turn) => turn.text)).toEqual(['Première question', 'Plutôt la seconde'])
+  })
+
+  test('une phrase écrite pendant que l’agent réfléchit complète la demande', async () => {
+    const h = harness()
+    await h.engine.start()
+    await h.settle()
+    h.manualReplies()
+    h.engine.say('Cherche un resto')
+    await h.settle()
+
+    h.engine.say('à Pessac')
+    h.pending[0]?.finish()
+    await h.settle()
+
+    expect(h.cancelled).toEqual(['conv-1'])
+    expect(h.turns.at(-1)?.text).toBe('Cherche un resto à Pessac')
+  })
+
+  test('changer la fin de réplique prend effet pendant l’appel', async () => {
+    const h = harness({ silenceMs: null, codeWord: '' }, ['Bonjour.'])
+    await h.engine.start()
+    await h.settle()
+    await h.talk(1500)
+    await h.pause(4000)
+    expect(h.turns).toHaveLength(1)
+
+    h.engine.configure({ voice: 'piper', silenceMs: 2000, codeWord: '', headset: false })
+    await h.pause(300)
+
+    expect(h.turns.at(-1)?.text).toBe('Bonjour.')
   })
 })

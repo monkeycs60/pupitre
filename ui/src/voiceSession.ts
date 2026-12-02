@@ -1,5 +1,5 @@
 import type { DiffereOptions } from './voiceDiffere'
-import type { VoiceEngine, VoiceEngineEvent, VoiceEngineFactory, VoiceScenarioId } from './voiceEngines'
+import type { VoiceEngine, VoiceEngineEvent, VoiceEngineFactory } from './voiceEngines'
 
 export interface VoiceLine {
   role: 'user' | 'assistant'
@@ -9,7 +9,6 @@ export interface VoiceLine {
 }
 
 export interface VoiceState {
-  scenario: VoiceScenarioId
   status: 'idle' | 'connecting' | 'live' | 'closing' | 'ended' | 'error'
   error: string | null
   lines: VoiceLine[]
@@ -21,6 +20,7 @@ export interface VoiceState {
   filing: boolean
   /** Dernière action de l'agent pendant le tour en cours. */
   activity: string | null
+  agentIds: string[]
 }
 
 export interface VoiceControllerDeps {
@@ -32,11 +32,12 @@ export interface VoiceController {
   stop(): Promise<void>
   flush(): void
   interrupt(): void
+  say(text: string): void
+  configure(options: DiffereOptions): void
   state(): VoiceState
 }
 
 export function createVoiceController(options: {
-  scenario: VoiceScenarioId
   deps: VoiceControllerDeps
   onChange: (state: VoiceState) => void
   differe?: DiffereOptions
@@ -44,7 +45,6 @@ export function createVoiceController(options: {
   const { deps } = options
   let engine: VoiceEngine | null = null
   let current: VoiceState = {
-    scenario: options.scenario,
     status: 'idle',
     error: null,
     lines: [],
@@ -53,13 +53,13 @@ export function createVoiceController(options: {
     conversation: null,
     filing: false,
     activity: null,
+    agentIds: [],
   }
 
   function set(patch: Partial<VoiceState>) {
     current = { ...current, ...patch }
     options.onChange(current)
   }
-
 
   function appendText(role: VoiceLine['role'], text: string) {
     if (text === '') return
@@ -102,6 +102,12 @@ export function createVoiceController(options: {
       case 'action':
         set({ activity: toolActivity(event.tool) })
         return
+      case 'agents':
+        if (event.conversationIds.join() !== current.agentIds.join()) set({ agentIds: event.conversationIds })
+        return
+      case 'news':
+        set({ activity: `a des nouvelles de « ${event.title} »` })
+        return
       case 'error':
         set({ error: event.message })
         return
@@ -113,7 +119,7 @@ export function createVoiceController(options: {
   return {
     async start() {
       set({ status: 'connecting', error: null })
-      engine = deps.createEngine(options.scenario, handle, options.differe)
+      engine = deps.createEngine(handle, options.differe)
       try {
         await engine.start()
       } catch (error) {
@@ -129,18 +135,25 @@ export function createVoiceController(options: {
     },
     flush: () => engine?.flush(),
     interrupt: () => engine?.interrupt(),
+    say: (text) => engine?.say(text),
+    configure: (next) => engine?.configure(next),
     state: () => current,
   }
 }
 
 /** Ce que fait l'agent, dit en quelques mots à partir du nom de son outil. */
-export function toolActivity(tool: string): string {
+export function toolActivity(tool: string, place = 'la Maison'): string {
   const name = tool.replace(/^mcp__/, '').toLowerCase()
+  if (name.includes('prepare_agent')) return 'prépare un agent'
+  if (name.includes('launch_agent')) return 'lance un agent'
+  if (name.includes('list_agents')) return 'regarde où en sont les agents'
+  if (name.includes('message_agent')) return 'répond à un agent'
+  if (name.includes('stop_agent')) return 'arrête un agent'
   if (name.startsWith('vrac')) return 'met à jour Vrac'
   if (name.includes('find_image')) return 'cherche des images'
   if (name.includes('search') || name.includes('fetch') || name === 'websearch') return 'cherche sur le web'
-  if (name === 'read' || name === 'grep' || name === 'glob') return 'lit la Maison'
-  if (name === 'edit' || name === 'write' || name === 'multiedit') return 'écrit dans la Maison'
+  if (name === 'read' || name === 'grep' || name === 'glob') return `lit ${place}`
+  if (name === 'edit' || name === 'write' || name === 'multiedit') return `écrit dans ${place}`
   if (name === 'bash') return 'lance une commande'
   if (name === 'agent' || name === 'task') return 'lance un sous-agent'
   return `utilise ${tool.replace(/^mcp__[^_]+__/, '')}`

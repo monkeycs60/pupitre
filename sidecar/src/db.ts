@@ -310,6 +310,17 @@ export function openDb(dir: string = dataDir()): Database {
     );
     CREATE INDEX IF NOT EXISTS idx_conversation_links_source
       ON conversation_links(source_conversation_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS voice_calls (
+      conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS voice_agents (
+      conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+      call_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+      reported_event_id INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_voice_agents_call ON voice_agents(call_id, created_at);
     CREATE TABLE IF NOT EXISTS changelog_reviews (
       id TEXT PRIMARY KEY,
       conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,

@@ -1600,10 +1600,8 @@ export type VoiceTurnLine =
 
 export interface VoiceTurnInput {
   conversationId: string | null
-  scenario: 'films' | 'orchestration' | 'portrait'
   text: string
-  /** Fiche `wiki/gens/<slug>.md` du scénario portrait. */
-  person?: string | null
+  news?: string
   closing?: boolean
 }
 
@@ -1628,14 +1626,19 @@ export async function voiceTurn(input: VoiceTurnInput, onLine: (line: VoiceTurnL
   }
 }
 
-export interface VoicePerson {
-  slug: string
-  name: string
-  link: string
+export interface VoiceAgent {
+  conversationId: string
+  projectId: string
+  projectName: string
+  title: string
+  state: 'running' | 'question' | 'done' | 'error' | 'stopped'
+  tool: string | null
+  answer: string | null
+  news: number | null
 }
 
-export function listVoicePeople(): Promise<VoicePerson[]> {
-  return fetchJson('/api/voice/people')
+export function listVoiceAgents(callId: string): Promise<VoiceAgent[]> {
+  return fetchJson(`/api/voice/agents?call=${encodeURIComponent(callId)}`)
 }
 
 export function askJarvis(input: JarvisAskInput): Promise<{ jobId: string }> {

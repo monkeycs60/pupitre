@@ -8,7 +8,7 @@ export const defaultVoiceDeps: VoiceControllerDeps = { createEngine: createVoice
 
 const voiceConversations = new Set<string>()
 
-/** Les tours d'un appel vocal se suivent dans le panneau : leurs notifications le recouvriraient. */
+/** Les tours d'un appel vocal se suivent à l'oreille : leurs notifications les répéteraient. */
 export function rememberVoiceConversation(conversationId: string) {
   voiceConversations.add(conversationId)
 }
@@ -24,7 +24,6 @@ export function readDiffereOptions(): DiffereOptions {
       voice: saved.voice === 'piper' || saved.voice === 'google' ? saved.voice : DIFFERE_DEFAULTS.voice,
       silenceMs: saved.silenceMs === null || typeof saved.silenceMs === 'number' ? saved.silenceMs : DIFFERE_DEFAULTS.silenceMs,
       codeWord: typeof saved.codeWord === 'string' ? saved.codeWord : DIFFERE_DEFAULTS.codeWord,
-      person: typeof saved.person === 'string' ? saved.person : DIFFERE_DEFAULTS.person,
       headset: saved.headset === true,
     }
   } catch {

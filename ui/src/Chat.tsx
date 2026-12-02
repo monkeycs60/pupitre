@@ -12,6 +12,10 @@ import { track } from './analytics'
 import { useGroupedEvents } from './useGroupedEvents'
 import { retryCountdownSeconds } from './backoff'
 import { Lightbox } from './Lightbox'
+import { isVoiceProject, VoiceAgentCards } from './VoiceAgentCards'
+import { callConversationId, useVoiceCall } from './voiceCall'
+import { VoiceCallBar } from './VoiceCallBar'
+import { VoiceSetup } from './VoiceSetup'
 import { Composer, providerCanSteer } from './Composer'
 import type { ConversationConfig } from './ConfigPanel'
 import { modelLabel } from './modelOptions'
@@ -74,6 +78,7 @@ interface ChatProps {
   project: Project
   quotas: QuotaSnapshot
   onConversationCreated: (conversation: Conversation) => void
+  onOpenConversation: (projectId: string, conversationId: string) => void
   onConversationRead?: () => void
   /** Nombre de sous-tâches en cours dans ce fil (indicateur sidebar). */
   onRunningSubtasksChange?: (count: number) => void
@@ -226,6 +231,7 @@ export function Chat({
   project,
   quotas,
   onConversationCreated,
+  onOpenConversation,
   focusEventId = null,
   highlightEventIds = null,
   onClearHighlight,
@@ -256,6 +262,7 @@ export function Chat({
     : `pupitre:draft:${conversation.id}`
   const blocks = useGroupedEvents(conversation?.id ?? null, events)
   const isRunning = lastStatusIsRunning(events)
+  const inCall = useVoiceCall(callConversationId) === (conversation?.id ?? '')
   const unsummarized = useMemo(() => hasUnsummarizedWork(events), [events])
   const viewportRef = useRef<HTMLDivElement>(null)
   const pendingPositionRef = useRef(conversation === null || focusEventId !== null
@@ -758,11 +765,14 @@ export function Chat({
                   </TaskStashContext.Provider>
                 </TaskToggleContext.Provider>
               )}
+              {conversation && isVoiceProject(project.path) ? <VoiceAgentCards key={conversation.id} callId={conversation.id} onOpen={onOpenConversation} /> : null}
+              {inCall ? <VoiceCallBar /> : null}
             </div>
           </div>
           </div>
 
-          <Composer
+          <VoiceSetup onOpenConversation={onOpenConversation} />
+          {inCall ? null : <Composer
             conversationId={conversation?.id ?? null}
             project={project}
             quotas={quotas}
@@ -799,7 +809,7 @@ export function Chat({
             contextGauge={conversation
               ? <ContextGauge conversation={conversation} events={events} onContinueElsewhere={onHandoff} />
               : null}
-          />
+          />}
         </div>
       </div>
 

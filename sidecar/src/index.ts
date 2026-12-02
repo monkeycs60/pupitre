@@ -79,6 +79,7 @@ import { ActivityJournal, ActivityReportService, ActivityStore, DEFAULT_ACTIVITY
 import { fleetSnapshot } from "./fleet";
 import { claudeJarvisPrewarm, jarvisGenerator, JarvisService } from "./jarvis";
 import { jevRouter } from "./jarvis-router";
+import { VoiceAgents, VoiceAgentStore } from "./voice-agents";
 import { VoiceDiffere } from "./voice-differe";
 import { LocalSpeech } from "./speech";
 
@@ -143,6 +144,7 @@ if (process.argv.includes("--pupitre-mcp")) {
   const problemAxisRuns = new ProblemAxisRunStore(db);
   const attention = new AttentionItemStore(db);
   const conversationLinks = new ConversationLinkStore(db);
+  const voiceAgents = new VoiceAgentStore(db);
   const reviewComments = new ReviewCommentStore(db);
   const problems = new ProblemService(
     problemStore,
@@ -498,6 +500,17 @@ if (process.argv.includes("--pupitre-mcp")) {
       runner,
       projects,
       subscribe: (listener) => events.subscribe(listener),
+      agents: new VoiceAgents({
+        store: voiceAgents,
+        conversations,
+        runner,
+        projects,
+        request: (path, body) => fetch(`http://127.0.0.1:${server.port ?? port}${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      }),
     }),
   }), port);
   void problems.resume();
@@ -514,7 +527,7 @@ if (process.argv.includes("--pupitre-mcp")) {
     console.log("instance dev : tâches de fond désactivées (PUPITRE_BACKGROUND_JOBS=on pour les activer)");
   }
 
-  mcpHub.attach(() => server.port ?? port);
+  mcpHub.attach(() => server.port ?? port, (id) => voiceAgents.isCall(id));
   console.log(`pupitre sidecar prêt sur http://localhost:${server.port}`);
   void runner.resumeRemoteControls().catch((error) => {
     console.error("Rattachement des conversations suivies sur le téléphone impossible", error);

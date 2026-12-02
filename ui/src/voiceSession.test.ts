@@ -13,11 +13,12 @@ function harness(startError: Error | null = null) {
     async stop() { emit({ type: 'closed' }) },
     flush() {},
     interrupt() {},
+    say() {},
+    configure() {},
   }
   const controller = createVoiceController({
-    scenario: 'films',
     deps: {
-      createEngine: (_scenario, onEvent) => {
+      createEngine: (onEvent) => {
         emit = onEvent
         return engine
       },
@@ -86,6 +87,8 @@ test('les outils courants se disent en mots simples', () => {
   expect(toolActivity('mcp__pupitre__find_image')).toBe('cherche des images')
   expect(toolActivity('WebSearch')).toBe('cherche sur le web')
   expect(toolActivity('mcp__clickup__get_task')).toBe('utilise get_task')
+  expect(toolActivity('mcp__pupitre__prepare_agent')).toBe('prépare un agent')
+  expect(toolActivity('mcp__pupitre__message_agent')).toBe('répond à un agent')
 })
 
 test('raccrocher sans avoir rien envoyé n’annonce aucun rangement', async () => {
@@ -104,4 +107,13 @@ test('un micro refusé met le panneau en erreur', async () => {
 
   expect(h.last().status).toBe('error')
   expect(h.last().error).toBe('Permission refusée')
+})
+
+test('annoncer un agent se voit dans la barre', async () => {
+  const h = harness()
+  await h.controller.start()
+
+  h.emit({ type: 'news', title: 'Export CSV' })
+
+  expect(h.last().activity).toBe('a des nouvelles de « Export CSV »')
 })
