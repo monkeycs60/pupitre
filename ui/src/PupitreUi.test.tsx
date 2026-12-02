@@ -151,6 +151,15 @@ describe('bloc pupitre-ui', () => {
     expect(toggle.mock.calls.at(-1)?.[0].label).toBe('Choix « Lesquels ? » : Dune · Klara')
   })
 
+  test('la photo d’un objet ou d’un jeu de société se montre en entier, pas une affiche', () => {
+    render(<Markdown>{fence({ type: 'list', items: [
+      { title: 'Asics Novablast 5', description: 'Chaussure.', image: { find: 'Asics Novablast 5', kind: 'product' } },
+      { title: 'Sky Team', description: 'Jeu.', image: { find: 'Sky Team', kind: 'boardgame' } },
+      { title: 'Dune', description: 'Film.', image: { find: 'Dune', kind: 'film' } },
+    ] })}</Markdown>)
+    expect([...document.querySelectorAll('.pui-item-image')].map((image) => image.classList.contains('is-whole'))).toEqual([true, true, false])
+  })
+
   test('une fiche produit montre points forts, points faibles et liens Amazon et Vinted', () => {
     render(<Markdown>{fence({ type: 'list', items: [{ title: 'Dune', subtitle: 'Frank Herbert, 1965', description: 'Un classique.', pros: ['Univers immense'], cons: ['Début lent'], shop: true }] })}</Markdown>)
     expect([...document.querySelectorAll('.pui-pros li')].map((item) => item.textContent)).toEqual(['Univers immense'])

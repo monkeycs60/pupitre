@@ -38,8 +38,10 @@ export function ScoreGauge({ value, max = 10, emphasis = false, labelClassName =
   )
 }
 
+const WHOLE_KINDS = new Set<ImageQuery['kind']>(['product', 'boardgame'])
+
 /**
- * Image distante ou média Pupitre. Sans URL, ou si elle ne charge pas, le
+ * Image distante ou média Pupitre. Un objet se montre en entier. Sans URL, ou si elle ne charge pas, le
  * sidecar cherche une image à partir du titre quand l'agent l'a demandé ; à
  * défaut, l'initiale du titre prend la place.
  */
@@ -56,14 +58,15 @@ export function UiImage({ src, alt, className, onOpen, lookup }: {
   const usable = direct && !broken.includes(direct) ? direct : null
   const found = useImageLookup(usable ? null : lookup ?? null)
   const resolved = usable ?? (found?.url && !broken.includes(found.url) ? found.url : null)
+  const frame = lookup && WHOLE_KINDS.has(lookup.kind) ? `${className ?? ''} is-whole`.trim() : className
   if (!resolved) {
     const initial = alt.trim().charAt(0).toLocaleUpperCase('fr-FR') || '·'
-    return <span className={`${className ?? ''} ui-image-fallback${found?.pending ? ' is-loading' : ''}`.trim()} aria-hidden="true">{initial}</span>
+    return <span className={`${frame ?? ''} ui-image-fallback${found?.pending ? ' is-loading' : ''}`.trim()} aria-hidden="true">{initial}</span>
   }
   const image = (
     <img
       key={resolved}
-      className={className}
+      className={frame}
       src={resolved}
       alt={alt}
       loading="lazy"
