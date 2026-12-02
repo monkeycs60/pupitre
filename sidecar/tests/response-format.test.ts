@@ -96,4 +96,5 @@ test("une fiche demande deux sources de notes du public et trois à six points f
   expect(preamble).toContain("de deux sources du public");
   expect(preamble).toContain("trois à six chacun");
   expect(preamble).toContain("badge donne le courant de l'auteur");
+  expect(preamble).toContain("puis la position de l'auteur");
 });

@@ -498,6 +498,7 @@
 
 .pui-item-description {
   color: var(--text);
+  white-space: pre-line;
 }
 
 .pui-item-meta {

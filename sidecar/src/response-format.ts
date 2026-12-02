@@ -114,7 +114,8 @@ function actionLines(format: ActionFormat): string[] {
     "detail, recommended, score}]}, chart, stats. Notes du public et images : seulement d'une source",
     "lue, jamais inventées. Œuvres, produits, lieux : mets toujours find sur la liste, Pupitre trouve",
     "l'illustration (auteur, année ou ville dans subtitle ; marque et modèle dans le titre d'un objet). Produit à acheter : shop true.",
-    "Essai : badge donne le courant de l'auteur (libéral classique, marxiste, keynésien…).",
+    "Essai : badge donne le courant de l'auteur (libéral classique, marxiste, keynésien…) ; description",
+    "en deux paragraphes : le livre et sa thèse en quatre à six phrases, puis la position de l'auteur.",
     "Cite un fichier par son chemin depuis la racine de son dépôt (`lib/auth.js:132`),",
     "jamais par son nom seul : Pupitre en fait un lien qui l'ouvre dans VS Code.",
   ];

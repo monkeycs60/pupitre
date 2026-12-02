@@ -19,7 +19,8 @@ rien.
 
 Une fiche porte une vignette, un titre lié, un sous-titre, une description,
 des points forts et faibles (six de chaque au plus), des métadonnées, un badge, une note
-et des liens. Pour un essai, le badge donne le courant de l'auteur.
+et des liens. Pour un essai, le badge donne le courant de l'auteur, et la
+description présente le livre puis, dans un second paragraphe, la position de l'auteur.
 Pour un produit, les liens Amazon et Vinted cherchent le titre et l'auteur.
 Les notes du public (Babelio, Allociné, Steam…) s'affichent en étoiles, avec
 leur moyenne ramenée sur 5 quand plusieurs sites sont cités.
