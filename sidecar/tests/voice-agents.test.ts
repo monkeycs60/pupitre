@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { openDb } from "../src/db";
 import { createPupitreServer } from "../src/pupitre-mcp";
 import { ConversationStore } from "../src/stores/conversations";
-import { ProjectStore } from "../src/stores/projects";
+import { ProjectStore, type ProjectLaunchConfig } from "../src/stores/projects";
 import { agentState, VoiceAgents, VoiceAgentStore } from "../src/voice-agents";
 import { VOICE_TOOLS } from "../src/voice-mcp";
 
@@ -31,8 +31,8 @@ function harness() {
     request: async (path, body) => {
       requests.push({ path, body: body as Record<string, unknown> });
       if (path !== "/api/conversations") return Response.json({}, { status: 202 });
-      const input = body as { projectId: string; provider: "claude"; model: string; message: string };
-      const created = conversations.create({ projectId: input.projectId, provider: input.provider, model: input.model, firstMessage: input.message });
+      const input = body as ProjectLaunchConfig & { projectId: string; message: string };
+      const created = conversations.create({ ...input, firstMessage: input.message });
       running.add(created.id);
       conversations.appendEvent(created.id, { type: "status", state: "running" });
       return Response.json(created, { status: 201 });
@@ -44,7 +44,7 @@ function harness() {
     conversations.appendEvent(id, { type: "status", state: "done" });
     running.delete(id);
   }
-  return { agents, store, conversations, affilae, call, requests, finish };
+  return { agents, store, projects, conversations, affilae, call, requests, finish };
 }
 
 let h: ReturnType<typeof harness>;
@@ -160,4 +160,80 @@ test("les outils de pilotage n'existent que dans un appel", async () => {
 
   expect(await toolsOf(true)).toEqual([...VOICE_TOOLS]);
   expect(await toolsOf(false)).toEqual([]);
+});
+
+const opus: ProjectLaunchConfig = { provider: "claude", model: "opus-5.5", effort: "xhigh", speed: "standard" };
+const fast: ProjectLaunchConfig = { provider: "codex", model: "gpt-6-luna", effort: "high", speed: "fast" };
+
+test.each([opus, fast])("les réglages dictés sont annoncés dès la préparation puis stockés au lancement : %j", async (config) => {
+  h.projects.setLaunchConfig(h.affilae.id, "default", fast);
+  h.agents.heard(h.call.id);
+  const draft = h.agents.prepare({ callId: h.call.id, ...demand, ...config });
+  expect(draft).toMatchObject(config);
+  expect(h.requests).toHaveLength(0);
+  h.agents.heard(h.call.id);
+  const agent = await h.agents.launch({ callId: h.call.id, draftId: draft.draftId });
+  expect(h.conversations.get(agent.conversationId)).toMatchObject(config);
+});
+
+test("sans précision, le défaut du projet est proposé et reste celui confirmé même si le projet change", async () => {
+  h.projects.setLaunchConfig(h.affilae.id, "default", fast);
+  h.agents.heard(h.call.id);
+  const draft = h.agents.prepare({ callId: h.call.id, ...demand });
+  expect(draft).toMatchObject(fast);
+  h.projects.setLaunchConfig(h.affilae.id, "default", opus);
+  h.agents.heard(h.call.id);
+  const agent = await h.agents.launch({ callId: h.call.id, draftId: draft.draftId });
+  expect(h.conversations.get(agent.conversationId)).toMatchObject(fast);
+});
+
+test("sans défaut explicite, le réglage de la dernière conversation ordinaire est proposé, sinon le repli Pupitre", () => {
+  expect(h.agents.prepare({ callId: h.call.id, ...demand })).toMatchObject({ provider: "codex", model: "gpt-6.1-sol", effort: "high", speed: "standard" });
+  h.conversations.create({ ...opus, projectId: h.affilae.id, firstMessage: "Travail ordinaire" });
+  h.conversations.create({ ...fast, projectId: h.affilae.id, firstMessage: "Routine", routineId: "routine" });
+  const call = h.conversations.create({ ...fast, projectId: h.affilae.id, firstMessage: "Appel vocal" });
+  h.agents.registerCall(call.id);
+  expect(h.agents.prepare({ callId: h.call.id, ...demand })).toMatchObject(opus);
+});
+
+test("un modèle dicté seul déduit son provider et n'hérite pas de la vitesse fast incompatible", () => {
+  h.projects.setLaunchConfig(h.affilae.id, "default", fast);
+  expect(h.agents.prepare({ callId: h.call.id, ...demand, model: "opus-5.5", effort: "xhigh" })).toMatchObject(opus);
+});
+
+test("un provider seul reçoit un modèle compatible, un effort seul conserve les autres défauts", () => {
+  h.projects.setLaunchConfig(h.affilae.id, "default", { ...opus, effort: "max" });
+  expect(h.agents.prepare({ callId: h.call.id, ...demand, provider: "codex" })).toMatchObject({ provider: "codex", model: "gpt-6.1-sol", effort: "high", speed: "standard" });
+  expect(h.agents.prepare({ callId: h.call.id, ...demand, effort: "low" })).toMatchObject({ ...opus, effort: "low" });
+  expect(h.agents.prepare({ callId: h.call.id, ...demand, provider: "reasonix" })).toMatchObject({ provider: "reasonix", model: "go41", effort: "max", speed: "standard" });
+});
+
+test.each([
+  [{ provider: "inconnu" }, "provider invalide"],
+  [{ provider: null }, "provider invalide"],
+  [{ model: "opus inexistant" }, "modèle inconnu"],
+  [{ model: 42 }, "modèle inconnu"],
+  [{ provider: "codex", model: "opus-5.5" }, "modèle incompatible"],
+  [{ provider: "codex", effort: "max" }, "effort invalide"],
+  [{ provider: "reasonix", effort: "xhigh" }, "effort invalide"],
+  [{ effort: null }, "effort invalide"],
+  [{ speed: "turbo" }, "vitesse invalide"],
+  [{ speed: true }, "vitesse invalide"],
+  [{ provider: "claude", speed: "fast" }, "fast indisponible"],
+] as const)("les réglages invalides sont refusés avant toute confirmation : %j", (config, error) => {
+  expect(() => h.agents.prepare({ callId: h.call.id, ...demand, ...config })).toThrow(error);
+  expect(h.requests).toHaveLength(0);
+});
+
+test("une correction remplace la préparation précédente et exige un nouveau tour de confirmation", async () => {
+  h.agents.heard(h.call.id);
+  const first = h.agents.prepare({ callId: h.call.id, ...demand, ...opus });
+  h.agents.heard(h.call.id);
+  const revised = h.agents.prepare({ callId: h.call.id, ...demand, ...fast });
+  await expect(h.agents.launch({ callId: h.call.id, draftId: first.draftId })).rejects.toThrow("préparation inconnue");
+  await expect(h.agents.launch({ callId: h.call.id, draftId: revised.draftId })).rejects.toThrow("pas encore répondu");
+  h.agents.heard(h.call.id);
+  const agent = await h.agents.launch({ callId: h.call.id, draftId: revised.draftId });
+  expect(h.conversations.get(agent.conversationId)).toMatchObject(fast);
+  expect(h.requests).toHaveLength(1);
 });

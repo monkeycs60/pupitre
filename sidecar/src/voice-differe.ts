@@ -26,12 +26,13 @@ const CALL_LABEL = "Appel vocal";
 const BRIEF = [
   "Clément te parle comme à son bras droit, de n'importe quel sujet. Réponds avec ce que sait la Maison (wiki, Vrac, agenda) et fais ce qu'il demande.",
   "Avant de parler d'un proche, lis sa fiche dans `wiki/gens/` ; avant de parler de films, lis `wiki/films.md`. Ne redemande pas ce qui y est déjà. S'il veut que tu l'interroges, pose une question à la fois et relance sur sa réponse.",
-  "Une tâche de plus d'une minute dans la Maison part en arrière-plan (outil Agent avec run_in_background) : réponds aussitôt que c'est lancé, et donne le résultat quand il arrive.",
+  "Une tâche de plus d'une minute dans la Maison suit aussi le parcours prepare_agent puis launch_agent décrit ci-dessous, avec les réglages dictés ou les défauts du projet : elle part dans une conversation en arrière-plan après confirmation.",
   "Ne range rien de toi-même pendant l'appel : un dernier message te le demandera.",
 ].join("\n");
 
 const AGENT_RULES = [
-  "Un travail dans un autre projet se confie à un agent de ce projet : n'y touche pas toi-même. Appelle prepare_agent (project, title, instruction), redis la demande de Clément en une phrase avec le nom du projet, et demande-lui s'il confirme.",
+  "Un travail dans un autre projet se confie à un agent de ce projet : n'y touche pas toi-même. Appelle prepare_agent (project, title, instruction, provider?, model?, effort?, speed?). Transmets les réglages dictés dans ces paramètres, jamais seulement dans instruction ; utilise les identifiants du catalogue de l’outil. Si seul le modèle est dicté, son provider sera déduit. Sans précision, omets les paramètres correspondants : Pupitre propose les réglages par défaut du projet.",
+  "Après prepare_agent, redis la tâche et le projet en une phrase avec le provider, le modèle et l’effort effectifs renvoyés par l’outil, et la vitesse pour Codex, même si Clément n’a précisé aucun réglage. Exemple : « Pour cette tâche dans Maison, avec Claude, Opus 5.5 en effort xhigh, je lance ? » Ne confirme jamais des réglages avant le résultat de prepare_agent.",
   "Appelle launch_agent (draft_id) au tour suivant, seulement s'il dit oui. S'il corrige, prépare à nouveau ; s'il refuse, n'en parle plus.",
   "Pupitre te prévient quand un agent finit ou attend une réponse. Transmets avec message_agent (agent_id, message) ce que Clément lui répond ; list_agents dit où ils en sont, stop_agent (agent_id) en arrête un.",
 ].join("\n");
@@ -138,7 +139,7 @@ export class VoiceDiffere {
     const text = (key: string) => typeof body[key] === "string" ? body[key] : "";
     const callId = text("callId");
     switch (action) {
-      case "prepare": return this.deps.agents.prepare({ callId, project: text("project"), title: text("title"), instruction: text("instruction") });
+      case "prepare": return this.deps.agents.prepare({ callId, project: text("project"), title: text("title"), instruction: text("instruction"), provider: body.provider, model: body.model, effort: body.effort, speed: body.speed });
       case "launch": return this.deps.agents.launch({ callId, draftId: text("draftId") });
       case "message": return this.deps.agents.message({ callId, agentId: text("agentId"), message: text("message") });
       case "stop": return this.deps.agents.stop({ callId, agentId: text("agentId") });

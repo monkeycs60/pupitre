@@ -1,6 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { VoiceAgentView } from "./voice-agents";
+import type { VoiceAgentDraft, VoiceAgentView } from "./voice-agents";
+import { PROVIDERS } from "./events";
+import { EFFORTS_BY_PROVIDER, MODELS_BY_PROVIDER, SPEEDS } from "./provider-options";
 
 export const VOICE_TOOLS = ["prepare_agent", "launch_agent", "list_agents", "message_agent", "stop_agent"] as const;
 
@@ -38,15 +40,19 @@ export function registerVoiceTools(server: McpServer, context: VoiceToolContext)
 
   server.registerTool("prepare_agent", {
     title: "Préparer un agent dans un projet",
-    description: "Prépare un agent dans un autre projet Pupitre, sans le lancer. Redis ensuite la demande à Clément en une phrase et demande-lui « oui ? » avant launch_agent.",
+    description: "Prépare un agent dans un autre projet Pupitre, sans le lancer. Transmets les réglages dictés via provider, model, effort et speed. Les paramètres omis suivent les réglages du projet ; un modèle seul détermine son provider. Annonce la tâche, le projet et les réglages effectifs renvoyés, puis demande « je lance ? » avant launch_agent.",
     inputSchema: {
       project: z.string().min(1).describe("Nom du projet, même approximatif."),
       title: z.string().min(1).max(80).describe("Titre court de la conversation."),
       instruction: z.string().min(1).describe("Consigne complète, compréhensible sans l'appel : but, faits utiles, critère de fin."),
+      provider: z.enum(PROVIDERS).optional().describe("Provider dicté ; sinon déduit du modèle ou hérité du projet."),
+      model: z.enum(Object.values(MODELS_BY_PROVIDER).flat()).optional().describe(`Modèle dicté, identifiant exact. Catalogue par provider : ${JSON.stringify(MODELS_BY_PROVIDER)}. Omettre pour suivre le défaut.`),
+      effort: z.enum([...new Set(Object.values(EFFORTS_BY_PROVIDER).flat())]).optional().describe(`Effort dicté. Efforts par provider : ${JSON.stringify(EFFORTS_BY_PROVIDER)}. Omettre pour suivre le défaut compatible.`),
+      speed: z.enum(SPEEDS).optional().describe("Vitesse dictée : standard ou fast ; fast est réservé à Codex. Omettre pour suivre le défaut compatible."),
     },
   }, (args) => guarded(async () => {
-    const draft = await call<{ draftId: string; project: string; title: string }>("prepare", args);
-    return `Prêt, pas lancé : « ${draft.title} » dans ${draft.project}, draft_id ${draft.draftId}. Redis la demande en une phrase et attends le oui de Clément.`;
+    const draft = await call<VoiceAgentDraft>("prepare", args);
+    return `Prêt, pas lancé : « ${draft.title} » dans ${draft.project}, draft_id ${draft.draftId}. Réglages effectifs : provider ${draft.provider}, modèle ${draft.model}, effort ${draft.effort}, vitesse ${draft.speed}. Annonce la tâche, le projet, le provider, le modèle et l’effort, ainsi que la vitesse pour Codex, puis demande « je lance ? » et attends le oui de Clément.`;
   }));
   server.registerTool("launch_agent", {
     title: "Lancer l'agent préparé",

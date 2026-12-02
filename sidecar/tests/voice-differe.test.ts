@@ -16,6 +16,7 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
   let runningChecks = 0;
   let warmed = 0;
   const agentLog: string[] = [];
+  const preparations: unknown[] = [];
   const deps: VoiceDiffereDeps = {
     speech: {
       warm: () => { warmed += 1; },
@@ -57,7 +58,10 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
       unprompted: (id) => { agentLog.push(`unprompted ${id}`); },
       dropDrafts: (id) => { agentLog.push(`drop ${id}`); },
       projectNames: () => ["Affilae", "Recall People"],
-      prepare: (input) => ({ draftId: "d1", project: input.project, title: input.title }),
+      prepare: (input) => {
+        preparations.push(input);
+        return { draftId: "d1", project: input.project, title: input.title, provider: "claude", model: "opus-5.5", effort: "xhigh", speed: "standard" };
+      },
       launch: async () => { throw new VoiceAgentError(409, "attends son oui"); },
       message: async () => null,
       stop: async () => null,
@@ -72,7 +76,7 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
     },
     wait: async () => undefined,
   };
-  return { service: new VoiceDiffere(deps), turns, created, reads, agentLog, warmed: () => warmed, setRunning: (value: boolean) => { running = value; } };
+  return { service: new VoiceDiffere(deps), turns, created, reads, agentLog, preparations, warmed: () => warmed, setRunning: (value: boolean) => { running = value; } };
 }
 
 function post(path: string, body: unknown): [Request, string] {
@@ -298,8 +302,31 @@ test("agents : cartes de l'appel, préparation, refus rendu avec sa raison", asy
   const unknown = await service.handle(...post("/api/voice/agents/autre", { callId: "conv-1" }));
 
   expect(await cards!.json()).toEqual([{ conversationId: "agent-de-conv-1" }]);
-  expect(await prepared!.json()).toEqual({ draftId: "d1", project: "Affilae", title: "T" });
+  expect(await prepared!.json()).toMatchObject({ draftId: "d1", project: "Affilae", title: "T", provider: "claude", model: "opus-5.5", effort: "xhigh", speed: "standard" });
   expect(refused!.status).toBe(409);
   expect(await refused!.json()).toEqual({ error: "attends son oui" });
   expect(unknown!.status).toBe(404);
+});
+
+test("les réglages préparés traversent la route HTTP sans être perdus ni convertis", async () => {
+  const { service, preparations } = harness();
+  const input = { callId: "conv-1", project: "Maison", title: "T", instruction: "I", provider: "codex", model: "gpt-6-luna", effort: "xhigh", speed: "fast" };
+  expect((await service.handle(...post("/api/voice/agents/prepare", input)))!.status).toBe(200);
+  expect(preparations).toEqual([input]);
+  await service.handle(...post("/api/voice/agents/prepare", { ...input, effort: 42 }));
+  expect(preparations[1]).toEqual({ ...input, effort: 42 });
+});
+
+test("les consignes vocales imposent les réglages effectifs dans la confirmation, y compris les défauts et les tâches Maison", async () => {
+  const { service, turns } = harness();
+  await (await service.handle(...post("/api/voice/turn", { conversationId: null, text: "Prépare une tâche avec Opus" })))!.text();
+  const preamble = turns[0]!.options.preamble!;
+  expect(preamble).toContain("provider?, model?, effort?, speed?");
+  expect(preamble).toContain("jamais seulement dans instruction");
+  expect(preamble).toContain("réglages par défaut du projet");
+  expect(preamble).toContain("effectifs renvoyés par l’outil");
+  expect(preamble).toContain("même si Clément n’a précisé aucun réglage");
+  expect(preamble).toContain("Opus 5.5 en effort xhigh, je lance ?");
+  expect(preamble).toContain("seulement s'il dit oui");
+  expect(preamble).toContain("dans la Maison suit aussi le parcours prepare_agent puis launch_agent");
 });

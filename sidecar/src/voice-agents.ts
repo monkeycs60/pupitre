@@ -1,7 +1,9 @@
 import type { Database } from "bun:sqlite";
 import type { ConversationRunner } from "./runner";
 import type { ConversationStore } from "./stores/conversations";
-import { FALLBACK_PROJECT_LAUNCH_CONFIG, type Project } from "./stores/projects";
+import { FALLBACK_PROJECT_LAUNCH_CONFIG, type Project, type ProjectLaunchConfig } from "./stores/projects";
+import { isProvider } from "./events";
+import { DEFAULTS_BY_PROVIDER, EFFORTS_BY_PROVIDER, MODELS_BY_PROVIDER, SPEEDS } from "./provider-options";
 
 const MAX_INSTRUCTION = 8000;
 const MAX_ANSWER_CARD = 400;
@@ -72,12 +74,26 @@ export interface VoiceAgentNews {
   eventId: number;
 }
 
+export interface VoiceAgentSettingsInput {
+  provider?: unknown;
+  model?: unknown;
+  effort?: unknown;
+  speed?: unknown;
+}
+
+export interface VoiceAgentDraft extends ProjectLaunchConfig {
+  draftId: string;
+  project: string;
+  title: string;
+}
+
 interface Draft {
   callId: string;
   project: Pick<Project, "id" | "name">;
   title: string;
   instruction: string;
   heard: number;
+  launchConfig: ProjectLaunchConfig;
 }
 
 export interface VoiceAgentsDeps {
@@ -118,15 +134,17 @@ export class VoiceAgents {
     return this.openProjects().map((project) => project.name);
   }
 
-  prepare(input: { callId: string; project: string; title: string; instruction: string }) {
+  prepare(input: { callId: string; project: string; title: string; instruction: string } & VoiceAgentSettingsInput): VoiceAgentDraft {
     this.requireCall(input.callId);
     const project = this.resolveProject(input.project);
     const title = input.title.trim().slice(0, 80);
     const instruction = input.instruction.trim().slice(0, MAX_INSTRUCTION);
     if (!title || !instruction) throw new VoiceAgentError(400, "titre et consigne requis");
+    const launchConfig = this.resolveLaunchConfig(project.id, input);
+    this.dropDrafts(input.callId);
     const draftId = crypto.randomUUID().slice(0, 8);
-    this.drafts.set(draftId, { callId: input.callId, project, title, instruction, heard: this.heardCount(input.callId) });
-    return { draftId, project: project.name, title };
+    this.drafts.set(draftId, { callId: input.callId, project, title, instruction, launchConfig, heard: this.heardCount(input.callId) });
+    return { draftId, project: project.name, title, ...launchConfig };
   }
 
   async launch(input: { callId: string; draftId: string }): Promise<VoiceAgentView> {
@@ -139,7 +157,7 @@ export class VoiceAgents {
     this.drafts.delete(input.draftId);
     const response = await this.deps.request("/api/conversations", {
       projectId: draft.project.id,
-      ...this.launchConfig(draft.project.id),
+      ...draft.launchConfig,
       message: `${draft.instruction}\n\nDemande dictée par Clément pendant un appel vocal : un nom propre peut être mal transcrit.`,
     });
     if (!response.ok) throw new VoiceAgentError(502, `lancement refusé : ${await errorOf(response)}`);
@@ -255,6 +273,27 @@ export class VoiceAgents {
       throw new VoiceAgentError(found.length > 1 ? 409 : 404, `projet « ${name} » ${found.length > 1 ? "ambigu" : "inconnu"}. Projets : ${names}`);
     }
     return found[0]!;
+  }
+
+  private resolveLaunchConfig(projectId: string, input: VoiceAgentSettingsInput): ProjectLaunchConfig {
+    const defaults = this.launchConfig(projectId);
+    if (input.provider !== undefined && !isProvider(input.provider)) throw new VoiceAgentError(400, "provider invalide");
+    const modelProvider = input.model === undefined ? undefined : Object.entries(MODELS_BY_PROVIDER)
+      .find(([, models]) => (models as readonly unknown[]).includes(input.model))?.[0];
+    if (input.model !== undefined && !modelProvider) throw new VoiceAgentError(400, "modèle inconnu : utilise un identifiant du catalogue de prepare_agent");
+    const provider = isProvider(input.provider) ? input.provider : isProvider(modelProvider) ? modelProvider : defaults.provider;
+    if (modelProvider && modelProvider !== provider) throw new VoiceAgentError(400, `modèle incompatible avec ${provider}`);
+    const changedProvider = provider !== defaults.provider;
+    const model = typeof input.model === "string" ? input.model : changedProvider ? DEFAULTS_BY_PROVIDER[provider].model : defaults.model;
+    const efforts: readonly unknown[] = EFFORTS_BY_PROVIDER[provider];
+    const effort = input.effort === undefined
+      ? efforts.includes(defaults.effort) ? defaults.effort : DEFAULTS_BY_PROVIDER[provider].effort
+      : input.effort;
+    if (typeof effort !== "string" || !efforts.includes(effort)) throw new VoiceAgentError(400, `effort invalide pour ${provider}`);
+    const speed = input.speed === undefined ? provider === "codex" ? defaults.speed : "standard" : input.speed;
+    if (typeof speed !== "string" || !(SPEEDS as readonly string[]).includes(speed)) throw new VoiceAgentError(400, "vitesse invalide");
+    if (provider !== "codex" && speed === "fast") throw new VoiceAgentError(400, `vitesse fast indisponible pour ${provider}`);
+    return { provider, model, effort, speed: speed as ProjectLaunchConfig["speed"] };
   }
 
   private launchConfig(projectId: string) {

@@ -1,3 +1,4 @@
+import { EFFORTS_BY_PROVIDER, MODELS_BY_PROVIDER, SPEEDS } from "./provider-options";
 import type { AutomaticCalls } from "./automatic-calls";
 import type { TelegramCapture } from "./telegram-capture";
 import type { PersonalEnvironments } from "./personal-environments";
@@ -366,19 +367,6 @@ type WebSocketData =
   | { channel: "tickets"; projectId: string }
   | { channel: "navigation" };
 
-const EFFORTS_BY_PROVIDER = {
-  claude: ["low", "medium", "high", "xhigh", "max"],
-  codex: ["low", "medium", "high", "xhigh"],
-  grok: ["low", "medium", "high", "xhigh"],
-  reasonix: ["disabled", "low", "high", "max"],
-} as const satisfies Record<Provider, readonly string[]>;
-const MODELS_BY_PROVIDER = {
-  claude: ["fable-5.1", "opus-5.5", "sonnet-5.5", "haiku-5.5"],
-  codex: ["gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna"],
-  grok: ["grok-4.6", "grok-4.5"],
-  reasonix: ["go41"],
-} as const satisfies Record<Provider, readonly string[]>;
-const SPEEDS = ["standard", "fast"] as const;
 const DEFAULT_MESSAGE_MEDIA_MAX_BYTES = 25 * 1024 * 1024;
 
 class HttpError extends Error {

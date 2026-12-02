@@ -1,4 +1,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { createPupitreServer } from "../src/pupitre-mcp";
+import { VoiceAgents, VoiceAgentStore } from "../src/voice-agents";
+import { VoiceDiffere } from "../src/voice-differe";
 import type { Database } from "bun:sqlite";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -2591,4 +2596,71 @@ test("Jarvis répond par le sidecar, avec les en-têtes de Tauri", async () => {
   expect(cancelled.headers.get("access-control-allow-origin")).toBe("tauri://localhost");
   expect((await fetch(`${current!.baseUrl}/api/jarvis/jobs/inconnu`)).status).toBe(404);
   expect((await postJson("/api/jarvis/ask", { question: "" })).status).toBe(400);
+});
+
+test("voix de bout en bout : MCP prépare, attend une réponse, lance et persiste les réglages jusqu'au CLI", async () => {
+  const { deps, db, server, baseUrl } = current!;
+  const root = mkdtempSync(join(tmpdir(), "voice-launch-e2e-"));
+  mkdirSync(join(root, "maison"));
+  const project = deps.projects.create({ name: "Maison", path: join(root, "maison") });
+  const defaults = { provider: "claude", model: "sonnet-5.5", effort: "low", speed: "standard" } as const;
+  deps.projects.setLaunchConfig(project.id, "default", defaults);
+  deps.voiceDiffere = new VoiceDiffere({
+    conversations: deps.conversations,
+    runner: deps.runner,
+    projects: deps.projects,
+    subscribe: (listener) => deps.events.subscribe(listener),
+    speech: { warm: () => {}, transcribe: async () => { throw new Error("audio non utilisé"); }, speak: async () => { throw new Error("audio non utilisé"); } },
+    agents: new VoiceAgents({
+      store: new VoiceAgentStore(db), conversations: deps.conversations, projects: deps.projects, runner: deps.runner,
+      request: (path, body) => fetch(`${baseUrl}${path}`, { method: "POST", headers: jsonHeaders(), body: JSON.stringify(body) }),
+    }),
+  });
+  const opened = await postJson("/api/voice/turn", { text: "Prépare une tâche avec Opus 5.5 en effort xhigh" });
+  const opening = (await opened.text()).trim().split("\n").map((line) => JSON.parse(line));
+  const callId = opening[0].conversationId;
+  const mcp = createPupitreServer({ conversationId: callId, port: server.port!, voiceCall: true });
+  const client = new Client({ name: "voice-launch-e2e", version: "1" });
+  const [left, right] = InMemoryTransport.createLinkedPair();
+  await Promise.all([mcp.connect(left), client.connect(right)]);
+  try {
+    const tools = await client.listTools();
+    const schema = tools.tools.find((tool) => tool.name === "prepare_agent")!.inputSchema;
+    expect(Object.keys(schema.properties!)).toEqual(expect.arrayContaining(["provider", "model", "effort", "speed"]));
+    expect(schema.required).toEqual(["project", "title", "instruction"]);
+    const textOf = (result: Awaited<ReturnType<typeof client.callTool>>) => (result.content as Array<{ text: string }>)[0]!.text;
+    const args = { project: "Maison", title: "Vérification voix", instruction: "Réponds uniquement OK." };
+    const proposed = textOf(await client.callTool({ name: "prepare_agent", arguments: args }));
+    expect(proposed).toContain("provider claude, modèle sonnet-5.5, effort low, vitesse standard");
+    const chosen = textOf(await client.callTool({ name: "prepare_agent", arguments: { ...args, model: "opus-5.5", effort: "xhigh" } }));
+    expect(chosen).toContain("provider claude, modèle opus-5.5, effort xhigh, vitesse standard");
+    expect(chosen).toContain("je lance ?");
+    const draftId = chosen.match(/draft_id ([a-f0-9]+)/)![1]!;
+    const refused = await client.callTool({ name: "launch_agent", arguments: { draft_id: draftId } });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain("pas encore répondu");
+    expect(deps.conversations.listByProject(project.id)).toHaveLength(1);
+    const confirmed = await postJson("/api/voice/turn", { conversationId: callId, text: "Oui, lance avec ces réglages" });
+    await confirmed.text();
+    const argsFile = join(root, "claude-args");
+    process.env.FAKE_CLAUDE_ARGS_FILE = argsFile;
+    try {
+      const launched = await client.callTool({ name: "launch_agent", arguments: { draft_id: draftId } });
+      expect(launched.isError).not.toBe(true);
+      const agentId = textOf(launched).match(/agent_id ([a-f0-9-]+)/)![1]!;
+      await waitForRunnerIdle(agentId);
+      const listed = await (await fetch(`${baseUrl}/api/projects/${project.id}/conversations`)).json() as Array<{ id: string }>;
+      const stored = listed.find((conversation) => conversation.id === agentId);
+      expect(stored).toMatchObject({ project_id: project.id, title: args.title, provider: "claude", model: "opus-5.5", effort: "xhigh", speed: "standard" });
+      expect(readFileSync(argsFile, "utf8")).toContain("--model claude-opus-5-5");
+      expect(readFileSync(argsFile, "utf8")).toContain("--effort xhigh");
+      const replay = await client.callTool({ name: "launch_agent", arguments: { draft_id: draftId } });
+      expect(replay.isError).toBe(true);
+      expect(deps.conversations.listByProject(project.id)).toHaveLength(2);
+    } finally {
+      delete process.env.FAKE_CLAUDE_ARGS_FILE;
+    }
+  } finally {
+    await client.close();
+  }
 });
