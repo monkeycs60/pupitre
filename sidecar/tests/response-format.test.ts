@@ -40,6 +40,13 @@ test("les livrables de réflexion longs privilégient un HTML éphémère", () =
   expect(preamble).toContain("Un simple lien local ne constitue pas une livraison");
 });
 
+test("une demande qui se dessine reçoit un schéma légendé", () => {
+  const preamble = actionFormatPreamble(DEFAULT_ACTION_FORMAT);
+  expect(preamble).toContain("joins toujours un");
+  expect(preamble).toContain("schéma légendé");
+  expect(preamble).toContain("une photo de l'utilisateur ou une notice lue");
+});
+
 test("une décision remontée arrive recommandée et notée", () => {
   const preamble = actionFormatPreamble(DEFAULT_ACTION_FORMAT);
   expect(preamble).toContain("ne remonte que les");
