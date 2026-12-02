@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { track } from './analytics'
+import { prepareVoiceCall } from './api'
 import { defaultVoiceDeps, readDiffereOptions, rememberVoiceConversation, saveDiffereOptions } from './voiceDefaults'
 import type { DiffereOptions } from './voiceDiffere'
 import { createVoiceController, type VoiceController, type VoiceControllerDeps, type VoiceState } from './voiceSession'
@@ -54,6 +55,7 @@ export function openVoiceSetup() {
   }
   track('voice.open')
   update({ setupOpen: true, options: readDiffereOptions(), state: null })
+  void prepareVoiceCall().catch(() => undefined)
 }
 
 export async function closeVoiceSetup() {

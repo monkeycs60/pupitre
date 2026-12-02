@@ -763,3 +763,33 @@ done
     claudeSessions.shutdown();
   }
 });
+
+test("un process lancé d'avance sert le premier tour de la conversation créée sous son identifiant", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pupitre-prewarm-"));
+  const pids = join(dir, "pids");
+  const fake = join(dir, "fake-claude-persistant");
+  writeFileSync(fake, `#!/usr/bin/env bash
+echo "$$ $*" >> "${pids}"
+while read -r _; do
+  cat "${join(import.meta.dir, "fixtures/claude-basic.jsonl")}"
+done
+`);
+  chmodSync(fake, 0o755);
+  process.env.PUPITRE_CLAUDE_BIN = fake;
+  const launches = () => readFileSync(pids, "utf8").trim().split("\n");
+  try {
+    const id = crypto.randomUUID();
+    runner.prewarm(id, { projectId, model: "opus-5.5", effort: "low", title: "Appel vocal" });
+    for (let i = 0; i < 100 && !(await Bun.file(pids).exists()); i++) await Bun.sleep(20);
+
+    const conversation = convs.create({ id, projectId, provider: "claude", model: "opus-5.5", effort: "low", firstMessage: "Appel vocal" });
+    expect(conversation.id).toBe(id);
+    const outcome = await runner.runTurn(id, "Appel vocal", [], [], { responseFormat: false });
+
+    expect(outcome.state).toBe("done");
+    expect(launches()).toHaveLength(1);
+    expect(launches()[0]).toContain("--name Appel vocal");
+  } finally {
+    claudeSessions.shutdown();
+  }
+});

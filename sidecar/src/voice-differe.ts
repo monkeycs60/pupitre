@@ -29,6 +29,7 @@ const BRIEF = [
   "Clément te parle comme à son bras droit, de n'importe quel sujet. Réponds avec ce que sait la Maison (wiki, Vrac, agenda) et fais ce qu'il demande.",
   "Avant de parler d'un proche, lis sa fiche dans `wiki/gens/` ; avant de parler de films, lis `wiki/films.md`. Ne redemande pas ce qui y est déjà. S'il veut que tu l'interroges, pose une question à la fois et relance sur sa réponse.",
   "Une tâche de plus d'une minute dans la Maison suit aussi le parcours prepare_agent puis launch_agent décrit ci-dessous, avec les réglages dictés ou les défauts du projet : elle part dans une conversation en arrière-plan après confirmation.",
+  "Recherche web : l'outil WebSearch, jamais Tavily, Exa, Parallel ni Firecrawl Cloud, dont les crédits sont limités. Pour lire une page connue : `FIRECRAWL_CLOUD=off firecrawl-local scrape <url> --public-only --markdown`, gratuit et local.",
   "Ne range rien de toi-même pendant l'appel : un dernier message te le demandera.",
 ].join("\n");
 
@@ -90,9 +91,9 @@ export type VoiceTurnLine =
 export interface VoiceDiffereDeps {
   speech: Pick<LocalSpeech, "transcribe" | "speak" | "warm">;
   conversations: Pick<ConversationStore, "create" | "get" | "markRead">;
-  runner: Pick<ConversationRunner, "runTurn" | "isRunning">;
+  runner: Pick<ConversationRunner, "runTurn" | "isRunning" | "prewarm">;
   projects: { list(): Pick<Project, "id" | "path">[] };
-  agents: Pick<VoiceAgents, "registerCall" | "heard" | "unprompted" | "dropDrafts" | "projectNames" | "prepare" | "launch" | "message" | "stop" | "byCall" | "recent" | "news" | "reported" | "validateMessageSource" | "trackMessage">;
+  agents: Pick<VoiceAgents, "reserveCall" | "takeReservedCall" | "registerCall" | "heard" | "unprompted" | "dropDrafts" | "projectNames" | "prepare" | "launch" | "message" | "stop" | "byCall" | "recent" | "news" | "reported" | "validateMessageSource" | "trackMessage">;
   fallback?: (conversationId: string, text: string) => void;
   subscribe: (listener: (conversationId: string, event: StoredEvent) => void) => () => void;
   wait?: (ms: number) => Promise<void>;
@@ -120,6 +121,10 @@ export class VoiceDiffere {
         const spoken = await this.deps.speech.speak(text, isSpeechVoice(body?.voice) ? body.voice : "phonon");
         return Response.json({ audio: Buffer.from(spoken.wav).toString("base64"), seconds: spoken.seconds, usd: spoken.usd });
       }
+      if (pathname === "/api/voice/prepare") {
+        this.prepare();
+        return Response.json({ ok: true });
+      }
       if (pathname === "/api/voice/turn") {
         const body = await request.json().catch(() => null) as Record<string, unknown> | null;
         return await this.turn(body ?? {});
@@ -139,6 +144,18 @@ export class VoiceDiffere {
 
   private maison() {
     return this.deps.projects.list().find((project) => /\/maison\/?$/.test(project.path)) ?? null;
+  }
+
+  private prepare() {
+    const maison = this.maison();
+    if (!maison) throw new VoiceTurnError(404, "projet Maison introuvable dans Pupitre");
+    this.deps.speech.warm();
+    this.deps.runner.prewarm(this.deps.agents.reserveCall(), {
+      projectId: maison.id,
+      model: VOICE_MODEL,
+      effort: VOICE_EFFORT,
+      title: CALL_LABEL,
+    });
   }
 
   written(conversationId: string) {
@@ -205,7 +222,9 @@ export class VoiceDiffere {
     if (!conversationId) {
       this.deps.speech.warm();
       const prompt = openingPrompt(said, agents.projectNames());
+      const reserved = agents.takeReservedCall();
       const conversation = this.deps.conversations.create({
+        ...(reserved ? { id: reserved } : {}),
         projectId: maison.id,
         provider: "claude",
         model: VOICE_MODEL,

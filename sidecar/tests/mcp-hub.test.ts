@@ -127,21 +127,20 @@ test("avec sélection : garde tous les serveurs retenus et ne remplace que les s
   expect((servers.fake as { type: string }).type).toBe("http");
 });
 
-test("appel vocal : Vrac et Tavily sont chargés d'office, les autres serveurs et conversations ne changent pas", () => {
+test("appel vocal : Vrac est chargé d'office, les autres serveurs et conversations ne changent pas", () => {
   const { hub, home, fake } = setup();
   const vrac = { type: "http", url: "https://vrac.test/mcp" };
   const autre = { type: "http", url: "https://autre.test/mcp" };
-  writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers: { fake, tavily: fake, vrac, autre } }));
+  writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers: { fake, vrac, autre } }));
   hub.attach(() => 4999, (id) => id === "appel");
 
   const normal = hub.claudeServers(home, null, "texte");
-  expect(Object.keys(normal).sort()).toEqual(["fake", "tavily"]);
+  expect(Object.keys(normal)).toEqual(["fake"]);
   expect(JSON.stringify(normal)).not.toContain("alwaysLoad");
 
   const voice = hub.claudeServers(home, null, "appel");
   expect(voice).toEqual({
     fake: normal.fake,
-    tavily: { ...normal.tavily as object, alwaysLoad: true },
     vrac: { ...vrac, alwaysLoad: true },
   });
 

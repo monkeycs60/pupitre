@@ -118,6 +118,7 @@ export class ConversationStore {
   }
 
   create(input: {
+    id?: string;
     projectId: string;
     provider: Provider;
     model: string;
@@ -140,7 +141,7 @@ export class ConversationStore {
     originKey?: string | null;
     firstMessage: string;
   }): Conversation {
-    const id = crypto.randomUUID();
+    const id = input.id ?? crypto.randomUUID();
     const now = new Date().toISOString();
     const title = taskTitle(input.firstMessage);
     const summary = taskSummary(input.firstMessage);

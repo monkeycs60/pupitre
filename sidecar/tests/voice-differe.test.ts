@@ -21,6 +21,8 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
   let warmed = 0;
   const agentLog: string[] = [];
   const preparations: unknown[] = [];
+  const prewarms: unknown[] = [];
+  let reserved: string | null = null;
   const deps: VoiceDiffereDeps = {
     fallback: (id, text) => {
       fallbacks.push(text);
@@ -34,8 +36,9 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
     conversations: {
       create: ((input: Record<string, unknown>) => {
         created.push(input);
-        known.add("conv-1");
-        return { id: "conv-1" };
+        const id = typeof input.id === "string" ? input.id : "conv-1";
+        known.add(id);
+        return { id };
       }) as never,
       get: ((id: string) => known.has(id) ? { id } : null) as never,
       markRead: ((id: string) => {
@@ -44,6 +47,7 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
       }) as never,
     },
     runner: {
+      prewarm: (id, conv) => { prewarms.push([id, conv]); },
       runTurn: (async (conversationId: string, prompt: string, _images: string[], _attachments: unknown[], options: Turn["options"]) => {
         turns.push({ conversationId, prompt, options });
         await waiting;
@@ -69,6 +73,8 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
     agents: {
       validateMessageSource: () => undefined,
       trackMessage: () => undefined,
+      reserveCall: () => reserved ??= "conv-reservee",
+      takeReservedCall: () => { const id = reserved; reserved = null; return id; },
       registerCall: (id) => { agentLog.push(`call ${id}`); },
       heard: (id) => { agentLog.push(`heard ${id}`); },
       unprompted: (id) => { agentLog.push(`unprompted ${id}`); },
@@ -92,7 +98,7 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
     },
     wait: async () => undefined,
   };
-  return { service: new VoiceDiffere(deps), hold: () => { let release!: () => void; waiting = new Promise<void>((resolve) => { release = resolve; }); return release; }, fallbacks, setEvents: (events: typeof responseEvents) => { responseEvents = events; }, fail: (error: Error) => { thrown = error; }, turns, created, reads, agentLog, preparations, warmed: () => warmed, setRunning: (value: boolean) => { running = value; } };
+  return { service: new VoiceDiffere(deps), hold: () => { let release!: () => void; waiting = new Promise<void>((resolve) => { release = resolve; }); return release; }, fallbacks, setEvents: (events: typeof responseEvents) => { responseEvents = events; }, fail: (error: Error) => { thrown = error; }, turns, created, reads, agentLog, preparations, prewarms, warmed: () => warmed, setRunning: (value: boolean) => { running = value; } };
 }
 
 function post(path: string, body: unknown): [Request, string] {
@@ -129,6 +135,26 @@ test("premier tour : conversation Claude dans la Maison, consignes hors du fil",
   expect(turns[0]!.options.preamble).toContain("Projets ouverts : Affilae, Recall People.");
   expect(turns[0]!.options.preamble).toContain("dis seulement que tu écoutes");
   expect(turns[0]!.options.preamble).toContain("pupitre-ui");
+});
+
+test("ouvrir le panneau démarre la voix et Claude, et le premier tour prend la conversation réservée", async () => {
+  const { service, turns, created, prewarms, warmed, agentLog } = harness();
+
+  expect((await service.handle(...post("/api/voice/prepare", {})))!.status).toBe(200);
+  await service.handle(...post("/api/voice/prepare", {}));
+  expect(warmed()).toBe(2);
+  expect(created).toEqual([]);
+  expect(turns).toEqual([]);
+  const launch = ["conv-reservee", { projectId: "p-maison", model: "opus-5.5", effort: "low", title: "Appel vocal" }];
+  expect(prewarms).toEqual([launch, launch]);
+
+  const first = await lines(await service.handle(...post("/api/voice/turn", { conversationId: null, text: "" })));
+  expect(first[0]).toEqual({ type: "conversation", projectId: "p-maison", conversationId: "conv-reservee" });
+  expect(created[0]).toMatchObject({ id: "conv-reservee", model: "opus-5.5", effort: "low" });
+  expect(agentLog).toContain("call conv-reservee");
+
+  await lines(await service.handle(...post("/api/voice/turn", { conversationId: null, text: "" })));
+  expect(created[1]).not.toHaveProperty("id");
 });
 
 test("tour suivant : la réplique s'affiche telle quelle, la consigne vocale reste en préambule", async () => {

@@ -16,7 +16,7 @@ const HUB_PROTOCOL_VERSION = "2025-06-18";
 /** Serveurs qui tiennent un navigateur ou une session : un par agent. */
 const STATEFUL_SERVER = /playwright|puppeteer|browsermcp|chrome-devtools|selenium|browser/i;
 
-const VOICE_LOADED_SERVERS = new Set(["vrac", "tavily"]);
+const VOICE_LOADED_SERVER = "vrac";
 
 type JsonRpcId = string | number;
 type JsonRpcMessage = {
@@ -397,7 +397,7 @@ export class McpHub {
         const fromUser = sameDefinition(userServers[name], definition);
         shared[name] = { type: "http", url: this.register(name, { ...stdio, cwd: fromUser ? this.home : cwd }) };
       }
-      if (voiceCall && VOICE_LOADED_SERVERS.has(name)) {
+      if (voiceCall && name === VOICE_LOADED_SERVER) {
         shared[name] = { ...(shared[name] ?? definition) as object, alwaysLoad: true };
       }
     }

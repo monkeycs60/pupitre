@@ -174,5 +174,10 @@ export function retireClaudeSession(cliSessionId: string): void {
 /** Lance d'avance le process d'un premier tour sans reprise ; le tour suivant de même forme le reprend. */
 export function prewarmClaudeTurn(opts: TurnOptions): void {
   if (!persistenceEnabled() || opts.cliSessionId) return;
-  claudeSessions.warm({ bin: process.env.PUPITRE_CLAUDE_BIN ?? "claude", args: claudeTurnArgs(opts), cwd: opts.cwd });
+  claudeSessions.warm({
+    bin: process.env.PUPITRE_CLAUDE_BIN ?? "claude",
+    args: claudeTurnArgs(opts),
+    cwd: opts.cwd,
+    ...(opts.sessionName ? { name: opts.sessionName } : {}),
+  });
 }

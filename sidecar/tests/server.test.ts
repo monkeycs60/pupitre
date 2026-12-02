@@ -2715,7 +2715,7 @@ test("voix : onze secondes sans texte n’interrompent pas le flux ni sa répons
   deps.projects.create({ name: "Maison", path: join(root, "maison") });
   deps.voiceDiffere = new VoiceDiffere({
     conversations: deps.conversations, projects: deps.projects,
-    runner: { isRunning: () => false, runTurn: async () => { await Bun.sleep(11_000); return { state: "error", error: "outil annulé" }; } },
+    runner: { prewarm: () => {}, isRunning: () => false, runTurn: async () => { await Bun.sleep(11_000); return { state: "error", error: "outil annulé" }; } },
     subscribe: (listener) => deps.events.subscribe(listener),
     fallback: (id, text) => deps.events.broadcast(id, deps.conversations.appendStoredEvent(id, { type: "text-final", text })),
     speech: { warm: () => {}, transcribe: async () => { throw new Error("audio non utilisé"); }, speak: async () => { throw new Error("audio non utilisé"); } },

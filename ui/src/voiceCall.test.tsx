@@ -68,6 +68,27 @@ test('le micro demande confirmation en une ligne, sans choix de sujet', () => {
   expect(screen.getAllByRole('combobox')).toHaveLength(2)
 })
 
+test('ouvrir le panneau prépare l’appel avant la confirmation, et une préparation en échec ne gêne pas', async () => {
+  const requests: string[] = []
+  const defaultFetch = globalThis.fetch
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push(`${init?.method} ${String(input)}`)
+    throw new Error('sidecar injoignable')
+  }) as typeof fetch
+  try {
+    const fake = fakeDeps()
+    render(createElement(VoiceSetup, { deps: fake.deps, onOpenConversation: () => undefined }))
+    act(() => openVoiceSetup())
+    expect(requests).toContain('POST /api/voice/prepare')
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Démarrer' })) })
+    expect(requests.filter((request) => request.endsWith('/api/voice/prepare'))).toHaveLength(1)
+    expect(screen.queryByRole('alert')).toBeNull()
+  } finally {
+    globalThis.fetch = defaultFetch
+  }
+})
+
 test('démarrer ouvre la conversation et ferme la confirmation', async () => {
   const opened: string[] = []
   await call(fakeDeps(), opened)

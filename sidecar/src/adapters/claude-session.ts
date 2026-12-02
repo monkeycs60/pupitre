@@ -410,7 +410,7 @@ class ClaudeSessionPool {
   /** Process lancés d'avance, par forme, en attente de leur premier tour. */
   private spares = new Map<string, { session: ClaudeSession; timer: ReturnType<typeof setTimeout> }>();
 
-  warm(request: Pick<ClaudeTurnRequest, "bin" | "args" | "cwd">, ttlMs = SPARE_TTL_MS): void {
+  warm(request: Pick<ClaudeTurnRequest, "bin" | "args" | "cwd" | "name">, ttlMs = SPARE_TTL_MS): void {
     const shape = shapeOf(request);
     const existing = this.spares.get(shape);
     if (existing?.session.alive) {
@@ -419,7 +419,7 @@ class ClaudeSessionPool {
       existing.timer.unref?.();
       return;
     }
-    const child = spawnGroup(request.bin, request.args, { cwd: request.cwd, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawnGroup(request.bin, [...request.args, ...nameArgs(request.name)], { cwd: request.cwd, stdio: ["pipe", "pipe", "pipe"] });
     const session = new ClaudeSession(shape, child, (gone) => {
       this.forget(gone);
       if (this.spares.get(shape)?.session === gone) this.dropSpare(shape);

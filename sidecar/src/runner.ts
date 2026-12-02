@@ -14,7 +14,7 @@ import { claudeServerDefinitions } from "./mcp-inventory";
 import type { ActionFormat } from "./response-format";
 import { conversationCwd, conversationWorktrees } from "./workspace";
 import type { AutonomousTurnControls, EmitFn, RemoteControlHooks, RemoteControlState, SteerFn } from "./adapters/types";
-import { disableClaudeRemoteControl, enableClaudeRemoteControl, retireClaudeSession } from "./adapters/claude";
+import { disableClaudeRemoteControl, enableClaudeRemoteControl, prewarmClaudeTurn, retireClaudeSession } from "./adapters/claude";
 import { remoteIdleMs } from "./adapters/claude-session";
 import { withToolMentions } from "./tool-mentions";
 import { withConversationMentions } from "./conversation-references";
@@ -96,6 +96,9 @@ function selectedMcpServers(
   // pas de définition côté Claude.
   return { mcpServers: kept, mcpAllowed: project.mcp_servers };
 }
+
+type SessionConversation = Pick<Conversation,
+  "provider" | "model" | "effort" | "speed" | "permission_mode" | "worktree_path" | "worktree_paths" | "remote_control" | "title">;
 
 export class ConversationRunner {
   private active = new Map<string, ActiveTurn>();
@@ -438,7 +441,27 @@ export class ConversationRunner {
    * Options du provider qui ne dépendent pas du message : un process lancé pour
    * le téléphone doit avoir exactement celles du prochain tour.
    */
-  private sessionOptions(conversationId: string, conv: Conversation, project: Project) {
+  prewarm(conversationId: string, conv: { projectId: string; model: string; effort: string; title: string }): void {
+    const project = this.projects.get(conv.projectId);
+    if (!project) return;
+    prewarmClaudeTurn({
+      ...this.sessionOptions(conversationId, {
+        provider: "claude",
+        model: conv.model,
+        effort: conv.effort,
+        speed: null,
+        permission_mode: null,
+        worktree_path: null,
+        remote_control: false,
+        title: conv.title,
+      }, project),
+      prompt: "",
+      cliSessionId: null,
+      images: [],
+    });
+  }
+
+  private sessionOptions(conversationId: string, conv: SessionConversation, project: Project) {
     const sidecarPort = this.port();
     const permissionMode = conv.permission_mode ?? project.permission_mode;
     const cwd = conversationCwd(project, conv);

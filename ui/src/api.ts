@@ -1584,6 +1584,10 @@ export function launchRequest<T>(path: string, method = 'GET', body?: unknown): 
 
 export type VoiceSpeechVoice = 'phonon' | 'piper' | 'google'
 
+export async function prepareVoiceCall(): Promise<void> {
+  await fetchJson('/api/voice/prepare', jsonPost({}))
+}
+
 export function transcribeVoice(wav: Blob): Promise<{ text: string; ms: number }> {
   return fetchJson('/api/voice/transcribe', { method: 'POST', headers: { 'content-type': 'audio/wav' }, body: wav })
 }

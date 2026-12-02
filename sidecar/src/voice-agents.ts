@@ -25,14 +25,26 @@ interface AgentRow {
 }
 
 export class VoiceAgentStore {
+  private reserved: string | null = null;
+
   constructor(private db: Database) {}
 
   registerCall(conversationId: string) {
     this.db.query("INSERT OR IGNORE INTO voice_calls (conversation_id, created_at) VALUES (?, ?)").run(conversationId, new Date().toISOString());
   }
 
+  reserveCall(): string {
+    return this.reserved ??= crypto.randomUUID();
+  }
+
+  takeReservedCall(): string | null {
+    const id = this.reserved;
+    this.reserved = null;
+    return id;
+  }
+
   isCall(conversationId: string): boolean {
-    return this.db.query("SELECT 1 FROM voice_calls WHERE conversation_id = ?").get(conversationId) !== null;
+    return conversationId === this.reserved || this.db.query("SELECT 1 FROM voice_calls WHERE conversation_id = ?").get(conversationId) !== null;
   }
 
   add(callId: string, conversationId: string, origin: AgentRow["origin"] = "created", reportedEventId = 0) {
@@ -121,6 +133,14 @@ export class VoiceAgents {
 
   registerCall(callId: string) {
     this.deps.store.registerCall(callId);
+  }
+
+  reserveCall(): string {
+    return this.deps.store.reserveCall();
+  }
+
+  takeReservedCall(): string | null {
+    return this.deps.store.takeReservedCall();
   }
 
   heard(callId: string) {
