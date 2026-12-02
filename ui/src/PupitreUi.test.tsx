@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import Markdown from './Markdown'
 import { resetImageLookup } from './imageLookup'
 import { TaskSelectionContext, TaskToggleContext } from './taskToggle'
@@ -227,6 +227,42 @@ describe('bloc pupitre-ui', () => {
       const found = await screen.findByAltText('Dune')
       expect(found.getAttribute('src')).toBe('https://covers.dev/dune.jpg')
       expect(requests).toEqual(['/api/image-search?q=Dune&kind=book&author=Frank+Herbert'])
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
+  test('des notes Babelio sans find font chercher une couverture, avec toutes les pages citées', async () => {
+    const requests: string[] = []
+    const original = globalThis.fetch
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      requests.push(String(input))
+      return new Response(JSON.stringify({ image: 'https://covers.dev/snyder.jpg' }), { headers: { 'content-type': 'application/json' } })
+    }) as typeof fetch
+    try {
+      render(<Markdown>{fence({ type: 'list', items: [{ title: 'Terres de sang', subtitle: 'Roman historique, Timothy Snyder', href: 'https://babelio.dev/a', description: 'Histoire.', ratings: [{ source: 'Babelio', value: '4,4/5' }, { source: 'Goodreads', value: '4,4/5', href: 'https://goodreads.dev/b' }], links: [{ label: 'Vinted', href: 'https://vinted.dev/c' }] }] })}</Markdown>)
+      await screen.findByAltText('Terres de sang')
+      const params = new URL(requests[0], 'http://pupitre.test').searchParams
+      expect([params.get('kind'), params.get('author')]).toEqual(['book', 'Timothy Snyder'])
+      expect(params.getAll('page')).toEqual(['https://babelio.dev/a', 'https://goodreads.dev/b', 'https://vinted.dev/c'])
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
+  test('un échec n’est jamais gardé : un ancien échec enregistré est recherché à nouveau', async () => {
+    const original = globalThis.fetch
+    let answer: unknown = { image: 'https://covers.dev/trouvee.jpg' }
+    globalThis.fetch = (async () => new Response(JSON.stringify(answer), { headers: { 'content-type': 'application/json' } })) as typeof fetch
+    try {
+      localStorage.setItem('pupitre.image-lookup', JSON.stringify({ 'book:germinal:::': null }))
+      resetImageLookup()
+      render(<Markdown>{fence({ type: 'list', find: 'book', items: [{ title: 'Germinal', description: 'Zola.' }] })}</Markdown>)
+      expect((await screen.findByAltText('Germinal')).getAttribute('src')).toBe('https://covers.dev/trouvee.jpg')
+      answer = { image: null }
+      render(<Markdown>{fence({ type: 'list', find: 'book', items: [{ title: 'Introuvable', description: 'Rien.' }] })}</Markdown>)
+      await waitFor(() => expect(document.querySelector('.ui-image-fallback:not(.is-loading)')).not.toBeNull())
+      expect(Object.keys(JSON.parse(localStorage.getItem('pupitre.image-lookup') ?? '{}'))).toEqual(['book:germinal:::'])
     } finally {
       globalThis.fetch = original
     }

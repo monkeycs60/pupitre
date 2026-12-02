@@ -174,6 +174,7 @@ const MAX_CRITERIA = 8
 const MAX_CHART_LABELS = 60
 const MAX_ITEMS = 24
 const MAX_POINTS = 4
+const MAX_PAGES = 5
 
 const TYPE_ALIASES: Record<string, UiSpec['type']> = {
   choice: 'choice', choices: 'choice', select: 'choice', question: 'choice', options: 'choice', choix: 'choice',
@@ -254,7 +255,8 @@ const IMAGE_KINDS: Record<string, ImageKind> = {
   book: 'book', livre: 'book', books: 'book', livres: 'book', bd: 'book', manga: 'book',
   game: 'game', jeu: 'game', games: 'game', jeux: 'game', 'video-game': 'game',
   repo: 'repo', github: 'repo', library: 'repo', framework: 'repo', bibliotheque: 'repo', 'bibliothèque': 'repo', package: 'repo',
-  any: 'any', wikipedia: 'any', film: 'any', movie: 'any', place: 'any', lieu: 'any', person: 'any', tool: 'any', true: 'any',
+  film: 'film', films: 'film', movie: 'film', serie: 'film', 'série': 'film', tv: 'film', series: 'film',
+  any: 'any', wikipedia: 'any', place: 'any', lieu: 'any', person: 'any', tool: 'any', true: 'any',
 }
 
 function imageKind(value: unknown): ImageKind | null {
@@ -262,29 +264,55 @@ function imageKind(value: unknown): ImageKind | null {
   return typeof value === 'string' ? IMAGE_KINDS[value.toLowerCase()] ?? null : null
 }
 
-/** Auteur ou réalisateur tiré d'un sous-titre « 2024 · 2 h 46 · Denis Villeneuve » : le premier morceau sans chiffre. */
+const GENRE = /^(roman|essai|bd|bande|manga|récit|biographie|polar|policier|thriller|science|fantasy|histoire|édition|poche|traduit|tome|collection|nouvelle|série|film)/iu
+
+/** Auteur ou réalisateur tiré d'un sous-titre « 2024 · 2 h 46 · Denis Villeneuve » : le premier morceau sans chiffre ni genre. */
 function creator(value: string | null): string | null {
-  return value?.split(/\s*[·,|]\s*/u).find((part) => part && !/\d/u.test(part)) ?? null
+  return value?.split(/\s*[·,|]\s*/u).find((part) => part && !/\d/u.test(part) && !GENRE.test(part)) ?? null
+}
+
+function yearOf(value: string | null): number | null {
+  const found = value?.match(/(?<!\d)(1[89]\d{2}|20\d{2})(?!\d)/u)
+  return found ? Number(found[1]) : null
+}
+
+const KIND_HINTS: Array<[ImageKind, RegExp]> = [
+  ['book', /babelio|goodreads|booknode|senscritique\.com\/(?:livre|bd)|bdgest|mangacollec/iu],
+  ['film', /allocin[ée]|imdb|rotten ?tomatoes|letterboxd|themoviedb|senscritique\.com\/(?:film|serie)/iu],
+  ['game', /steam|opencritic|jeuxvideo\.com|metacritic\.com\/game|senscritique\.com\/jeuvideo/iu],
+]
+
+/** Nature d'un élément que l'agent n'a pas précisée, lue dans sa fiche ou ses notes du public. */
+function guessKind(href: string | null, rated: Rating[]): ImageKind | null {
+  const sources = [href, ...rated.flatMap((rating) => [rating.source, rating.href])].filter((value): value is string => value !== null)
+  return KIND_HINTS.find(([, hint]) => sources.some((source) => hint.test(source)))?.[0] ?? null
 }
 
 /**
  * Recherche d'image confiée à Pupitre : {"image":{"find":"Titre Auteur","kind":"book"}}
  * sur un élément, ou "find":"book" sur la liste pour chercher chaque titre. Un
- * élément lié sans image prend l'image d'aperçu de sa page.
+ * élément lié ou noté par le public est cherché même sans find.
  */
 function imageQuery(record: Raw, title: string, subtitle: string | null, listKind: ImageKind | null): ImageQuery | null {
-  const page = safeHref(record.href ?? record.url ?? record.link)
+  const href = safeHref(record.href ?? record.url ?? record.link)
+  const rated = ratings(record.ratings ?? record.audience)
   const raw = record.image ?? record.cover ?? record.img
-  if (isRecord(raw)) {
-    const query = text(raw.find, raw.query, raw.search)
-    if (query) return { query, kind: imageKind(raw.kind) ?? listKind ?? 'any', page: safeHref(raw.page) ?? page }
+  const asked = isRecord(raw) ? text(raw.find, raw.query, raw.search) : text(record.find, record.imageQuery)
+  const askedKind = imageKind(isRecord(raw) ? raw.kind : record.kind) ?? listKind
+  const guessed = guessKind(href, rated)
+  const kind = askedKind === null || askedKind === 'any' ? guessed ?? askedKind ?? (asked ? 'any' : 'page') : askedKind
+  const ownPage = isRecord(raw) ? safeHref(raw.page) : null
+  const pages = [...new Set([ownPage, href, ...rated.map((rating) => rating.href), ...links(record.links).map((link) => link.href)])]
+    .filter((page): page is string => page !== null)
+    .slice(0, MAX_PAGES)
+  if (kind === 'page' && pages.length === 0) return null
+  return {
+    query: asked ?? title,
+    kind,
+    ...(pages.length > 0 ? { pages } : {}),
+    ...(kind === 'book' && !asked ? { author: creator(subtitle) } : {}),
+    ...(kind === 'film' || kind === 'any' ? { year: yearOf(subtitle) } : {}),
   }
-  const explicit = text(record.find, record.imageQuery)
-  if (explicit) return { query: explicit, kind: imageKind(record.kind) ?? listKind ?? 'any', page }
-  if (listKind) {
-    return { query: title, kind: listKind, page, author: listKind === 'book' ? creator(subtitle) : null }
-  }
-  return page ? { query: title, kind: 'page', page } : null
 }
 
 const COUNT = new Intl.NumberFormat('fr-FR', { notation: 'compact', maximumFractionDigits: 1 })

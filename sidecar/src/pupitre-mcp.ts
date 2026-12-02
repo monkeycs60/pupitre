@@ -151,15 +151,15 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
   }, publish);
   server.registerTool("find_image", {
     title: "Trouver une image vérifiée",
-    description: "Cherche des images réelles pour un composant ```pupitre-ui : couvertures de livres (Open Library), jaquettes et captures de jeux (Steam), aperçus de dépôts GitHub, vignettes Wikipédia pour un film, un lieu, une personne ou un objet. Chaque URL rendue a répondu en image : reprends-la telle quelle, ne l'invente jamais. Un appel par élément ; sans résultat, omets l'image.",
+    description: "Cherche des images réelles pour un composant ```pupitre-ui : couvertures de livres (Goodreads, Apple Livres, Open Library), affiches de films et séries (IMDb), jaquettes et captures de jeux (Steam), aperçus de dépôts GitHub, vignettes Wikipédia pour un lieu, une personne ou un objet. Chaque URL rendue a répondu en image : reprends-la telle quelle, ne l'invente jamais. Un appel par élément ; sans résultat, omets l'image.",
     inputSchema: {
       query: z.string().min(2).max(200).describe("Titre et auteur, nom du jeu, ISBN ou sujet Wikipédia."),
-      kind: z.enum(["book", "game", "repo", "any"]).optional().default("any").describe("book : Open Library puis Wikipédia ; game : Steam puis Wikipédia ; repo : aperçu GitHub d'un dépôt (owner/nom) pour une bibliothèque ou un framework ; any : Wikipédia seul."),
+      kind: z.enum(["book", "film", "game", "repo", "any"]).optional().default("any").describe("book : couverture, édition française d'abord ; film : affiche d'un film ou d'une série ; game : jaquette ; repo : aperçu GitHub d'un dépôt (owner/nom) pour une bibliothèque ou un framework ; any : Wikipédia seul."),
       lang: z.enum(["fr", "en"]).optional().default("fr"),
       limit: z.number().int().min(1).max(5).optional().default(3),
       screenshots: z.boolean().optional().default(false).describe("Pour un jeu Steam : ajoute jusqu'à six captures, pour une gallery."),
     },
-  }, async (args: { query: string; kind?: "book" | "game" | "repo" | "any"; lang?: "fr" | "en"; limit?: number; screenshots?: boolean }) => {
+  }, async (args: { query: string; kind?: "book" | "film" | "game" | "repo" | "any"; lang?: "fr" | "en"; limit?: number; screenshots?: boolean }) => {
     const found = await findImages(args.query, args);
     return text(describeImages(args.query, found), found.results.length === 0 && found.errors.length > 0);
   });

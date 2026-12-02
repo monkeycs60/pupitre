@@ -1,30 +1,39 @@
 import { useSyncExternalStore } from 'react'
 import { httpUrl } from './transport'
 
-export type ImageKind = 'book' | 'game' | 'repo' | 'any' | 'page'
+export type ImageKind = 'book' | 'film' | 'game' | 'repo' | 'any' | 'page'
 
 export interface ImageQuery {
   query: string
   kind: ImageKind
-  /** Page citée par l'agent : son image d'aperçu sert d'affiche ou de visuel. */
-  page?: string | null
-  /** Auteur d'un livre, cherché avec le titre sur Open Library seulement. */
+  /** Pages citées par l'agent, la fiche de l'élément d'abord : leur image d'aperçu sert d'affiche ou de visuel. */
+  pages?: string[]
+  /** Auteur d'un livre, cherché avec le titre dans les catalogues. */
   author?: string | null
+  /** Année d'une œuvre : départage les homonymes. */
+  year?: number | null
 }
 
 interface Entry {
   pending: boolean
   url: string | null
+  at: number
 }
 
 const STORAGE_KEY = 'pupitre.image-lookup'
 const STORAGE_LIMIT = 400
+const MAX_PARALLEL = 3
+const RETRY_MISS_MS = 5 * 60 * 1000
+const PENDING_RETRY_MS = 3_000
+const MAX_PENDING_RETRIES = 3
 const entries = new Map<string, Entry>()
 const listeners = new Set<() => void>()
+const waiting: Array<() => void> = []
+let running = 0
 let loaded = false
 
 function keyOf(lookup: ImageQuery): string {
-  return `${lookup.kind}:${lookup.query.trim().toLocaleLowerCase('fr-FR')}:${lookup.author ?? ''}:${lookup.page ?? ''}`
+  return `${lookup.kind}:${lookup.query.trim().toLocaleLowerCase('fr-FR')}:${lookup.author ?? ''}:${lookup.year ?? ''}:${lookup.pages?.join(' ') ?? ''}`
 }
 
 function load() {
@@ -33,40 +42,70 @@ function load() {
   try {
     const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as Record<string, string | null>
     for (const [key, url] of Object.entries(stored)) {
-      if (url === null || (typeof url === 'string' && url.startsWith('https://'))) entries.set(key, { pending: false, url })
+      if (typeof url === 'string' && url.startsWith('https://')) entries.set(key, { pending: false, url, at: 0 })
     }
   } catch { /* cache illisible : on redemande */ }
 }
 
 function persist() {
   try {
-    const done = [...entries].filter(([, entry]) => !entry.pending).slice(-STORAGE_LIMIT)
+    const done = [...entries].filter(([, entry]) => entry.url !== null).slice(-STORAGE_LIMIT)
     localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(done.map(([key, entry]) => [key, entry.url]))))
   } catch { /* stockage plein ou indisponible */ }
 }
 
-function settle(key: string, url: string | null, remember: boolean) {
-  entries.set(key, { pending: false, url })
-  if (remember) persist()
+function settle(key: string, url: string | null) {
+  entries.set(key, { pending: false, url, at: Date.now() })
+  if (url !== null) persist()
   for (const listener of listeners) listener()
 }
 
-function request(key: string, lookup: ImageQuery) {
-  entries.set(key, { pending: true, url: null })
+function drain() {
+  while (running < MAX_PARALLEL) {
+    const next = waiting.shift()
+    if (!next) return
+    running += 1
+    next()
+  }
+}
+
+function release() {
+  running -= 1
+  drain()
+}
+
+async function ask(lookup: ImageQuery): Promise<{ url: string | null; pending: boolean }> {
   const params = new URLSearchParams({
     q: lookup.query,
     kind: lookup.kind,
     ...(lookup.author ? { author: lookup.author } : {}),
-    ...(lookup.page ? { page: lookup.page } : {}),
+    ...(lookup.year ? { year: String(lookup.year) } : {}),
   })
-  fetch(httpUrl(`/api/image-search?${params}`))
-    .then(async (response) => {
-      if (!response.ok) return settle(key, null, false)
-      const data = await response.json() as { image?: unknown }
-      const url = typeof data.image === 'string' && data.image.startsWith('https://') ? data.image : null
-      settle(key, url, true)
-    })
-    .catch(() => settle(key, null, false))
+  for (const page of lookup.pages ?? []) params.append('page', page)
+  const response = await fetch(httpUrl(`/api/image-search?${params}`))
+  if (!response.ok) return { url: null, pending: false }
+  const data = await response.json() as { image?: unknown; pending?: unknown }
+  const url = typeof data.image === 'string' && data.image.startsWith('https://') ? data.image : null
+  return { url, pending: data.pending === true }
+}
+
+function request(key: string, lookup: ImageQuery, retries = 0) {
+  entries.set(key, { pending: true, url: null, at: Date.now() })
+  waiting.push(() => {
+    ask(lookup)
+      .then(({ url, pending }) => {
+        if (pending && retries < MAX_PENDING_RETRIES) {
+          setTimeout(() => request(key, lookup, retries + 1), PENDING_RETRY_MS)
+        } else settle(key, url)
+      })
+      .catch(() => settle(key, null))
+      .finally(release)
+  })
+  drain()
+}
+
+function needsRequest(entry: Entry | undefined): boolean {
+  return !entry || (!entry.pending && entry.url === null && Date.now() - entry.at > RETRY_MISS_MS)
 }
 
 function subscribe(listener: () => void) {
@@ -76,18 +115,19 @@ function subscribe(listener: () => void) {
 
 /**
  * Image trouvée par le sidecar pour un titre. La première lecture lance la
- * recherche ; le résultat, même vide, est gardé pour ne pas redemander à
- * chaque affichage du fil.
+ * recherche ; une image trouvée est gardée, un échec se retente au bout de cinq
+ * minutes.
  */
 export function useImageLookup(lookup: ImageQuery | null): Entry | null {
   load()
   const key = lookup ? keyOf(lookup) : null
   const entry = useSyncExternalStore(subscribe, () => (key ? entries.get(key) ?? null : null))
-  if (key && lookup && !entries.has(key)) request(key, lookup)
+  if (key && lookup && needsRequest(entries.get(key))) request(key, lookup)
   return entry
 }
 
 export function resetImageLookup() {
   entries.clear()
+  waiting.length = 0
   loaded = false
 }

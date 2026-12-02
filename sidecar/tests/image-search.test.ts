@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import { describeImages, findImages } from "../src/image-search";
+import { bookScore } from "../src/image-match";
+import { describeImages, findImages, firstImage, handleImageSearch, pageImage } from "../src/image-search";
+import type { ImageResult } from "../src/image-search";
 
 type Route = (url: URL, init?: RequestInit) => Response | undefined;
 
@@ -20,6 +22,106 @@ function fakeFetch(routes: Route[], dead: string[] = []): typeof fetch {
 }
 
 const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
+
+const cover = (image: string): ImageResult => ({ source: "page", title: "x", subtitle: null, image, page: "https://x.dev" });
+
+test("un livre prend l'édition française de Goodreads, en grand, sans résumé ni autre tome", async () => {
+  const fetcher = fakeFetch([
+    (url) => url.hostname === "www.goodreads.com"
+      ? json([
+        { title: "Résumé de Terres de sang", author: { name: "Timothy Snyder" }, imageUrl: "https://i.gr-assets.com/books/1/1._SY75_.jpg", bookUrl: "/book/show/1" },
+        { title: "Terres de sang", author: { name: "Un Homonyme" }, imageUrl: "https://i.gr-assets.com/books/1/2._SY75_.jpg", bookUrl: "/book/show/2" },
+        { title: "Terres de sang: L'Europe entre Hitler et Staline", author: { name: "Timothy Snyder" }, imageUrl: "https://i.gr-assets.com/books/1/3._SY75_.jpg", bookUrl: "/book/show/3" },
+      ])
+      : undefined,
+  ]);
+  const { results } = await findImages("Terres de sang", { kind: "book", author: "Timothy Snyder", limit: 1, fetch: fetcher });
+  expect(results).toEqual([{
+    source: "goodreads",
+    title: "Terres de sang: L'Europe entre Hitler et Staline",
+    subtitle: "Timothy Snyder",
+    image: "https://i.gr-assets.com/books/1/3._SY600_.jpg",
+    page: "https://www.goodreads.com/book/show/3",
+  }]);
+});
+
+test("Apple Livres prend le relais quand Goodreads n'a qu'une couverture vide ou un autre tome", async () => {
+  const fetcher = fakeFetch([
+    (url) => url.hostname === "www.goodreads.com"
+      ? json([
+        { title: "One Piece, Tome 18 : Ace entre en scène", author: { name: "Eiichiro Oda" }, imageUrl: "https://i.gr-assets.com/books/1/18._SY75_.jpg" },
+        { title: "One Piece, tome 1", author: { name: "Eiichiro Oda" }, imageUrl: "https://s.gr-assets.com/assets/nophoto/book/50x75.png" },
+      ])
+      : undefined,
+    (url) => url.hostname === "itunes.apple.com"
+      ? json({ results: [{ trackName: "One Piece Tome 1", artistName: "Eiichiro Oda", artworkUrl100: "https://is1-ssl.mzstatic.com/a/9782331009532.jpg/100x100bb.jpg", trackViewUrl: "https://books.apple.com/1" }] })
+      : undefined,
+  ]);
+  const { results } = await findImages("One Piece, tome 1", { kind: "book", author: "Eiichiro Oda", limit: 1, fetch: fetcher });
+  expect(results.map((result) => result.image)).toEqual(["https://is1-ssl.mzstatic.com/a/9782331009532.jpg/600x600bb.jpg"]);
+});
+
+test("le bon titre du bon auteur l'emporte, un homonyme ou un dérivé ne compte pas", () => {
+  const score = (title: string, author: string | null, asked: string, by: string | null) => bookScore({ title, author }, asked, by);
+  expect(score("Dune (Dune, #1)", "Frank Herbert", "Dune", "Frank Herbert")).toBeGreaterThan(score("The Road to Dune", "Frank Herbert", "Dune", "Frank Herbert"));
+  expect(score("L'Empire ultime (Fils-des-brumes, #1)", "Brandon Sanderson", "Fils-des-Brumes, tome 1 : L'Empire ultime", "Brandon Sanderson")).toBeGreaterThan(0.85);
+  expect(score("L'Arabe du futur 1", "Riad Sattouf", "L'Arabe du futur", "Riad Sattouf")).toBeGreaterThan(score("L'Arabe du futur 5 : Une jeunesse", "Riad Sattouf", "L'Arabe du futur", "Riad Sattouf"));
+  expect(score("La Seconde Guerre mondiale", "Claude Quétel", "La Seconde Guerre mondiale", "Antony Beevor")).toBe(0);
+  expect(score("Summary of Atomic Habits by James Clear", "James Clear", "Atomic Habits", "James Clear")).toBe(0);
+  expect(score("Stalingrad", "Antony Beevor", "La Seconde Guerre mondiale", "Antony Beevor")).toBe(0);
+});
+
+test("une affiche de film vient d'IMDb, l'année départageant les homonymes", async () => {
+  const entry = (id: string, l: string, y: number, qid = "movie") => ({ id, l, y, qid, i: { imageUrl: `https://m.media-amazon.com/images/M/${id}._V1_.jpg` } });
+  const fetcher = fakeFetch([
+    (url) => url.hostname === "v3.sg.media-imdb.com"
+      ? json({ d: [entry("in1", "Holiday Guide", 2024), entry("tt1", "Shogun", 1980, "tvMiniSeries"), entry("tt2", "Shōgun", 2024, "tvSeries"), entry("tt3", "Shogun", 2024, "videoGame")] })
+      : undefined,
+  ]);
+  const { results } = await findImages("Shogun", { kind: "film", year: 2024, limit: 3, fetch: fetcher });
+  expect(results.map((result) => result.image)).toEqual(["https://m.media-amazon.com/images/M/tt2._V1_UX500_.jpg"]);
+  const game = await findImages("Shogun", { kind: "game", limit: 1, fetch: fetcher });
+  expect(game.results.map((result) => result.page)).toEqual(["https://www.imdb.com/title/tt3/"]);
+});
+
+test("un jeu au nom différent n'illustre pas la recherche Steam", async () => {
+  const fetcher = fakeFetch([
+    (url) => url.pathname === "/api/storesearch/" ? json({ items: [{ id: 1, name: "Cozy Farm" }] }) : undefined,
+  ]);
+  expect((await findImages("Astro Bot", { kind: "game", fetch: fetcher })).results).toEqual([]);
+});
+
+test("une fiche bloquée laisse les autres pages citées illustrer le livre", async () => {
+  const read: string[] = [];
+  const found = await firstImage(
+    { query: "Livre introuvable C", kind: "book", pages: ["https://babelio.dev/c", "https://goodreads.dev/c"] },
+    {
+      search: async () => ({ results: [], errors: [] }),
+      readPage: async (page) => { read.push(page); return page.includes("goodreads") ? cover("https://img.dev/c.jpg") : null; },
+    },
+  );
+  expect(found?.image).toBe("https://img.dev/c.jpg");
+  expect(read).toEqual(["https://babelio.dev/c", "https://goodreads.dev/c"]);
+});
+
+test("l'échec d'une recherche est retenté après cinq minutes, une image est gardée la journée", async () => {
+  let calls = 0;
+  const sources = { search: async () => { calls += 1; return { results: calls > 1 ? [cover("https://img.dev/d.jpg")] : [], errors: [] }; }, readPage: async () => null };
+  const request = { query: "Livre lent D", kind: "book" as const };
+  const now = Date.now;
+  try {
+    expect(await firstImage(request, sources)).toBeNull();
+    expect(await firstImage(request, sources)).toBeNull();
+    expect(calls).toBe(1);
+    Date.now = () => now() + 6 * 60 * 1000;
+    expect((await firstImage(request, sources))?.image).toBe("https://img.dev/d.jpg");
+    Date.now = () => now() + 60 * 60 * 1000;
+    await firstImage(request, sources);
+    expect(calls).toBe(2);
+  } finally {
+    Date.now = now;
+  }
+});
 
 test("un livre prend la couverture Open Library et écarte une couverture morte", async () => {
   const fetcher = fakeFetch([
@@ -77,7 +179,7 @@ test("une source en panne passe à la suivante et l'erreur est rapportée", asyn
   ]);
   const found = await findImages("Dune Herbert", { kind: "book", fetch: fetcher });
   expect(found.results.map((result) => result.source)).toEqual(["wikipedia"]);
-  expect(found.errors).toEqual(["openlibrary : 503 sur openlibrary.org"]);
+  expect(found.errors).toContain("openlibrary : 503 sur openlibrary.org");
 });
 
 test("sans résultat, la consigne dit d'omettre l'image", () => {
@@ -85,14 +187,13 @@ test("sans résultat, la consigne dit d'omettre l'image", () => {
 });
 
 test("la route rend la première image et ne cherche qu'une fois par titre", async () => {
-  const { firstImage, handleImageSearch } = await import("../src/image-search");
   let calls = 0;
   const search = async () => {
     calls += 1;
     return { results: [{ source: "openlibrary" as const, title: "Dune", subtitle: null, image: "https://covers.dev/d.jpg", page: "https://openlibrary.org/d" }], errors: [] };
   };
-  expect(await firstImage("Dune Herbert unique", "book", search)).toMatchObject({ image: "https://covers.dev/d.jpg" });
-  expect(await firstImage("dune herbert unique ", "book", search)).toMatchObject({ image: "https://covers.dev/d.jpg" });
+  expect(await firstImage({ query: "Dune Herbert unique", kind: "book" }, { search })).toMatchObject({ image: "https://covers.dev/d.jpg" });
+  expect(await firstImage({ query: "dune herbert unique ", kind: "book" }, { search })).toMatchObject({ image: "https://covers.dev/d.jpg" });
   expect(calls).toBe(1);
 
   expect(await handleImageSearch(new Request("http://x/api/other"), "/api/other")).toBeNull();
@@ -118,11 +219,11 @@ test("un dépôt GitHub donne son aperçu social", async () => {
 });
 
 test("l'aperçu d'une page citée donne son image, jamais sur un hôte local", async () => {
-  const { pageImage } = await import("../src/image-search");
-  const fetcher = (async () => new Response(
-    '<html><head><title>Dune : Deuxième Partie</title><meta content="/pictures/dune.jpg" property="og:image" /></head></html>',
+  const page = (image: string) => fakeFetch([() => new Response(
+    `<html><head><title>Dune : Deuxième Partie</title><meta content="${image}" property="og:image" /></head></html>`,
     { headers: { "content-type": "text/html; charset=utf-8" } },
-  )) as unknown as typeof fetch;
+  )], ["/morte.jpg"]);
+  const fetcher = page("/pictures/dune.jpg");
   expect(await pageImage("https://www.allocine.fr/film/1", fetcher)).toMatchObject({
     source: "page",
     title: "Dune : Deuxième Partie",
@@ -130,17 +231,18 @@ test("l'aperçu d'une page citée donne son image, jamais sur un hôte local", a
   });
   expect(await pageImage("https://127.0.0.1:4820/api", fetcher)).toBeNull();
   expect(await pageImage("http://www.allocine.fr/film/1", fetcher)).toBeNull();
+  expect(await pageImage("https://www.allocine.fr/film/1", page("/pictures/morte.jpg"))).toBeNull();
+  expect(await pageImage("https://www.allocine.fr/film/1", page("/assets/logo.png"))).toBeNull();
 });
 
-test("pour un film, l'aperçu de la page passe avant Wikipédia ; pour un livre, après", async () => {
-  const { firstImage } = await import("../src/image-search");
+test("pour un film, l'aperçu de la page passe avant la recherche ; pour un livre, après", async () => {
   const order: string[] = [];
   const search = async () => { order.push("search"); return { results: [], errors: [] }; };
   const readPage = async () => { order.push("page"); return { source: "page" as const, title: "x", subtitle: null, image: "https://img.dev/p.jpg", page: "https://x.dev" }; };
-  expect((await firstImage("Film unique A", "any", search, "https://x.dev/a", readPage))?.image).toBe("https://img.dev/p.jpg");
+  expect((await firstImage({ query: "Film unique A", kind: "film", pages: ["https://x.dev/a"] }, { search, readPage }))?.image).toBe("https://img.dev/p.jpg");
   expect(order).toEqual(["page"]);
   order.length = 0;
-  await firstImage("Livre unique B", "book", search, "https://x.dev/b", readPage);
+  await firstImage({ query: "Livre unique B", kind: "book", pages: ["https://x.dev/b"] }, { search, readPage });
   expect(order).toEqual(["search", "page"]);
 });
 
