@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { TaskSelectionContext, TaskToggleContext } from './taskToggle'
 import type { TaskAction } from './taskToggle'
 import { ExternalLink } from './externalLink'
+import { OptionMark } from './OptionMark'
 import { ScoreGauge, UiImage } from './ScoreGauge'
 import { UiChart } from './PupitreUiChart'
 import { DESIRE_STEPS, SHOPS, choiceReply, parseUi } from './pupitreUiSpec'
@@ -164,7 +165,7 @@ function Choice({ spec, scope, stateKey }: { spec: ChoiceSpec; scope: string; st
   return (
     <section className={`pui pui-choice${spec.multiple ? ' is-multiple' : ''}`} aria-label={spec.question}>
       <Title title={spec.question} detail={spec.detail} aside={<span className="pui-kicker">{spec.multiple ? 'Plusieurs réponses' : 'Une réponse'}</span>} />
-      <div className="pui-options" role="group" aria-label={spec.question}>
+      <div className={`pui-options${count > 0 && !spec.multiple ? ' has-selection' : ''}`} role="group" aria-label={spec.question}>
         {spec.options.map((option) => {
           const isSelected = selected.includes(option.id)
           return (
@@ -173,9 +174,7 @@ function Choice({ spec, scope, stateKey }: { spec: ChoiceSpec; scope: string; st
               className={`pui-option${isSelected ? ' is-selected' : ''}${option.recommended ? ' is-recommended' : ''}${withImages ? ' has-image' : ''}`}
             >
               <button type="button" className="pui-option-main" aria-pressed={isSelected} onClick={() => toggle(option.id)}>
-                <span className="pui-option-mark" aria-hidden="true">
-                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="m3.5 8.5 3 3 6-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                </span>
+                <OptionMark />
                 {withImages ? <UiImage src={option.image} alt={option.label} className="pui-option-image" lookup={option.imageQuery} /> : null}
                 <span className="pui-option-body">
                   <span className="pui-option-label">
@@ -193,9 +192,9 @@ function Choice({ spec, scope, stateKey }: { spec: ChoiceSpec; scope: string; st
                   </span>
                 ) : null}
               </button>
-              {isSelected ? (
-                <DesireControl label={option.label} value={desire[option.id] ?? 0} onChange={(value) => rate(option.id, value)} />
-              ) : null}
+              <div className="pui-desire-slot" inert={!isSelected} aria-hidden={!isSelected}>
+                <div><DesireControl label={option.label} value={desire[option.id] ?? 0} onChange={(value) => rate(option.id, value)} /></div>
+              </div>
             </div>
           )
         })}

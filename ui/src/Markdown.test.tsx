@@ -102,6 +102,24 @@ describe('Markdown actions', () => {
     }, true)
   })
 
+  test('marque l\'option retenue et la piste cochée, et efface les autres options', () => {
+    const { container } = render(
+      <TaskToggleContext.Provider value={mock(() => {})}>
+        <TaskSelectionContext.Provider value={[
+          { scope: 'message-8', index: 1, kind: 'do-this', label: 'Réponse à « Quel correctif » : refonte 4/10' },
+          { scope: 'message-8', index: 2, kind: 'follow-up', label: 'Ajouter un export' },
+        ]}>
+          <Markdown scope="message-8">{'*TODO*\n\n1. Quel correctif : ★ patch 8/10 OU refonte 4/10\n\n*FOLLOW-UP*\n\n- ★ Mettre en cache\n- Ajouter un export'}</Markdown>
+        </TaskSelectionContext.Provider>
+      </TaskToggleContext.Provider>,
+    )
+
+    expect(container.querySelector('.markdown-task-choice-options')?.classList.contains('has-selection')).toBe(true)
+    expect([...container.querySelectorAll('.markdown-task-choice-options button')].map((button) => button.className)).toEqual(['is-recommended', 'is-selected'])
+    expect(container.querySelectorAll('.markdown-task-choice-options .option-mark')).toHaveLength(2)
+    expect([...container.querySelectorAll('.is-follow-up .markdown-task-item')].map((item) => item.classList.contains('is-checked'))).toEqual([false, true])
+  })
+
   test('met une piste dans la pile sans cocher la ligne, puis affiche qu\'elle y est', () => {
     const toggle = mock(() => {})
     const stash = mock(() => {})

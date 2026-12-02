@@ -10,6 +10,7 @@ import { mediaUrl } from './transport'
 import { ExternalLink, LocalFileLink, localFilePath } from './externalLink'
 import { FileCitation } from './FileCitation'
 import PupitreUi from './PupitreUi'
+import { OptionMark } from './OptionMark'
 import { ScoreGauge } from './ScoreGauge'
 import { PUPITRE_UI_LANGUAGE } from './pupitreUiSpec'
 
@@ -241,7 +242,7 @@ function MarkdownTaskItem({ node, children, props }: { node: any; children: any;
         <span className="markdown-task-number" aria-hidden="true">{index}</span>
         <span className="markdown-task-choice-content">
           {choiceGroup.prompt ? <span className="markdown-task-choice-prompt">{choiceGroup.prompt}</span> : null}
-          <span className="markdown-task-choice-options">
+          <span className={`markdown-task-choice-options${selected ? ' has-selection' : ''}`}>
             {choiceGroup.choices.map((choice) => {
               const choiceLabel = choiceGroup.prompt
                 ? `Réponse à « ${choiceGroup.prompt} » : ${choice}`
@@ -261,6 +262,7 @@ function MarkdownTaskItem({ node, children, props }: { node: any; children: any;
                   aria-label={choice}
                   onClick={() => onToggle?.({ scope, index, label: choiceLabel, kind }, !isSelected)}
                 >
+                  <OptionMark />
                   <span className="markdown-task-choice-text">
                     {choice.startsWith('★') ? <Star /> : null}
                     {text}
@@ -280,7 +282,7 @@ function MarkdownTaskItem({ node, children, props }: { node: any; children: any;
     <TASK_CONTEXT.Provider value={{ checked, label, toggle }}>
       <li
         {...props}
-        className={`${props.className ?? ''} markdown-task-item${recommended ? ' is-recommended' : ''}${itemScore !== undefined ? ' has-score' : ''}`.trim()}
+        className={`${props.className ?? ''} markdown-task-item${recommended ? ' is-recommended' : ''}${itemScore !== undefined ? ' has-score' : ''}${checked ? ' is-checked' : ''}`.trim()}
         // Toute la ligne est cliquable ; la case garde son propre onChange, d'où
         // le filtre sur la cible pour ne pas basculer deux fois.
         onClick={(event: any) => {

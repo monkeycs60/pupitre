@@ -294,7 +294,8 @@
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   background: var(--bg-input);
-  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease);
 }
 
 .pui-option-main {
@@ -327,29 +328,35 @@
   transform: scale(0.995);
 }
 
-.pui-option.is-recommended {
-  border-color: var(--accent-border);
-  box-shadow: inset 3px 0 0 var(--accent);
+.pui-options.has-selection > .pui-option:not(.is-selected, :hover, :focus-within) {
+  opacity: 0.65;
 }
 
 .pui-option.is-selected {
   border-color: var(--accent);
   background: var(--accent-soft);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 
-.pui-option-mark {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border: 1.5px solid var(--border-strong);
-  border-radius: var(--r-full);
-  color: transparent;
-  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
-}
-
-.pui-choice.is-multiple .pui-option-mark {
+.pui-choice.is-multiple .option-mark {
   border-radius: var(--r-xs);
+}
+
+.pui-desire-slot {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows var(--dur) var(--ease), opacity var(--dur) var(--ease);
+}
+
+.pui-option.is-selected > .pui-desire-slot {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.pui-desire-slot > div {
+  min-height: 0;
+  overflow: hidden;
 }
 
 .pui-desire {
@@ -398,12 +405,6 @@
 
 .pui-desire:has(.is-on) .pui-desire-value {
   color: var(--streak);
-}
-
-.pui-option.is-selected .pui-option-mark {
-  border-color: var(--accent);
-  color: var(--on-accent);
-  background: var(--accent);
 }
 
 .pui-option-image {
