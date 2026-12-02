@@ -9,14 +9,14 @@
 import { APP_AGENT, BROWSER_AGENT, getJson, isImage, PausedError } from "./image-http";
 import type { Fetch } from "./image-http";
 import { authorMatches, bookScore, coverage, sameTitle, surplus, titleMatches, titleParts } from "./image-match";
-import { amazonProduct, barcodeCatalog, boardGameBoxes, boardGameEntity, commons, ifixit, ikea, legoSet, openStreetMap, openverse, productName } from "./image-open-sources";
+import { amazonProduct, barcodeCatalog, boardGameBoxes, boardGameEntity, brave, commons, ifixit, ikea, legoSet, openStreetMap, openverse, productName } from "./image-open-sources";
 
 export { titleMatches } from "./image-match";
 
 export type ImageKind = "book" | "film" | "game" | "boardgame" | "place" | "product" | "repo" | "any" | "page";
 
 export interface ImageResult {
-  source: "goodreads" | "apple" | "openlibrary" | "imdb" | "steam" | "github" | "wikipedia" | "wikidata" | "commons" | "openverse" | "upcitemdb" | "ifixit" | "brickset" | "ikea" | "amazon" | "espritjeu" | "jeuxdenim" | "page";
+  source: "goodreads" | "apple" | "openlibrary" | "imdb" | "steam" | "github" | "wikipedia" | "wikidata" | "commons" | "openverse" | "brave" | "upcitemdb" | "ifixit" | "brickset" | "ikea" | "amazon" | "espritjeu" | "jeuxdenim" | "page";
   title: string;
   subtitle: string | null;
   image: string;
@@ -34,6 +34,8 @@ export interface ImageSearchOptions {
   lang?: "fr" | "en";
   limit?: number;
   screenshots?: boolean;
+  /** Clé Brave Search : sans elle, cette source est sautée. */
+  braveKey?: string | null;
   fetch?: typeof fetch;
   timeoutMs?: number;
 }
@@ -260,27 +262,31 @@ interface PlanOptions {
   limit: number;
   timeoutMs: number;
   screenshots: boolean;
+  braveKey: string | null;
 }
 
 function plan(query: string, options: PlanOptions, fetcher: Fetch, errors: string[]): Step[] {
-  const { kind, author, year, near, lang, limit, timeoutMs, screenshots } = options;
+  const { kind, author, year, near, lang, limit, timeoutMs, screenshots, braveKey } = options;
   const encyclopedia: Step = { source: "wikipedia", find: () => wikipedia(fetcher, query, { lang, limit, timeoutMs, kind, near }) };
   const films: Step = { source: "imdb", find: () => imdb(fetcher, query, year, kind, timeoutMs) };
+  const web = (title: string, context: string | null): Step[] => (braveKey === null ? [] : [{ source: "brave", find: () => brave(fetcher, braveKey, title, context, kind, timeoutMs) }]);
   const freePhotos = (title: string, context: string | null): Step => ({ source: "openverse", find: () => openverse(fetcher, title, context, timeoutMs) });
   if (kind === "book") {
     return [
       ...(isIsbn(query) ? [] : [{ source: "goodreads" as const, find: () => catalogCovers(query, author, limit, fetcher, timeoutMs, errors) }]),
       { source: "openlibrary", find: () => openLibrary(fetcher, query, author, limit, timeoutMs) },
       encyclopedia,
+      ...(isIsbn(query) ? [] : web(query, author)),
     ];
   }
-  if (kind === "film") return [films, encyclopedia];
-  if (kind === "game") return [{ source: "steam", find: () => steam(fetcher, query, lang, timeoutMs, screenshots) }, films, encyclopedia];
+  if (kind === "film") return [films, encyclopedia, ...web(query, year === null ? null : String(year))];
+  if (kind === "game") return [{ source: "steam", find: () => steam(fetcher, query, lang, timeoutMs, screenshots) }, films, encyclopedia, ...web(query, null)];
   if (kind === "boardgame") {
     return [
       { source: "espritjeu", find: () => boardGameBoxes(fetcher, query, timeoutMs) },
       { source: "wikidata", find: () => boardGameEntity(fetcher, query, timeoutMs) },
       encyclopedia,
+      ...web(query, null),
       freePhotos(query, "board game"),
     ];
   }
@@ -288,6 +294,7 @@ function plan(query: string, options: PlanOptions, fetcher: Fetch, errors: strin
     return [
       encyclopedia,
       { source: "wikidata", find: () => openStreetMap(fetcher, query, near, timeoutMs, (page) => pageImage(page, fetcher, timeoutMs, true)) },
+      ...web(query, near),
       freePhotos(query, near),
       { source: "commons", find: () => commons(fetcher, query, near, timeoutMs) },
     ];
@@ -298,13 +305,14 @@ function plan(query: string, options: PlanOptions, fetcher: Fetch, errors: strin
       ...(/(?<!\p{L})ikea(?!\p{L})/iu.test(query) ? [{ source: "ikea" as const, find: () => ikea(fetcher, name, timeoutMs) }] : []),
       { source: "brickset", find: async () => legoSet(query) },
       { source: "ifixit", find: () => ifixit(fetcher, name, timeoutMs) },
+      ...web(name, null),
       { source: "upcitemdb", find: () => barcodeCatalog(fetcher, name, timeoutMs) },
       encyclopedia,
       freePhotos(name, null),
     ];
   }
   if (kind === "repo") return [{ source: "github", find: () => github(fetcher, query, timeoutMs) }, encyclopedia];
-  if (kind === "any") return [...(year === null ? [] : [films]), encyclopedia, freePhotos(query, null)];
+  if (kind === "any") return [...(year === null ? [] : [films]), encyclopedia, ...web(query, null), freePhotos(query, null)];
   return [];
 }
 
@@ -332,6 +340,7 @@ export async function findImages(query: string, options: ImageSearchOptions = {}
     author: options.author ?? null,
     year: options.year ?? null,
     near: options.near ?? null,
+    braveKey: options.braveKey?.trim() || null,
   }, fetcher, errors);
   for (const step of steps) {
     if (results.length >= limit) break;
@@ -517,7 +526,7 @@ const ANSWER_WITHIN_MS = 8_000;
 const PENDING_RETRY_MS = 3_000;
 
 /** GET /api/image-search?q=…&kind=…&author=…&year=…&near=…&page=https://… (répétable) → { image, page, title } ou { image: null, retryInMs? }. */
-export async function handleImageSearch(request: Request, pathname: string): Promise<{ status: number; body: string } | null> {
+export async function handleImageSearch(request: Request, pathname: string, braveKey: string | null = null): Promise<{ status: number; body: string } | null> {
   if (pathname !== "/api/image-search" || request.method !== "GET") return null;
   const params = new URL(request.url).searchParams;
   const query = (params.get("q") ?? "").trim().slice(0, 200);
@@ -532,7 +541,7 @@ export async function handleImageSearch(request: Request, pathname: string): Pro
     near: (params.get("near") ?? "").trim().slice(0, 120) || null,
     year: Number.isInteger(year) && year > 1000 ? year : null,
   };
-  const found = await Promise.race([firstImage(asked), Bun.sleep(ANSWER_WITHIN_MS).then(() => "pending" as const)]);
+  const found = await Promise.race([firstImage(asked, { search: (text, options) => findImages(text, { ...options, braveKey }) }), Bun.sleep(ANSWER_WITHIN_MS).then(() => "pending" as const)]);
   if (found === "pending") return { status: 200, body: JSON.stringify({ image: null, retryInMs: PENDING_RETRY_MS }) };
   if (found) return { status: 200, body: JSON.stringify({ image: found.image, page: found.page, title: found.title }) };
   const wait = missExpiry(asked) - Date.now();

@@ -47,11 +47,12 @@ function nextActivityRun(hour: string): string {
   return next.toLocaleString('fr-FR', { weekday: 'long', hour: '2-digit', minute: '2-digit' })
 }
 
-const OTHER_TOKENS: Array<{ name: 'openai' | 'cerebras' | 'typesafe' | 'gemini' | 'googleCalendar'; label: string; help: string }> = [
+const OTHER_TOKENS: Array<{ name: 'openai' | 'cerebras' | 'typesafe' | 'gemini' | 'brave' | 'googleCalendar'; label: string; help: string }> = [
   { name: 'openai', label: 'OpenAI', help: 'Clé OpenAI : embeddings de la recherche IA' },
   { name: 'gemini', label: 'Gemini', help: 'Clé Google Gemini : voix Google du mode vocal différé' },
   { name: 'cerebras', label: 'Cerebras', help: 'Clé Cerebras : tri des résultats par gpt-oss-120b et réponses de Jarvis par Qwen 3.8 en une à trois secondes' },
   { name: 'typesafe', label: 'TypeSafe', help: 'Clé TypeSafe : Jev trie chaque demande à Jarvis et confie les plans à Opus 5.5 d’emblée' },
+  { name: 'brave', label: 'Brave Search', help: 'Clé Brave Search : images des objets et des lieux introuvables dans les catalogues libres, deux mille recherches gratuites par mois' },
   { name: 'googleCalendar', label: 'Google Agenda', help: 'Adresse secrète au format iCal (Google Agenda › Paramètres de l’agenda › Intégrer l’agenda), affichée dans l’agenda des rapports' },
 ]
 
@@ -63,6 +64,7 @@ function tokenStatus(tokens: Record<string, boolean> | undefined): Record<Integr
     cerebras: tokens?.cerebras === true,
     typesafe: tokens?.typesafe === true,
     gemini: tokens?.gemini === true,
+    brave: tokens?.brave === true,
     googleCalendar: tokens?.googleCalendar === true,
   }
 }
@@ -94,6 +96,7 @@ export function AppSettingsView({ instance = null, quotas = EMPTY_QUOTAS }: {
     cerebras: '',
     typesafe: '',
     gemini: '',
+    brave: '',
     googleCalendar: '',
   })
   const [promotionMission, setPromotionMission] = useState<PromotionMission | null>(null)

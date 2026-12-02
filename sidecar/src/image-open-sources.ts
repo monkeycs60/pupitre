@@ -1,7 +1,7 @@
-import { BROWSER_AGENT, getJson, request } from "./image-http";
+import { APP_AGENT, BROWSER_AGENT, getJson, request } from "./image-http";
 import type { Fetch } from "./image-http";
-import { coverage, sameTitle, surplus, titleParts, words } from "./image-match";
-import type { ImageResult } from "./image-search";
+import { authorMatches, coverage, sameTitle, surplus, titleParts, words } from "./image-match";
+import type { ImageKind, ImageResult } from "./image-search";
 
 const GENERIC_PHOTO = /(?<!\p{L})(blason|armoiries|coat of arms|logo|carte|map|plan|drapeau|flag|timbre|stamp)(?!\p{L})/iu;
 
@@ -104,6 +104,30 @@ export async function barcodeCatalog(fetcher: Fetch, title: string, timeoutMs: n
         image: image.replace(/^http:/u, "https:"),
         page: `https://www.upcitemdb.com/upc/${item.upc ?? item.ean ?? ""}`,
       })));
+}
+
+const STOCK = /(?:^|\.)(?:alamy|shutterstock|istockphoto|gettyimages|dreamstime|depositphotos|123rf|adobe|youtube|tiktok|facebook|instagram|pinterest)\./iu;
+const BRAVE_WORDS: Partial<Record<ImageKind, string>> = { book: "livre couverture", film: "film affiche", game: "jeu vidéo jaquette", boardgame: "jeu de société boîte" };
+const PORTRAIT_KINDS = new Set<ImageKind>(["book", "film"]);
+
+/** Recherche d'images Brave, avec la clé de l'utilisateur : une requête par seconde, deux mille par mois en gratuit. */
+export async function brave(fetcher: Fetch, key: string, title: string, context: string | null, kind: ImageKind, timeoutMs: number): Promise<ImageResult[]> {
+  const asked = [title, context, BRAVE_WORDS[kind]].filter(Boolean).join(" ");
+  const url = `https://api.search.brave.com/res/v1/images/search?q=${encodeURIComponent(asked)}&count=12&safesearch=strict`;
+  const data: any = await (await request(fetcher, url, timeoutMs, APP_AGENT, "application/json", { "x-subscription-token": key })).json();
+  return (Array.isArray(data?.results) ? data.results : []).flatMap((result: any): ImageResult[] => {
+    const name = String(result?.title ?? "");
+    const page = String(result?.url ?? "");
+    const image = result?.thumbnail?.src;
+    const { width = 0, height = 0 } = result?.properties ?? {};
+    if (typeof image !== "string" || !image.startsWith("https://") || !URL.canParse(page)) return [];
+    if (STOCK.test(new URL(page).hostname) || result.confidence === "low" || Math.min(width, height) < 180) return [];
+    if (PORTRAIT_KINDS.has(kind) && height < width * 1.15) return [];
+    if (kind === "product" && ACCESSORY.test(name) && !ACCESSORY.test(title)) return [];
+    if (kind === "book" && context !== null && !authorMatches(`${name} ${page}`, context)) return [];
+    if (coverage(title, `${name} ${new URL(page).pathname}`) < (kind === "product" ? 0.6 : 0.75)) return [];
+    return [{ source: "brave", title: name || title, subtitle: typeof result.source === "string" ? result.source : null, image, page }];
+  });
 }
 
 /** Appareils électroniques photographiés par iFixit. */

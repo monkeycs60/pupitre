@@ -1060,7 +1060,7 @@ export function updateTicketInstruction(ticketId: string, instruction: string): 
   )
 }
 
-export type IntegrationTokenName = 'clickup' | 'gitlab' | 'openai' | 'cerebras' | 'typesafe' | 'gemini' | 'googleCalendar'
+export type IntegrationTokenName = 'clickup' | 'gitlab' | 'openai' | 'cerebras' | 'typesafe' | 'gemini' | 'brave' | 'googleCalendar'
 
 export function updateIntegrationTokens(
   tokens: Partial<Record<IntegrationTokenName, string | null>>,
