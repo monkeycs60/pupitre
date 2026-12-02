@@ -6,7 +6,7 @@ import { ExternalLink } from './externalLink'
 import { OptionMark } from './OptionMark'
 import { ScoreGauge, UiImage } from './ScoreGauge'
 import { UiChart } from './PupitreUiChart'
-import { DESIRE_STEPS, SHOPS, choiceReply, parseUi } from './pupitreUiSpec'
+import { SHOPS, choiceReply, parseUi } from './pupitreUiSpec'
 import type { Badge, CardsSpec, ChoiceSpec, CompareSpec, GallerySpec, ListItem, ListSpec, Rating, StatsSpec, UiSpec } from './pupitreUiSpec'
 
 const STATE_KEY = 'pupitre.ui-state'
@@ -51,7 +51,7 @@ function useStoredState<T>(key: string, initial: T, valid: (value: unknown) => v
     writeState(key, next)
     return next
   }
-  return [value, update, () => latest.current] as const
+  return [value, update] as const
 }
 
 function numericKey(text: string): number {
@@ -113,52 +113,14 @@ function MaybeLink({ href, className, children }: { href: string | null; classNa
   return href ? <ExternalLink href={href} className={className}>{children}</ExternalLink> : <span className={className}>{children}</span>
 }
 
-const isDesire = (value: unknown): value is Record<string, number> => (
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-  && Object.values(value).every((item) => Number.isInteger(item) && (item as number) >= 1 && (item as number) <= DESIRE_STEPS)
-)
-
-/** La jauge que l'utilisateur remplit lui-même : son envie pour une option retenue. */
-function DesireControl({ label, value, onChange }: { label: string; value: number; onChange: (next: number) => void }) {
-  return (
-    <span className="pui-desire" role="group" aria-label={`Ton envie pour ${label}`}>
-      <span className="pui-desire-label">Ton envie</span>
-      {Array.from({ length: DESIRE_STEPS }, (_, index) => {
-        const step = index + 1
-        return (
-          <button
-            key={step}
-            type="button"
-            className={step <= value ? 'is-on' : undefined}
-            aria-label={`Envie ${step} sur ${DESIRE_STEPS}`}
-            aria-pressed={step === value}
-            onClick={() => onChange(step === value ? 0 : step)}
-          />
-        )
-      })}
-      <span className="pui-desire-value">{value > 0 ? `${value}/${DESIRE_STEPS}` : 'facultatif'}</span>
-    </span>
-  )
-}
-
 function Choice({ spec, scope, stateKey }: { spec: ChoiceSpec; scope: string; stateKey: string }) {
-  const [selected, updateSelected, readSelected] = useStoredState<string[]>(stateKey, [], isStringArray)
-  const [desire, updateDesire, readDesire] = useStoredState<Record<string, number>>(`${stateKey}:envie`, {}, isDesire)
+  const [selected, updateSelected] = useStoredState<string[]>(stateKey, [], isStringArray)
   const reply = useReply(scope, stateKey)
   const toggle = (id: string) => {
     const next = updateSelected((current) => (spec.multiple
       ? (current.includes(id) ? current.filter((item) => item !== id) : [...current, id])
       : (current.includes(id) ? [] : [id])))
-    reply.send(choiceReply(spec, next, readDesire()))
-  }
-  const rate = (id: string, value: number) => {
-    const next = updateDesire((current) => {
-      const copy = { ...current }
-      if (value === 0) delete copy[id]
-      else copy[id] = value
-      return copy
-    })
-    reply.send(choiceReply(spec, readSelected(), next))
+    reply.send(choiceReply(spec, next))
   }
   const count = selected.filter((id) => spec.options.some((option) => option.id === id)).length
   const withImages = spec.options.some((option) => option.image !== null || option.imageQuery !== null)
@@ -192,9 +154,6 @@ function Choice({ spec, scope, stateKey }: { spec: ChoiceSpec; scope: string; st
                   </span>
                 ) : null}
               </button>
-              <div className="pui-desire-slot" inert={!isSelected} aria-hidden={!isSelected}>
-                <div><DesireControl label={option.label} value={desire[option.id] ?? 0} onChange={(value) => rate(option.id, value)} /></div>
-              </div>
             </div>
           )
         })}

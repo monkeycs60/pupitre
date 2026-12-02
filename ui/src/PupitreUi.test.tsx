@@ -142,15 +142,12 @@ describe('bloc pupitre-ui', () => {
     expect(cells[0]!.querySelectorAll('.score-gauge-segments i.is-full')).toHaveLength(5)
   })
 
-  test('l’envie notée sur une option retenue part avec la réponse, et se retire', () => {
+  test('cocher une option n’ajoute rien au composant et part dans la réponse', () => {
     const toggle = renderWithComposer(fence({ type: 'choice', question: 'Lesquels ?', multiple: true, options: ['Dune', 'Klara'] }))
-    expect(screen.queryByRole('group', { name: 'Ton envie pour Dune' })).toBeNull()
+    const nodes = document.querySelectorAll('.pui-choice *').length
     fireEvent.click(screen.getByRole('button', { name: 'Dune' }))
     fireEvent.click(screen.getByRole('button', { name: 'Klara' }))
-    const dune = screen.getByRole('group', { name: 'Ton envie pour Dune' })
-    fireEvent.click(dune.querySelector('[aria-label="Envie 4 sur 5"]')!)
-    expect(toggle.mock.calls.at(-1)?.[0].label).toBe('Choix « Lesquels ? » : Dune (envie 4/5) · Klara')
-    fireEvent.click(dune.querySelector('[aria-label="Envie 4 sur 5"]')!)
+    expect(document.querySelectorAll('.pui-choice *').length).toBe(nodes)
     expect(toggle.mock.calls.at(-1)?.[0].label).toBe('Choix « Lesquels ? » : Dune · Klara')
   })
 

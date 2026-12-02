@@ -677,13 +677,9 @@ export function parseUi(source: string): UiParse {
   return specs.length > 0 ? { ok: true, specs } : { ok: false, error: 'aucun composant' }
 }
 
-export const DESIRE_STEPS = 5
-
-/** Ligne ajoutée au message suivant pour un choix, ou null sans sélection. L'envie notée par l'utilisateur suit l'option. */
-export function choiceReply(spec: ChoiceSpec, selected: string[], desire: Record<string, number> = {}): string | null {
-  const labels = spec.options
-    .filter((option) => selected.includes(option.id))
-    .map((option) => (desire[option.id] ? `${option.label} (envie ${desire[option.id]}/${DESIRE_STEPS})` : option.label))
+/** Ligne ajoutée au message suivant pour un choix, ou null sans sélection. */
+export function choiceReply(spec: ChoiceSpec, selected: string[]): string | null {
+  const labels = spec.options.filter((option) => selected.includes(option.id)).map((option) => option.label)
   if (labels.length === 0) return null
   return `Choix « ${spec.question} » : ${labels.join(' · ')}`
 }

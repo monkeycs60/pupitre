@@ -62,8 +62,7 @@ Chaque note est une jauge ; la meilleure de chaque critère est soulignée.
 ## Choix
 
 Une ou plusieurs réponses ; la recommandation et la note de l'agent sautent
-aux yeux. Une option retenue affiche ta propre jauge d'envie sur 5,
-facultative, qui part avec la réponse (« Dune (envie 4/5) »).
+aux yeux.
 
 ```pupitre-ui
 {"type":"choice","question":"Quel stockage pour les brouillons ?","multiple":true,"options":[{"label":"SQLite du sidecar","detail":"Déjà sauvegardé avec le reste des données","recommended":true,"score":8},{"label":"localStorage du front","detail":"Zéro code serveur, perdu au changement de machine","score":5},{"label":"Fichiers Markdown","detail":"Lisibles hors de Pupitre, plus lents à indexer","score":4}]}
