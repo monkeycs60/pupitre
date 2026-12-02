@@ -111,8 +111,8 @@ function normalizeActionChecklists(markdown: string, format: ActionFormat): {
     if (current.kind === 'do-this' && /^\s*\d+[.)]\s+/u.test(line)) {
       return withoutScore(line.replace(/^(\s*)\d+[.)]\s+/u, '$1- [ ] '), lineNumber)
     }
-    if (current.kind === 'follow-up' && /^\s*[-*]\s+(?!\[[ xX]\])/u.test(line)) {
-      return withoutScore(line.replace(/^(\s*)[-*]\s+/u, '$1- [ ] '), lineNumber)
+    if (current.kind === 'follow-up' && /^\s*(?:[-*]|\d+[.)])\s+(?!\[[ xX]\])/u.test(line)) {
+      return withoutScore(line.replace(/^(\s*)(?:[-*]|\d+[.)])\s+/u, '$1- [ ] '), lineNumber)
     }
     return line
   }).join('\n')

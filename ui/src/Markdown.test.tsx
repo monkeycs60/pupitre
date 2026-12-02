@@ -207,6 +207,23 @@ describe('jauges des blocs d’actions', () => {
     fireEvent.click(items[0]!)
     expect(toggle).toHaveBeenCalledWith({ scope: 'message-follow', index: 1, label: '★ Mettre en cache le rendu', kind: 'follow-up' }, true)
   })
+
+  test('une piste numérotée se coche comme une piste à puce', () => {
+    const toggle = mock(() => {})
+    render(
+      <TaskToggleContext.Provider value={toggle}>
+        <TaskSelectionContext.Provider value={[]}>
+          <Markdown scope="message-num">{'*FOLLOW-UP*\n\n1. ★ Mettre en cache le rendu 8/10\n2) Ajouter un export 5/10'}</Markdown>
+        </TaskSelectionContext.Provider>
+      </TaskToggleContext.Provider>,
+    )
+    const items = screen.getAllByRole('listitem')
+    expect(screen.getAllByRole('checkbox')).toHaveLength(2)
+    expect(items.map((item) => item.querySelector('.score-gauge-label')?.textContent)).toEqual(['8/10', '5/10'])
+    expect(items[0]!.classList.contains('is-recommended')).toBe(true)
+    fireEvent.click(items[1]!)
+    expect(toggle).toHaveBeenCalledWith({ scope: 'message-num', index: 2, label: 'Ajouter un export', kind: 'follow-up' }, true)
+  })
 })
 
 describe('panneau de fin de réponse', () => {
