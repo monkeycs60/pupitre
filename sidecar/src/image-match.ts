@@ -73,5 +73,21 @@ export function titleMatches(pageTitle: string, query: string): boolean {
 }
 
 export function sameTitle(left: string, right: string): boolean {
-  return strongWords(left).join(" ") === strongWords(right).join(" ");
+  return strongWords(left).join("") === strongWords(right).join("");
+}
+
+/** Part des mots du titre présents dans le texte ; nulle si une référence chiffrée (XM6, V60) manque. */
+export function coverage(title: string, candidate: string): number {
+  const asked = strongWords(title);
+  const known = new Set(strongWords(candidate));
+  const compact = strongWords(candidate).join("");
+  if (asked.some((word) => /\d/u.test(word) && !known.has(word) && !compact.includes(word))) return 0;
+  return asked.filter((word) => known.has(word)).length / Math.max(1, asked.length);
+}
+
+/** Part des mots du candidat qui ne viennent ni du titre ni de son contexte. */
+export function surplus(candidate: string, title: string, context: string | null): number {
+  const asked = new Set([...strongWords(title), ...(context ? strongWords(context) : [])]);
+  const found = strongWords(candidate.replace(/\(.*?\)/gu, ""));
+  return found.filter((word) => !asked.has(word)).length / Math.max(1, found.length);
 }

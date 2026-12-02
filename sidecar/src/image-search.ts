@@ -1,18 +1,22 @@
 /**
  * Recherche d'images vérifiées pour les composants Pupitre UI : couvertures
  * Goodreads, Apple Livres et Open Library, affiches IMDb, jaquettes et captures
- * Steam, vignettes Wikipédia. Chaque URL rendue a répondu en image : l'agent
+ * Steam, boîtes Esprit Jeu et Jeux de NIM, objets iFixit et UPCitemdb, lieux
+ * OpenStreetMap, photos libres Openverse, vignettes Wikipédia. Chaque URL rendue a répondu en image : l'agent
  * n'a plus à en deviner une.
  */
 
-import { authorMatches, bookScore, sameTitle, titleMatches, titleParts } from "./image-match";
+import { APP_AGENT, BROWSER_AGENT, getJson, isImage, PausedError } from "./image-http";
+import type { Fetch } from "./image-http";
+import { authorMatches, bookScore, coverage, sameTitle, surplus, titleMatches, titleParts } from "./image-match";
+import { amazonProduct, barcodeCatalog, boardGameBoxes, boardGameEntity, commons, ifixit, ikea, legoSet, openStreetMap, openverse, productName } from "./image-open-sources";
 
 export { titleMatches } from "./image-match";
 
-export type ImageKind = "book" | "film" | "game" | "repo" | "any" | "page";
+export type ImageKind = "book" | "film" | "game" | "boardgame" | "place" | "product" | "repo" | "any" | "page";
 
 export interface ImageResult {
-  source: "goodreads" | "apple" | "openlibrary" | "imdb" | "steam" | "github" | "wikipedia" | "page";
+  source: "goodreads" | "apple" | "openlibrary" | "imdb" | "steam" | "github" | "wikipedia" | "wikidata" | "commons" | "openverse" | "upcitemdb" | "ifixit" | "brickset" | "ikea" | "amazon" | "espritjeu" | "jeuxdenim" | "page";
   title: string;
   subtitle: string | null;
   image: string;
@@ -25,6 +29,8 @@ export interface ImageSearchOptions {
   /** Auteur d'un livre : affine les catalogues, jamais envoyé à Wikipédia qui trouverait sa page. */
   author?: string | null;
   year?: number | null;
+  /** Ville ou région d'un lieu. */
+  near?: string | null;
   lang?: "fr" | "en";
   limit?: number;
   screenshots?: boolean;
@@ -32,28 +38,9 @@ export interface ImageSearchOptions {
   timeoutMs?: number;
 }
 
-const HEADERS = { "user-agent": "Pupitre/1.0 (recherche d'images)", accept: "application/json" };
-const BROWSER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36";
+const HEADERS = { "user-agent": APP_AGENT, accept: "application/json" };
 const DEFAULT_TIMEOUT = 5_000;
 const MAX_SCREENSHOTS = 6;
-
-type Fetch = typeof fetch;
-
-async function getJson(fetcher: Fetch, url: string, timeoutMs: number, agent = HEADERS["user-agent"]): Promise<any> {
-  const response = await fetcher(url, { headers: { ...HEADERS, "user-agent": agent }, signal: AbortSignal.timeout(timeoutMs) });
-  if (!response.ok) throw new Error(`${response.status} sur ${new URL(url).hostname}`);
-  return response.json();
-}
-
-/** Une URL n'est rendue que si elle répond 200 avec un type image. */
-async function isImage(fetcher: Fetch, url: string, timeoutMs: number): Promise<boolean> {
-  try {
-    const response = await fetcher(url, { method: "HEAD", headers: { "user-agent": HEADERS["user-agent"] }, redirect: "follow", signal: AbortSignal.timeout(timeoutMs) });
-    return response.ok && (response.headers.get("content-type") ?? "").startsWith("image/");
-  } catch {
-    return false;
-  }
-}
 
 const ISBN = /^(?:97[89])?\d{9}[\dXx]$/u;
 
@@ -200,11 +187,27 @@ function widerThumbnail(url: string): string {
 
 const PERSON = /(?<!\p{L})(écrivain|écrivaine|auteur|autrice|romancier|romancière|poète|scénariste|réalisateur|réalisatrice|acteur|actrice|chanteur|chanteuse|musicien|philosophe|journaliste|illustrateur|dessinateur|personnalité|homme politique|femme politique|writer|author|novelist|poet|screenwriter|director|actor|actress|singer|musician|politician|illustrator)(?!\p{L})/iu;
 
-async function wikipedia(fetcher: Fetch, query: string, lang: string, limit: number, timeoutMs: number, kind: ImageKind = "any"): Promise<ImageResult[]> {
-  const url = `https://${lang}.wikipedia.org/w/rest.php/v1/search/page?q=${encodeURIComponent(query)}&limit=${limit * 2}`;
+interface WikipediaOptions {
+  lang: string;
+  limit: number;
+  timeoutMs: number;
+  kind: ImageKind;
+  near: string | null;
+}
+
+function encyclopediaMatches(pageTitle: string, query: string, kind: ImageKind, near: string | null): boolean {
+  if (kind === "place") return coverage(query, pageTitle) >= 0.6 && surplus(pageTitle, query, near) <= 0.4;
+  if (kind === "product" || kind === "boardgame") return coverage(query, pageTitle) >= 0.99 && surplus(pageTitle, query, null) <= 0.4;
+  return titleMatches(pageTitle, query);
+}
+
+async function wikipedia(fetcher: Fetch, query: string, { lang, limit, timeoutMs, kind, near }: WikipediaOptions): Promise<ImageResult[]> {
+  const asked = [query, near, kind === "boardgame" ? "jeu de société" : null].filter(Boolean).join(" ");
+  const url = `https://${lang}.wikipedia.org/w/rest.php/v1/search/page?q=${encodeURIComponent(asked)}&limit=${limit * 2}`;
   const data = await getJson(fetcher, url, timeoutMs);
   return (Array.isArray(data?.pages) ? data.pages : [])
-    .filter((page: any) => typeof page?.thumbnail?.url === "string" && titleMatches(String(page.title), query))
+    .filter((page: any) => typeof page?.thumbnail?.url === "string" && encyclopediaMatches(String(page.title), query, kind, near))
+    .filter((page: any) => kind !== "boardgame" || /jeu|game/iu.test(`${page.title} ${page.description ?? ""}`))
     .filter((page: any) => kind !== "book" || !PERSON.test(String(page.description ?? "")))
     .map((page: any): ImageResult => ({
       source: "wikipedia",
@@ -248,10 +251,22 @@ function isIsbn(query: string): boolean {
   return ISBN.test(query.replace(/[\s-]/gu, ""));
 }
 
-function plan(query: string, kind: ImageKind, options: Required<Pick<ImageSearchOptions, "lang" | "limit" | "timeoutMs" | "screenshots">> & { author: string | null; year: number | null }, fetcher: Fetch, errors: string[]): Step[] {
-  const { author, year, lang, limit, timeoutMs, screenshots } = options;
-  const encyclopedia: Step = { source: "wikipedia", find: () => wikipedia(fetcher, query, lang, limit, timeoutMs, kind) };
+interface PlanOptions {
+  kind: ImageKind;
+  author: string | null;
+  year: number | null;
+  near: string | null;
+  lang: "fr" | "en";
+  limit: number;
+  timeoutMs: number;
+  screenshots: boolean;
+}
+
+function plan(query: string, options: PlanOptions, fetcher: Fetch, errors: string[]): Step[] {
+  const { kind, author, year, near, lang, limit, timeoutMs, screenshots } = options;
+  const encyclopedia: Step = { source: "wikipedia", find: () => wikipedia(fetcher, query, { lang, limit, timeoutMs, kind, near }) };
   const films: Step = { source: "imdb", find: () => imdb(fetcher, query, year, kind, timeoutMs) };
+  const freePhotos = (title: string, context: string | null): Step => ({ source: "openverse", find: () => openverse(fetcher, title, context, timeoutMs) });
   if (kind === "book") {
     return [
       ...(isIsbn(query) ? [] : [{ source: "goodreads" as const, find: () => catalogCovers(query, author, limit, fetcher, timeoutMs, errors) }]),
@@ -261,25 +276,62 @@ function plan(query: string, kind: ImageKind, options: Required<Pick<ImageSearch
   }
   if (kind === "film") return [films, encyclopedia];
   if (kind === "game") return [{ source: "steam", find: () => steam(fetcher, query, lang, timeoutMs, screenshots) }, films, encyclopedia];
+  if (kind === "boardgame") {
+    return [
+      { source: "espritjeu", find: () => boardGameBoxes(fetcher, query, timeoutMs) },
+      { source: "wikidata", find: () => boardGameEntity(fetcher, query, timeoutMs) },
+      encyclopedia,
+      freePhotos(query, "board game"),
+    ];
+  }
+  if (kind === "place") {
+    return [
+      encyclopedia,
+      { source: "wikidata", find: () => openStreetMap(fetcher, query, near, timeoutMs, (page) => pageImage(page, fetcher, timeoutMs, true)) },
+      freePhotos(query, near),
+      { source: "commons", find: () => commons(fetcher, query, near, timeoutMs) },
+    ];
+  }
+  if (kind === "product") {
+    const name = productName(query);
+    return [
+      ...(/(?<!\p{L})ikea(?!\p{L})/iu.test(query) ? [{ source: "ikea" as const, find: () => ikea(fetcher, name, timeoutMs) }] : []),
+      { source: "brickset", find: async () => legoSet(query) },
+      { source: "ifixit", find: () => ifixit(fetcher, name, timeoutMs) },
+      { source: "upcitemdb", find: () => barcodeCatalog(fetcher, name, timeoutMs) },
+      encyclopedia,
+      freePhotos(name, null),
+    ];
+  }
   if (kind === "repo") return [{ source: "github", find: () => github(fetcher, query, timeoutMs) }, encyclopedia];
-  if (kind === "any") return year === null ? [encyclopedia] : [films, encyclopedia];
+  if (kind === "any") return [...(year === null ? [] : [films]), encyclopedia, freePhotos(query, null)];
   return [];
 }
 
-export async function findImages(query: string, options: ImageSearchOptions = {}): Promise<{ results: ImageResult[]; errors: string[] }> {
+export interface ImageSearch {
+  results: ImageResult[];
+  errors: string[];
+  /** Délai avant de relancer, quand une source a demandé d'attendre. */
+  retryInMs?: number;
+}
+
+export async function findImages(query: string, options: ImageSearchOptions = {}): Promise<ImageSearch> {
   const fetcher = options.fetch ?? fetch;
   const kind = options.kind ?? "any";
   const limit = Math.min(5, Math.max(1, options.limit ?? 3));
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT;
   const errors: string[] = [];
   const results: ImageResult[] = [];
-  const steps = plan(query, kind, {
+  let retryInMs: number | undefined;
+  const steps = plan(query, {
+    kind,
     lang: options.lang ?? "fr",
     limit,
     timeoutMs,
     screenshots: options.screenshots === true,
     author: options.author ?? null,
     year: options.year ?? null,
+    near: options.near ?? null,
   }, fetcher, errors);
   for (const step of steps) {
     if (results.length >= limit) break;
@@ -291,9 +343,10 @@ export async function findImages(query: string, options: ImageSearchOptions = {}
       }
     } catch (error) {
       errors.push(`${step.source} : ${message(error)}`);
+      if (error instanceof PausedError) retryInMs = Math.min(retryInMs ?? Infinity, error.retryInMs);
     }
   }
-  return { results, errors };
+  return { results, errors, ...(retryInMs === undefined ? {} : { retryInMs }) };
 }
 
 export function describeImages(query: string, found: { results: ImageResult[]; errors: string[] }): string {
@@ -312,11 +365,59 @@ export function describeImages(query: string, found: { results: ImageResult[]; e
 }
 
 const PAGE_BYTES = 600_000;
-const GENERIC_IMAGE = /(?:^|[/_.-])(?:logo|placeholder|no-?photo|no-?cover|favicon)(?:[/_.-]|$)/iu;
+const GENERIC_IMAGE = /(?:^|[/_.-])(?:logo|icon|apple-touch|placeholder|no-?photo|no-?cover|favicon)(?:[/_.-]|$)/iu;
 const PRIVATE_HOST = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|0\.|\[?::1\]?$|.*\.local$|.*\.internal$)/iu;
 
+function attribute(tag: string, name: string): string | null {
+  return tag.match(new RegExp(`\\b${name}\\s*=\\s*["']([^"']+)["']`, "iu"))?.[1]?.replace(/&amp;/gu, "&") ?? null;
+}
+
+function structuredImages(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(structuredImages);
+  if (typeof value !== "object" || value === null) return [];
+  const record = value as Record<string, unknown>;
+  const own = [record.image].flat().map((image) => (typeof image === "object" && image !== null ? (image as Record<string, unknown>).url : image));
+  const logoHolder = record["@type"] === "Organization" || record["@type"] === "WebSite";
+  return [
+    ...(logoHolder ? [] : own.filter((image): image is string => typeof image === "string" && image.length > 0)),
+    ...structuredImages(record["@graph"]),
+    ...structuredImages(record.mainEntity),
+  ];
+}
+
+/** Images déclarées par une page : aperçu social, puis données structurées. */
+function pageImages(html: string): string[] {
+  const metas = html.match(/<meta\b[^>]*>/giu) ?? [];
+  const links = html.match(/<link\b[^>]*>/giu) ?? [];
+  const social = ["og:image:secure_url", "og:image", "twitter:image", "twitter:image:src"].flatMap((name) =>
+    metas.filter((meta) => (attribute(meta, "property") ?? attribute(meta, "name"))?.toLowerCase() === name).map((meta) => attribute(meta, "content")));
+  const linked = links.filter((link) => attribute(link, "rel")?.toLowerCase() === "image_src").map((link) => attribute(link, "href"));
+  const structured = [...html.matchAll(/<script\b[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/giu)].flatMap(([, source]) => {
+    try {
+      return structuredImages(JSON.parse(source));
+    } catch {
+      return [];
+    }
+  });
+  return [...social, ...linked, ...structured].filter((value): value is string => value !== null);
+}
+
+/** Photos du corps d'une page, pour le site d'un lieu sans aperçu social. */
+function contentPhotos(html: string): string[] {
+  return (html.match(/<img\b[^>]*>/giu) ?? [])
+    .filter((tag) => Number(attribute(tag, "width") ?? 600) >= 400)
+    .map((tag) => attribute(tag, "src"))
+    .filter((source): source is string => source !== null && /\.(?:jpe?g|webp|avif)(?:\?|$)/iu.test(source))
+    .slice(0, 3);
+}
+
+async function firstValid(images: string[], fetcher: Fetch, timeoutMs: number): Promise<string | null> {
+  const valid = await Promise.all(images.map((image) => isImage(fetcher, image, timeoutMs)));
+  return images.find((_, index) => valid[index]) ?? null;
+}
+
 /** Image d'aperçu (og:image) d'une page publique citée par l'agent : affiche, jaquette, visuel du produit. */
-export async function pageImage(page: string, fetcher: Fetch = fetch, timeoutMs = DEFAULT_TIMEOUT): Promise<ImageResult | null> {
+export async function pageImage(page: string, fetcher: Fetch = fetch, timeoutMs = DEFAULT_TIMEOUT, withContent = false): Promise<ImageResult | null> {
   let url: URL;
   try {
     url = new URL(page);
@@ -324,6 +425,8 @@ export async function pageImage(page: string, fetcher: Fetch = fetch, timeoutMs 
     return null;
   }
   if (url.protocol !== "https:" || PRIVATE_HOST.test(url.hostname)) return null;
+  const amazon = amazonProduct(url);
+  if (amazon && await isImage(fetcher, amazon.image, timeoutMs)) return amazon;
   try {
     const response = await fetcher(url.href, {
       headers: { "user-agent": BROWSER_AGENT, accept: "text/html" },
@@ -332,15 +435,11 @@ export async function pageImage(page: string, fetcher: Fetch = fetch, timeoutMs 
     });
     if (!response.ok || !(response.headers.get("content-type") ?? "").includes("html")) return null;
     const html = (await response.text()).slice(0, PAGE_BYTES);
-    const tags = html.match(/<meta\b[^>]*>/giu) ?? [];
-    const tag = ["og:image:secure_url", "og:image", "twitter:image"]
-      .map((name) => tags.find((meta) => new RegExp(`(?:property|name)\\s*=\\s*["']${name.replace(/[.]/gu, "\\$&")}["']`, "iu").test(meta)))
-      .find(Boolean);
-    const content = tag?.match(/content\s*=\s*["']([^"']+)["']/iu)?.[1]?.replace(/&amp;/gu, "&");
-    if (!content) return null;
-    const image = new URL(content, url).href;
-    if (!image.startsWith("https://") || GENERIC_IMAGE.test(new URL(image).pathname)) return null;
-    if (!await isImage(fetcher, image, timeoutMs)) return null;
+    const candidates = [...pageImages(html), ...(withContent ? contentPhotos(html) : [])]
+      .map((value) => new URL(value, response.url || url).href.replace(/^http:/iu, "https:"))
+      .filter((image) => image.startsWith("https://") && !GENERIC_IMAGE.test(new URL(image).pathname));
+    const image = await firstValid([...new Set(candidates)].slice(0, 4), fetcher, timeoutMs);
+    if (!image) return null;
     const title = html.match(/<title[^>]*>([^<]{1,200})<\/title>/iu)?.[1]?.trim() ?? url.hostname;
     return { source: "page", title, subtitle: null, image, page: url.href };
   } catch {
@@ -351,9 +450,10 @@ export async function pageImage(page: string, fetcher: Fetch = fetch, timeoutMs 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const MISS_TTL_MS = 5 * 60 * 1000;
 const CACHE_LIMIT = 500;
+const MAX_RETRY_MS = 2 * 60 * 1000;
 const cache = new Map<string, { until: number; result: Promise<ImageResult | null> }>();
 
-type Search = (query: string, options: ImageSearchOptions) => Promise<{ results: ImageResult[]; errors: string[] }>;
+type Search = (query: string, options: ImageSearchOptions) => Promise<ImageSearch>;
 
 export interface ImageRequest {
   query: string;
@@ -362,6 +462,7 @@ export interface ImageRequest {
   pages?: string[];
   author?: string | null;
   year?: number | null;
+  near?: string | null;
 }
 
 export interface ImageSources {
@@ -369,11 +470,24 @@ export interface ImageSources {
   readPage?: (page: string) => Promise<ImageResult | null>;
 }
 
-async function lookup({ query, kind, pages = [], author = null, year = null }: ImageRequest, search: Search, readPage: (page: string) => Promise<ImageResult | null>): Promise<ImageResult | null> {
+type Retry = (inMs: number) => void;
+
+async function lookup({ query, kind, pages = [], author = null, year = null, near = null }: ImageRequest, search: Search, readPage: (page: string) => Promise<ImageResult | null>, retry: Retry): Promise<ImageResult | null> {
   const read = async (urls: string[]) => (await Promise.all(urls.map((url) => readPage(url).catch(() => null)))).find((result) => result !== null) ?? null;
-  const fromSearch = () => search(query, { kind, limit: 1, author, year }).then((found) => found.results[0] ?? null).catch(() => null);
-  if (kind === "book" || kind === "game" || kind === "repo") return (await fromSearch()) ?? read(pages);
+  const fromSearch = () => search(query, { kind, limit: 1, author, year, near }).then((found) => {
+    if (found.results.length === 0 && found.retryInMs !== undefined) retry(found.retryInMs);
+    return found.results[0] ?? null;
+  }).catch(() => null);
+  if (kind === "book" || kind === "game" || kind === "boardgame" || kind === "repo") return (await fromSearch()) ?? read(pages);
   return (await read(pages.slice(0, 1))) ?? (kind === "page" ? null : await fromSearch()) ?? read(pages.slice(1));
+}
+
+function keyOf(request: ImageRequest): string {
+  return JSON.stringify([request.kind, request.query.trim().toLowerCase(), request.author ?? "", request.year ?? "", request.near ?? "", request.pages ?? []]);
+}
+
+function missExpiry(request: ImageRequest): number {
+  return cache.get(keyOf(request))?.until ?? 0;
 }
 
 /**
@@ -381,13 +495,15 @@ async function lookup({ query, kind, pages = [], author = null, year = null }: I
  * chaque affichage. Pour un film ou un produit, l'aperçu de la page citée passe
  * avant la recherche.
  */
-export function firstImage(request: ImageRequest, { search = findImages, readPage = pageImage }: ImageSources = {}): Promise<ImageResult | null> {
-  const key = JSON.stringify([request.kind, request.query.trim().toLowerCase(), request.author ?? "", request.year ?? "", request.pages ?? []]);
+export function firstImage(request: ImageRequest, { search = findImages, readPage = (page) => pageImage(page, fetch, DEFAULT_TIMEOUT, request.kind === "place") }: ImageSources = {}): Promise<ImageResult | null> {
+  const key = keyOf(request);
   const known = cache.get(key);
   if (known && Date.now() < known.until) return known.result;
-  const entry = { until: Date.now() + CACHE_TTL_MS, result: lookup(request, search, readPage) };
-  void entry.result.then((result) => {
-    if (result === null) entry.until = Date.now() + MISS_TTL_MS;
+  let missTtl = MISS_TTL_MS;
+  const result = lookup(request, search, readPage, (inMs) => { missTtl = Math.min(MISS_TTL_MS, inMs); });
+  const entry = { until: Date.now() + CACHE_TTL_MS, result };
+  void result.then((found) => {
+    if (found === null) entry.until = Date.now() + missTtl;
   });
   cache.delete(key);
   cache.set(key, entry);
@@ -395,11 +511,12 @@ export function firstImage(request: ImageRequest, { search = findImages, readPag
   return entry.result;
 }
 
-const KINDS: ImageKind[] = ["book", "film", "game", "repo", "any", "page"];
+const KINDS: ImageKind[] = ["book", "film", "game", "boardgame", "place", "product", "repo", "any", "page"];
 const MAX_PAGES = 5;
 const ANSWER_WITHIN_MS = 8_000;
+const PENDING_RETRY_MS = 3_000;
 
-/** GET /api/image-search?q=…&kind=…&author=…&year=…&page=https://… (répétable) → { image, page, title }, { image: null } ou { image: null, pending: true }. */
+/** GET /api/image-search?q=…&kind=…&author=…&year=…&near=…&page=https://… (répétable) → { image, page, title } ou { image: null, retryInMs? }. */
 export async function handleImageSearch(request: Request, pathname: string): Promise<{ status: number; body: string } | null> {
   if (pathname !== "/api/image-search" || request.method !== "GET") return null;
   const params = new URL(request.url).searchParams;
@@ -407,16 +524,17 @@ export async function handleImageSearch(request: Request, pathname: string): Pro
   const pages = params.getAll("page").filter((page) => /^https:\/\//iu.test(page)).slice(0, MAX_PAGES);
   if (query.length < 2 && pages.length === 0) return { status: 400, body: JSON.stringify({ error: "q manquant" }) };
   const year = Number(params.get("year"));
-  const found = await Promise.race([
-    firstImage({
-      query,
-      kind: KINDS.find((candidate) => candidate === params.get("kind")) ?? "any",
-      pages,
-      author: (params.get("author") ?? "").trim().slice(0, 120) || null,
-      year: Number.isInteger(year) && year > 1000 ? year : null,
-    }),
-    Bun.sleep(ANSWER_WITHIN_MS).then(() => "pending" as const),
-  ]);
-  if (found === "pending") return { status: 200, body: JSON.stringify({ image: null, pending: true }) };
-  return { status: 200, body: JSON.stringify(found ? { image: found.image, page: found.page, title: found.title } : { image: null }) };
+  const asked: ImageRequest = {
+    query,
+    kind: KINDS.find((candidate) => candidate === params.get("kind")) ?? "any",
+    pages,
+    author: (params.get("author") ?? "").trim().slice(0, 120) || null,
+    near: (params.get("near") ?? "").trim().slice(0, 120) || null,
+    year: Number.isInteger(year) && year > 1000 ? year : null,
+  };
+  const found = await Promise.race([firstImage(asked), Bun.sleep(ANSWER_WITHIN_MS).then(() => "pending" as const)]);
+  if (found === "pending") return { status: 200, body: JSON.stringify({ image: null, retryInMs: PENDING_RETRY_MS }) };
+  if (found) return { status: 200, body: JSON.stringify({ image: found.image, page: found.page, title: found.title }) };
+  const wait = missExpiry(asked) - Date.now();
+  return { status: 200, body: JSON.stringify({ image: null, ...(wait > 0 && wait <= MAX_RETRY_MS ? { retryInMs: wait } : {}) }) };
 }

@@ -256,7 +256,10 @@ const IMAGE_KINDS: Record<string, ImageKind> = {
   game: 'game', jeu: 'game', games: 'game', jeux: 'game', 'video-game': 'game',
   repo: 'repo', github: 'repo', library: 'repo', framework: 'repo', bibliotheque: 'repo', 'bibliothèque': 'repo', package: 'repo',
   film: 'film', films: 'film', movie: 'film', serie: 'film', 'série': 'film', tv: 'film', series: 'film',
-  any: 'any', wikipedia: 'any', place: 'any', lieu: 'any', person: 'any', tool: 'any', true: 'any',
+  boardgame: 'boardgame', 'board-game': 'boardgame', 'jeu de société': 'boardgame', 'jeu-de-societe': 'boardgame',
+  place: 'place', lieu: 'place', places: 'place', lieux: 'place', restaurant: 'place', hotel: 'place', 'hôtel': 'place', ville: 'place', city: 'place',
+  product: 'product', produit: 'product', products: 'product', produits: 'product', objet: 'product', object: 'product', clothing: 'product', 'vêtement': 'product',
+  any: 'any', wikipedia: 'any', person: 'any', tool: 'any', true: 'any',
 }
 
 function imageKind(value: unknown): ImageKind | null {
@@ -271,6 +274,13 @@ function creator(value: string | null): string | null {
   return value?.split(/\s*[·,|]\s*/u).find((part) => part && !/\d/u.test(part) && !GENRE.test(part)) ?? null
 }
 
+const PLACE_TYPE = /^(restaurant|café|bar|bistrot|brasserie|hôtel|musée|plage|château|parc|jardin|marché|monument|quartier|village|ville|randonnée|site|lieu|boutique|coffee)/iu
+
+/** Ville ou région tirée d'un sous-titre « Restaurant · Bordeaux, France ». */
+function locality(value: string | null): string | null {
+  return value?.split(/\s*[·,|]\s*/u).find((part) => part && !/\d/u.test(part) && !PLACE_TYPE.test(part)) ?? null
+}
+
 function yearOf(value: string | null): number | null {
   const found = value?.match(/(?<!\d)(1[89]\d{2}|20\d{2})(?!\d)/u)
   return found ? Number(found[1]) : null
@@ -279,8 +289,13 @@ function yearOf(value: string | null): number | null {
 const KIND_HINTS: Array<[ImageKind, RegExp]> = [
   ['book', /babelio|goodreads|booknode|senscritique\.com\/(?:livre|bd)|bdgest|mangacollec/iu],
   ['film', /allocin[ée]|imdb|rotten ?tomatoes|letterboxd|themoviedb|senscritique\.com\/(?:film|serie)/iu],
+  ['boardgame', /boardgamegeek|\bbgg\b|philibert|tric ?trac|espritjeu|okkazeo|myludo|ludum\.fr|jeuxdenim/iu],
   ['game', /steam|opencritic|jeuxvideo\.com|metacritic\.com\/game|senscritique\.com\/jeuvideo/iu],
+  ['place', /tripadvisor|google (?:maps|avis)|maps\.google|google\.[a-z]+\/maps|thefork|lafourchette|booking\.com|petitfute|routard|yelp|michelin/iu],
+  ['product', /amazon|idealo|darty|boulanger|lesnum[ée]riques|les num[ée]riques|backmarket|ldlc|decathlon|trustpilot|rtings|i-run/iu],
 ]
+
+const BOARD_GAME_TEXT = /jeux? de (?:soci[ée]t[ée]|plateau|cartes)/iu
 
 /** Nature d'un élément que l'agent n'a pas précisée, lue dans sa fiche ou ses notes du public. */
 function guessKind(href: string | null, rated: Rating[]): ImageKind | null {
@@ -300,7 +315,11 @@ function imageQuery(record: Raw, title: string, subtitle: string | null, listKin
   const asked = isRecord(raw) ? text(raw.find, raw.query, raw.search) : text(record.find, record.imageQuery)
   const askedKind = imageKind(isRecord(raw) ? raw.kind : record.kind) ?? listKind
   const guessed = guessKind(href, rated)
-  const kind = askedKind === null || askedKind === 'any' ? guessed ?? askedKind ?? (asked ? 'any' : 'page') : askedKind
+  const boardGame = guessed === 'boardgame' || BOARD_GAME_TEXT.test([subtitle, ...strings(record.meta ?? record.tags, 5)].filter(Boolean).join(' '))
+  const shopped = record.shop === true ? 'product' : null
+  const kind = boardGame && (askedKind === null || askedKind === 'any' || askedKind === 'game' || askedKind === 'product')
+    ? 'boardgame'
+    : askedKind === null || askedKind === 'any' ? guessed ?? shopped ?? askedKind ?? (asked ? 'any' : 'page') : askedKind
   const ownPage = isRecord(raw) ? safeHref(raw.page) : null
   const pages = [...new Set([ownPage, href, ...rated.map((rating) => rating.href), ...links(record.links).map((link) => link.href)])]
     .filter((page): page is string => page !== null)
@@ -311,6 +330,7 @@ function imageQuery(record: Raw, title: string, subtitle: string | null, listKin
     kind,
     ...(pages.length > 0 ? { pages } : {}),
     ...(kind === 'book' && !asked ? { author: creator(subtitle) } : {}),
+    ...(kind === 'place' ? { near: locality(subtitle) } : {}),
     ...(kind === 'film' || kind === 'any' ? { year: yearOf(subtitle) } : {}),
   }
 }

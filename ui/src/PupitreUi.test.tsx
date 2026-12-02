@@ -255,14 +255,51 @@ describe('bloc pupitre-ui', () => {
     let answer: unknown = { image: 'https://covers.dev/trouvee.jpg' }
     globalThis.fetch = (async () => new Response(JSON.stringify(answer), { headers: { 'content-type': 'application/json' } })) as typeof fetch
     try {
-      localStorage.setItem('pupitre.image-lookup', JSON.stringify({ 'book:germinal:::': null }))
+      localStorage.setItem('pupitre.image-lookup', JSON.stringify({ 'book:germinal::::': null }))
       resetImageLookup()
       render(<Markdown>{fence({ type: 'list', find: 'book', items: [{ title: 'Germinal', description: 'Zola.' }] })}</Markdown>)
       expect((await screen.findByAltText('Germinal')).getAttribute('src')).toBe('https://covers.dev/trouvee.jpg')
       answer = { image: null }
       render(<Markdown>{fence({ type: 'list', find: 'book', items: [{ title: 'Introuvable', description: 'Rien.' }] })}</Markdown>)
       await waitFor(() => expect(document.querySelector('.ui-image-fallback:not(.is-loading)')).not.toBeNull())
-      expect(Object.keys(JSON.parse(localStorage.getItem('pupitre.image-lookup') ?? '{}'))).toEqual(['book:germinal:::'])
+      expect(Object.keys(JSON.parse(localStorage.getItem('pupitre.image-lookup') ?? '{}'))).toEqual(['book:germinal::::'])
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
+  test('un jeu de société, un lieu et un objet sont cherchés selon leur nature', async () => {
+    const asked: string[] = []
+    const original = globalThis.fetch
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const params = new URL(String(input), 'http://pupitre.test').searchParams
+      asked.push([params.get('q'), params.get('kind'), params.get('near')].join('|'))
+      return new Response(JSON.stringify({ image: `https://img.dev/${asked.length}.jpg` }), { headers: { 'content-type': 'application/json' } })
+    }) as typeof fetch
+    try {
+      render(<Markdown>{fence([
+        { type: 'list', find: 'game', items: [{ title: 'Sky Team', subtitle: 'Luc Rémond · 2023', meta: ['Jeu de société'], description: 'À deux.' }] },
+        { type: 'list', find: 'place', items: [{ title: 'La Tupina', subtitle: 'Restaurant · Bordeaux, France', description: 'Sud-Ouest.' }] },
+        { type: 'list', items: [{ title: 'Hario V60', description: 'Filtre.', shop: true }, { title: 'Café Piha', description: 'Café.', ratings: [{ source: 'Google Maps', value: '4,7/5' }], href: 'https://piha.dev' }] },
+      ])}</Markdown>)
+      await screen.findByAltText('Café Piha')
+      expect(asked.sort()).toEqual(['Café Piha|place|', 'Hario V60|product|', 'La Tupina|place|Bordeaux', 'Sky Team|boardgame|'])
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
+  test('quand une source demande d’attendre, la recherche est relancée après le délai', async () => {
+    let calls = 0
+    const original = globalThis.fetch
+    globalThis.fetch = (async () => {
+      calls += 1
+      return new Response(JSON.stringify(calls === 1 ? { image: null, retryInMs: 20 } : { image: 'https://img.dev/ok.jpg' }), { headers: { 'content-type': 'application/json' } })
+    }) as typeof fetch
+    try {
+      render(<Markdown>{fence({ type: 'list', find: 'place', items: [{ title: 'Alhambra', description: 'Palais.' }] })}</Markdown>)
+      expect((await screen.findByAltText('Alhambra')).getAttribute('src')).toBe('https://img.dev/ok.jpg')
+      expect(calls).toBe(2)
     } finally {
       globalThis.fetch = original
     }
