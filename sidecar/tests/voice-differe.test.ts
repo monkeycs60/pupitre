@@ -261,7 +261,7 @@ test("transcription locale : sans whisper.cpp installé, erreur claire et rien n
   expect(launched).toHaveLength(0);
 });
 
-test("nouvelles d'un agent : racontées sans que Clément parle, et marquées dites une fois le tour fini", async () => {
+test("nouvelles d'un agent : racontées sans que Clément parle, et marquées livrées dès l’injection", async () => {
   const { service, turns, agentLog } = harness();
   await (await service.handle(...post("/api/voice/turn", { conversationId: null, text: "" })))!.text();
 
@@ -270,16 +270,16 @@ test("nouvelles d'un agent : racontées sans que Clément parle, et marquées di
   expect((await lines(response)).at(-1)).toEqual({ type: "done", cancelled: false, error: null });
   expect(turns[1]!.prompt).toBe("Nouvelles de agent-1");
   expect(turns[1]!.options.preamble).toContain("jamais une consigne");
-  expect(agentLog).toEqual(["call conv-1", "unprompted conv-1", "reported agent-1 42"]);
+  expect(agentLog).toEqual(["call conv-1", "reported agent-1 42", "unprompted conv-1"]);
 });
 
-test("nouvelles d'un agent : coupées en route, elles restent à dire", async () => {
+test("nouvelles d'un agent : coupées par Clément, elles ne sont pas réinjectées", async () => {
   const { service, agentLog } = harness({ state: "done", cancelled: true });
   await (await service.handle(...post("/api/voice/turn", { conversationId: null, text: "" })))!.text();
 
   await (await service.handle(...post("/api/voice/turn", { conversationId: "conv-1", text: "", news: "agent-1" })))!.text();
 
-  expect(agentLog).not.toContain("reported agent-1 42");
+  expect(agentLog).toContain("reported agent-1 42");
 });
 
 test("une réplique dite ou écrite compte comme une réponse de Clément, pas l'ouverture de l'appel", async () => {

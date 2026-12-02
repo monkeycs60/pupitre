@@ -19,7 +19,6 @@ const LISTEN_AGAIN_MS = 300
 const MUTED_AFTER_MS = 2000
 const MICROPHONE_WATCH_MS = 500
 const NEWS_WATCH_MS = 2500
-const NEWS_ATTEMPTS = 2
 const MIN_SPOKEN_CHUNK = 60
 const FIRST_CHUNK_MAX = 70
 const FIRST_CHUNK_MIN = 20
@@ -172,7 +171,8 @@ export function createDiffereEngine(
   let sentTurns = 0
   let newsCheckedAt = 0
   let newsPending = false
-  const newsAttempts = new Map<string, number>()
+  const pendingNews = new Map<string, VoiceAgent>()
+  const deliveredNews = new Set<string>()
   const segmenter = new Segmenter({ segment: onSegment })
   const highPass = new HighPass()
   let lastSoundAt = 0
@@ -293,15 +293,19 @@ export function createDiffereEngine(
     }
   }
 
-  async function runTurn(text: string, news?: string) {
+  async function runTurn(text: string, news?: string, newsEventId?: number) {
     const mine = ++token
     openTurn = mine
+    const current = () => mine > droppedUpTo && phase !== 'closed'
+    let accepted = false
     let release!: () => void
     const previous = settledChain
     settledChain = new Promise<void>((resolve) => { release = resolve })
     try {
       await previous
-      await deps.turn({ conversationId, text, ...(news ? { news } : {}) }, (line) => {
+      if (!current()) return
+      await deps.turn({ conversationId, text, ...(news ? { news, newsEventId } : {}) }, (line) => {
+        if (line.type === 'conversation' || line.type === 'done') accepted = true
         if (line.type === 'conversation') {
           if (conversationId === null) emit({ type: 'conversation', projectId: line.projectId, conversationId: line.conversationId })
           conversationId = line.conversationId
@@ -315,7 +319,6 @@ export function createDiffereEngine(
         } else if (line.type === 'action') {
           emit({ type: 'action', tool: line.tool })
         } else {
-          openTurn = null
           if (!line.cancelled) carry = ''
           if (line.error) emit({ type: 'error', message: line.error })
           afterSpeech()
@@ -329,7 +332,9 @@ export function createDiffereEngine(
       }
     } finally {
       if (openTurn === mine) openTurn = null
+      if (news && !accepted) deliveredNews.delete(`${news} ${newsEventId}`)
       release()
+      afterSpeech()
     }
   }
 
@@ -354,7 +359,7 @@ export function createDiffereEngine(
   }
 
   function free(): boolean {
-    return phase === 'listening' && openTurn === null && pendingSpeech === 0 && !segmenter.speaking && parts.length === 0 && carry === ''
+    return phase === 'listening' && openTurn === null && pendingSpeech === 0 && deps.now() >= resumeAt && segmenter.silenceMs(deps.now()) >= BARGE_IN_MS && !segmenter.speaking && parts.length === 0 && carry === ''
   }
 
   async function checkNews() {
@@ -363,29 +368,39 @@ export function createDiffereEngine(
     try {
       const agents = await deps.agents(conversationId)
       if (agents.length > 0) emit({ type: 'agents', conversationIds: agents.map((agent) => agent.conversationId) })
-      if (!free()) return
-      const attemptsOf = (agent: VoiceAgent) => newsAttempts.get(`${agent.conversationId} ${agent.news}`) ?? 0
-      const agent = agents.find((candidate) => candidate.news !== null && attemptsOf(candidate) < NEWS_ATTEMPTS)
-      if (!agent) return
-      newsAttempts.set(`${agent.conversationId} ${agent.news}`, attemptsOf(agent) + 1)
-      setPhase('thinking')
-      emit({ type: 'news', title: agent.title })
-      await runTurn('', agent.conversationId)
+      const current = new Set(agents.map((agent) => agent.conversationId))
+      for (const id of pendingNews.keys()) if (!current.has(id)) pendingNews.delete(id)
+      for (const agent of agents) {
+        if (agent.news === null || deliveredNews.has(`${agent.conversationId} ${agent.news}`)) pendingNews.delete(agent.conversationId)
+        else pendingNews.set(agent.conversationId, agent)
+      }
     } catch {
       return
     } finally {
       newsPending = false
       newsCheckedAt = deps.now()
+      deliverNews()
     }
+  }
+
+  function deliverNews() {
+    if (!free()) return
+    const agent = pendingNews.values().next().value
+    if (!agent) return
+    pendingNews.delete(agent.conversationId)
+    deliveredNews.add(`${agent.conversationId} ${agent.news}`)
+    setPhase('thinking')
+    emit({ type: 'news', title: agent.title })
+    void runTurn('', agent.conversationId, agent.news!)
   }
 
   function onChunk(raw: Int16Array) {
     if (phase === 'closed') return
     if (!isDigitalSilence(raw)) lastSoundAt = deps.now()
     const pcm = highPass.process(raw)
-    void checkNews()
     if (deps.now() < resumeAt || (phase === 'speaking' && !options.headset)) {
       showMicrophone(0)
+      void checkNews()
       return
     }
     segmenter.push(pcm, deps.now())
@@ -399,6 +414,8 @@ export function createDiffereEngine(
       }
     }
     check()
+    void checkNews()
+    deliverNews()
   }
 
   return {

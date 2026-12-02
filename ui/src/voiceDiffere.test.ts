@@ -40,6 +40,7 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
   let holdPlayback = false
   let releasePlayback: (() => void) | null = null
   let autoReply = true
+  let failedRequests = 0
   let agents: VoiceAgent[] = []
   const transcripts = [...said]
   let speakImpl: DiffereDeps['speak'] = async (text) => {
@@ -56,6 +57,7 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
     transcribe: async () => ({ text: transcripts.shift() ?? '' }),
     turn: async (input, onLine) => {
       turns.push(input)
+      if (failedRequests > 0) { failedRequests -= 1; throw new Error('réseau indisponible') }
       onLine({ type: 'conversation', projectId: 'maison', conversationId: 'conv-1' })
       if (input.closing) return onLine(done)
       if (input.conversationId === null) {
@@ -102,7 +104,9 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
     phases: () => events.filter((event) => event.type === 'phase').map((event) => event.phase),
     setAgents: (next: VoiceAgent[]) => { agents = next },
     manualReplies: () => { autoReply = false },
+    failRequests: (count: number) => { failedRequests = count },
     holdPlayback: () => { holdPlayback = true },
+    releasePlayback: () => { holdPlayback = false; releasePlayback?.() },
     setSpeak: (impl: DiffereDeps['speak']) => { speakImpl = impl },
     talk: (ms: number) => push(voiced, ms),
     pause: (ms: number) => push(quiet, ms),
@@ -319,13 +323,13 @@ describe('moteur différé', () => {
     h.setAgents([{ ...finished, news: null }])
     await h.pause(6000)
 
-    expect(h.turns.slice(1)).toEqual([{ conversationId: 'conv-1', text: '', news: 'agent-1' }])
+    expect(h.turns.slice(1)).toEqual([{ conversationId: 'conv-1', text: '', news: 'agent-1', newsEventId: 7 }])
     expect(h.events).toContainEqual({ type: 'agents', conversationIds: ['agent-1'] })
     expect(h.events).toContainEqual({ type: 'news', title: 'Export CSV' })
     expect(h.phases().at(-1)).toBe('listening')
   })
 
-  test('une nouvelle impossible à dire n’est retentée qu’une fois', async () => {
+  test('un même événement encore présent dans le polling ne repart jamais en double', async () => {
     const h = harness()
     await h.engine.start()
     await h.settle()
@@ -333,7 +337,83 @@ describe('moteur différé', () => {
     h.setAgents([finished])
     await h.pause(20_000)
 
+    expect(h.turns.filter((turn) => turn.news)).toHaveLength(1)
+  })
+
+  test('une nouvelle reste en file jusqu’à la fin du flux et de toute la lecture audio', async () => {
+    const h = harness()
+    await h.engine.start()
+    await h.settle()
+    h.manualReplies()
+    h.holdPlayback()
+    h.engine.say('Continue la réponse à Clément')
+    await h.settle()
+    h.pending[0]!.onLine({ type: 'say', text: 'Voici la réponse attendue.' })
+    h.setAgents([finished])
+    await h.pause(3000)
+    expect(h.turns.filter((turn) => turn.news)).toHaveLength(0)
+    h.pending[0]!.onLine(h.done)
+    await h.pause(3000)
+    expect(h.turns.filter((turn) => turn.news)).toHaveLength(0)
+    h.releasePlayback()
+    await h.settle()
+    await h.pause(3000)
+    // Le flux HTTP peut finir après son marqueur done.
+    expect(h.turns.filter((turn) => turn.news)).toHaveLength(0)
+    expect(h.events.filter((event) => event.type === 'news')).toHaveLength(0)
+    h.pending[0]!.finish()
+    await h.settle()
+    await h.pause(3000)
+    expect(h.turns.filter((turn) => turn.news)).toHaveLength(1)
+    expect(h.cancelled).toEqual([])
+    expect(h.stops()).toBe(0)
+    h.pending[1]!.onLine({ type: 'say', text: 'Nouvelle reçue.' })
+    h.pending[1]!.onLine(h.done)
+    h.pending[1]!.finish()
+    await h.settle()
+    await h.engine.stop()
+  })
+
+  test('un nouvel événement du même agent est livré une fois après le précédent', async () => {
+    const h = harness()
+    await h.engine.start()
+    await h.settle()
+    h.setAgents([finished])
+    await h.pause(6000)
+    h.setAgents([{ ...finished, news: 8 }])
+    await h.pause(6000)
     expect(h.turns.filter((turn) => turn.news)).toHaveLength(2)
+    expect(h.cancelled).toEqual([])
+    await h.engine.stop()
+  })
+
+  test('une nouvelle déjà livrée ignorée par le serveur ne produit aucun repli vocal', async () => {
+    const h = harness()
+    await h.engine.start()
+    await h.settle()
+    h.manualReplies()
+    h.setAgents([finished])
+    await h.pause(3000)
+    h.pending[0]!.onLine({ ...h.done, skipped: true })
+    h.pending[0]!.finish()
+    await h.settle()
+    await h.pause(6000)
+    expect(h.turns.filter((turn) => turn.news)).toHaveLength(1)
+    expect(h.spoken).toEqual(['Bonjour Clément, quel film ?'])
+    expect(h.phases().at(-1)).toBe('listening')
+    await h.engine.stop()
+  })
+
+  test('une panne avant acceptation garde la nouvelle à livrer sans répéter une livraison acceptée', async () => {
+    const h = harness()
+    await h.engine.start()
+    await h.settle()
+    h.failRequests(1)
+    h.setAgents([finished])
+    await h.pause(12_000)
+    expect(h.turns.filter((turn) => turn.news)).toHaveLength(2)
+    expect(h.cancelled).toEqual([])
+    await h.engine.stop()
   })
 
   test('une nouvelle attend que Clément ait fini de parler', async () => {

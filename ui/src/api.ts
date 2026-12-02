@@ -1596,12 +1596,13 @@ export type VoiceTurnLine =
   | { type: 'conversation'; projectId: string; conversationId: string }
   | { type: 'say'; text: string }
   | { type: 'action'; tool: string }
-  | { type: 'done'; cancelled: boolean; error: string | null }
+  | { type: 'done'; cancelled: boolean; error: string | null; skipped?: boolean }
 
 export interface VoiceTurnInput {
   conversationId: string | null
   text: string
   news?: string
+  newsEventId?: number
   closing?: boolean
 }
 

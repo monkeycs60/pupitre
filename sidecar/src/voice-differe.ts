@@ -78,7 +78,7 @@ export type VoiceTurnLine =
   | { type: "conversation"; projectId: string; conversationId: string }
   | { type: "say"; text: string }
   | { type: "action"; tool: string }
-  | { type: "done"; cancelled: boolean; error: string | null };
+  | { type: "done"; cancelled: boolean; error: string | null; skipped?: boolean };
 
 export interface VoiceDiffereDeps {
   speech: Pick<LocalSpeech, "transcribe" | "speak" | "warm">;
@@ -91,6 +91,8 @@ export interface VoiceDiffereDeps {
 }
 
 export class VoiceDiffere {
+  private turns = new Map<string, Promise<void>>();
+
   constructor(private deps: VoiceDiffereDeps) {}
 
   async handle(request: Request, pathname: string): Promise<Response | null> {
@@ -158,6 +160,25 @@ export class VoiceDiffere {
     }
   }
 
+  private async queued(conversationId: string, start: (settled: () => void) => Response | Promise<Response>): Promise<Response> {
+    const previous = this.turns.get(conversationId) ?? Promise.resolve();
+    let release!: () => void;
+    const finished = new Promise<void>((resolve) => { release = resolve; });
+    this.turns.set(conversationId, finished);
+    const settled = () => {
+      if (this.turns.get(conversationId) === finished) this.turns.delete(conversationId);
+      release();
+    };
+    await previous;
+    try {
+      await this.idle(conversationId);
+      return await start(settled);
+    } catch (error) {
+      settled();
+      throw error;
+    }
+  }
+
   private async turn(body: Record<string, unknown>): Promise<Response> {
     const { agents } = this.deps;
     const said = typeof body.text === "string" ? body.text.trim() : "";
@@ -177,36 +198,51 @@ export class VoiceDiffere {
       });
       agents.registerCall(conversation.id);
       if (said) agents.heard(conversation.id);
-      return this.stream(maison.id, conversation.id, prompt);
+      return this.queued(conversation.id, (settled) => this.stream(maison.id, conversation.id, prompt, settled));
     }
     if (!this.deps.conversations.get(conversationId)) throw new VoiceTurnError(404, "conversation vocale inconnue");
     if (body.closing !== true && !newsOf && !said) throw new VoiceTurnError(400, "réplique vide");
-    await this.idle(conversationId);
-    if (body.closing === true) {
-      agents.unprompted(conversationId);
-      agents.dropDrafts(conversationId);
-      const prompt = closingPrompt();
-      void this.deps.runner.runTurn(conversationId, prompt.visible, [], [], { responseFormat: false, preamble: prompt.preamble })
-        .then((outcome) => {
-          if (outcome.state === "done" && !outcome.cancelled) this.deps.conversations.markRead(conversationId);
-        })
-        .catch((error) => console.error("Rangement de l'appel vocal en échec", error));
-      return ndjson([
-        { type: "conversation", projectId: maison.id, conversationId },
-        { type: "done", cancelled: false, error: null },
-      ]);
-    }
-    if (newsOf) {
-      const news = agents.news(conversationId, newsOf);
-      agents.unprompted(conversationId);
-      return this.stream(maison.id, conversationId, news, () => agents.reported(newsOf, news.eventId));
-    }
-    agents.heard(conversationId);
-    return this.stream(maison.id, conversationId, turnPrompt(said));
+    return this.queued(conversationId, (settled) => {
+      if (body.closing === true) {
+        agents.unprompted(conversationId);
+        agents.dropDrafts(conversationId);
+        const prompt = closingPrompt();
+        void this.deps.runner.runTurn(conversationId, prompt.visible, [], [], { responseFormat: false, preamble: prompt.preamble })
+          .then((outcome) => {
+            if (outcome.state === "done" && !outcome.cancelled) this.deps.conversations.markRead(conversationId);
+          })
+          .catch((error) => console.error("Rangement de l'appel vocal en échec", error))
+          .finally(settled);
+        return ndjson([
+          { type: "conversation", projectId: maison.id, conversationId },
+          { type: "done", cancelled: false, error: null },
+        ]);
+      }
+      if (newsOf) {
+        let news;
+        try {
+          news = agents.news(conversationId, newsOf);
+          if (typeof body.newsEventId === "number" && body.newsEventId !== news.eventId) {
+            settled();
+            return ndjson([{ type: "done", cancelled: false, error: null, skipped: true }]);
+          }
+        } catch (error) {
+          if (!(error instanceof VoiceAgentError) || error.status !== 409) throw error;
+          settled();
+          return ndjson([{ type: "done", cancelled: false, error: null, skipped: true }]);
+        }
+        // La livraison est l'injection dans le fil : une reprise de parole ne doit pas la réinjecter.
+        agents.reported(newsOf, news.eventId);
+        agents.unprompted(conversationId);
+        return this.stream(maison.id, conversationId, news, settled);
+      }
+      agents.heard(conversationId);
+      return this.stream(maison.id, conversationId, turnPrompt(said), settled);
+    });
   }
 
   /** Chaque texte de l'agent part dès qu'il arrive : la voix le lit pendant que l'agent continue. */
-  private stream(projectId: string, conversationId: string, prompt: VoicePrompt, told?: () => void): Response {
+  private stream(projectId: string, conversationId: string, prompt: VoicePrompt, settled: () => void): Response {
     const encoder = new TextEncoder();
     const body = new ReadableStream<Uint8Array>({
       start: async (controller) => {
@@ -222,14 +258,17 @@ export class VoiceDiffere {
           // La réponse a été entendue : la conversation n'a plus rien « à lire ».
           if (outcome.state === "done" && !outcome.cancelled) {
             this.deps.conversations.markRead(conversationId);
-            told?.();
           }
           write({ type: "done", cancelled: outcome.cancelled === true, error: outcome.state === "error" && !outcome.cancelled ? outcome.error ?? "l'agent n'a pas répondu" : null });
         } catch (error) {
           write({ type: "done", cancelled: false, error: error instanceof Error ? error.message : "l'agent n'a pas répondu" });
         } finally {
           unsubscribe();
-          controller.close();
+          try {
+            controller.close();
+          } finally {
+            settled();
+          }
         }
       },
     });
