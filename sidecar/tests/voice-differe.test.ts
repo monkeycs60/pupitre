@@ -13,11 +13,19 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
   const reads: string[] = [];
   const listeners = new Set<Listener>();
   let running = false;
+  const fallbacks: string[] = [];
+  let responseEvents: Array<{ type: string; text?: string; toolName?: string }> | null = null;
+  let thrown: Error | null = null;
+  let waiting: Promise<void> = Promise.resolve();
   let runningChecks = 0;
   let warmed = 0;
   const agentLog: string[] = [];
   const preparations: unknown[] = [];
   const deps: VoiceDiffereDeps = {
+    fallback: (id, text) => {
+      fallbacks.push(text);
+      for (const listener of listeners) listener(id, { type: "text-final", text });
+    },
     speech: {
       warm: () => { warmed += 1; },
       transcribe: async (wav) => ({ text: `transcrit ${wav.length} octets`, ms: 12 }),
@@ -38,6 +46,12 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
     runner: {
       runTurn: (async (conversationId: string, prompt: string, _images: string[], _attachments: unknown[], options: Turn["options"]) => {
         turns.push({ conversationId, prompt, options });
+        await waiting;
+        if (thrown) throw thrown;
+        if (responseEvents) {
+          for (const event of responseEvents) for (const listener of listeners) listener(conversationId, event);
+          return outcome;
+        }
         for (const listener of listeners) {
           listener("autre", { type: "text-final", text: "ailleurs" });
           listener(conversationId, { type: "text-final", text: `Je regarde.` });
@@ -53,6 +67,8 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
     },
     projects: { list: () => [{ id: "p-code", path: "/home/clement/Desktop/pupitre" }, { id: "p-maison", path: "/home/clement/maison" }] },
     agents: {
+      validateMessageSource: () => undefined,
+      trackMessage: () => undefined,
       registerCall: (id) => { agentLog.push(`call ${id}`); },
       heard: (id) => { agentLog.push(`heard ${id}`); },
       unprompted: (id) => { agentLog.push(`unprompted ${id}`); },
@@ -76,7 +92,7 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
     },
     wait: async () => undefined,
   };
-  return { service: new VoiceDiffere(deps), turns, created, reads, agentLog, preparations, warmed: () => warmed, setRunning: (value: boolean) => { running = value; } };
+  return { service: new VoiceDiffere(deps), hold: () => { let release!: () => void; waiting = new Promise<void>((resolve) => { release = resolve; }); return release; }, fallbacks, setEvents: (events: typeof responseEvents) => { responseEvents = events; }, fail: (error: Error) => { thrown = error; }, turns, created, reads, agentLog, preparations, warmed: () => warmed, setRunning: (value: boolean) => { running = value; } };
 }
 
 function post(path: string, body: unknown): [Request, string] {
@@ -329,4 +345,56 @@ test("les consignes vocales imposent les réglages effectifs dans la confirmatio
   expect(preamble).toContain("Opus 5.5 en effort xhigh, je lance ?");
   expect(preamble).toContain("seulement s'il dit oui");
   expect(preamble).toContain("dans la Maison suit aussi le parcours prepare_agent puis launch_agent");
+});
+
+
+test.each([
+  { state: "done" as const },
+  { state: "error" as const, error: "Bash killed with code 137" },
+  { state: "done" as const, cancelled: true },
+])("un tour sans réponse lit un repli et le conserve dans le fil : %j", async (outcome) => {
+  const h = harness(outcome);
+  h.setEvents([{ type: "text-final", text: "Je regarde." }, { type: "tool-start", toolName: "Bash" }]);
+  const result = await lines(await h.service.handle(...post("/api/voice/turn", { text: "Test" })));
+  expect(result.at(-2).type).toBe("say");
+  expect(result.at(-2).text).toContain("réessayer");
+  expect(result.at(-1)).toMatchObject({ type: "done" });
+  expect(h.fallbacks).toHaveLength(1);
+});
+
+test.each(["", "   ", "```pupitre-ui\n{}\n```", "*TODO*\n1. Relancer"])("une réponse sans texte lisible appelle le repli : %s", async (text) => {
+  const h = harness();
+  h.setEvents([{ type: "text-final", text }]);
+  const result = await lines(await h.service.handle(...post("/api/voice/turn", {})));
+  expect(result.at(-2).text).toContain("réessayer");
+});
+
+test("une exception du runner produit un repli avant l’erreur, sans masquer le diagnostic", async () => {
+  const h = harness();
+  h.fail(new Error("process killed 137"));
+  const result = await lines(await h.service.handle(...post("/api/voice/turn", {})));
+  expect(result.at(-2).type).toBe("say");
+  expect(result.at(-1)).toEqual({ type: "done", error: "process killed 137", cancelled: false });
+});
+
+test("Noémie doit parler après un échec d’outil sans réinjecter les nouvelles déjà livrées", async () => {
+  const h = harness();
+  await (await h.service.handle(...post("/api/voice/turn", {})))!.text();
+  expect(h.turns[0]!.options.preamble).toContain("Noémie");
+  expect(h.turns[0]!.options.preamble).toContain("code 137");
+  h.setEvents([]);
+  await (await h.service.handle(...post("/api/voice/turn", { conversationId: "conv-1", news: "agent-1" })))!.text();
+  expect(h.agentLog).toContain("reported agent-1 42");
+});
+
+
+test("une déconnexion du flux ne fait pas échouer les événements du runner", async () => {
+  const h = harness();
+  const release = h.hold();
+  h.setEvents([{ type: "text-final", text: "Réponse tardive." }]);
+  const response = await h.service.handle(...post("/api/voice/turn", {}));
+  await response!.body!.cancel();
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  expect(h.reads).toEqual(["conv-1"]);
 });

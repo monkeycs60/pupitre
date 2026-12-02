@@ -1,4 +1,5 @@
 import { EFFORTS_BY_PROVIDER, MODELS_BY_PROVIDER, SPEEDS } from "./provider-options";
+import { VoiceAgentError } from "./voice-agents";
 import type { AutomaticCalls } from "./automatic-calls";
 import type { TelegramCapture } from "./telegram-capture";
 import type { PersonalEnvironments } from "./personal-environments";
@@ -1439,6 +1440,10 @@ export function createServer(deps: ServerDeps) {
 
         const jarvisResponse = await deps.jarvis?.handle(request, pathname);
         if (jarvisResponse) return new Response(jarvisResponse.body, {status: jarvisResponse.status, headers: {...TAURI_CORS_HEADERS, "content-type": "application/json"}});
+        if (request.method === "POST" && ["/api/voice/turn", "/api/voice/speak", "/api/voice/transcribe"].includes(pathname)) {
+          // Un outil ou la synthèse locale peut rester silencieux plus de dix secondes.
+          server.timeout(request, 0);
+        }
         const differeResponse = await deps.voiceDiffere?.handle(request, pathname);
         if (differeResponse) return new Response(differeResponse.body, {status: differeResponse.status, headers: {...TAURI_CORS_HEADERS, "content-type": differeResponse.headers.get("content-type") ?? "application/json"}});
 
@@ -3904,6 +3909,12 @@ export function createServer(deps: ServerDeps) {
           }
           const body = await readObject(request);
           const { message, images, attachments } = messageWithAttachments(body, deps.media);
+          const sourceCallId = typeof body.sourceCallId === "string" ? body.sourceCallId : null;
+          if (sourceCallId) deps.voiceDiffere?.validateMessageSource(sourceCallId, messageConversationId);
+          const reportedEventId = sourceCallId ? deps.conversations.latestStatus(messageConversationId)?.id ?? 0 : 0;
+          const trackVoiceMessage = () => {
+            if (sourceCallId) deps.voiceDiffere?.messageSent(sourceCallId, messageConversationId, reportedEventId);
+          };
           if (deps.runner.isRunning(messageConversationId)) {
             let steered: boolean;
             try {
@@ -3919,7 +3930,10 @@ export function createServer(deps: ServerDeps) {
                 error instanceof Error ? error.message : "orientation du tour impossible",
               );
             }
-            if (steered) return json({ delivery: "steered" }, 202);
+            if (steered) {
+              trackVoiceMessage();
+              return json({ delivery: "steered" }, 202);
+            }
           }
           if (deps.runner.activity.isBusy(messageConversationId)) {
             throw new HttpError(409, "un tour est déjà en cours");
@@ -3927,6 +3941,7 @@ export function createServer(deps: ServerDeps) {
           deps.voiceDiffere?.written(messageConversationId);
           void deps.runner.runTurn(messageConversationId, message, images, attachments)
             .catch((error) => console.error("Échec du tour", error));
+          trackVoiceMessage();
           return json({ delivery: "started" }, 202);
         }
 
@@ -4517,13 +4532,13 @@ export function createServer(deps: ServerDeps) {
         const chromeOrigin = request.headers.get("origin");
         const isVisualExtensionRequest = chromeOrigin?.startsWith("chrome-extension://") === true
           && new URL(request.url).pathname.startsWith("/api/visual-feedback/");
-        const failure = error instanceof HttpError
+        const failure = (error instanceof HttpError || error instanceof VoiceAgentError)
           ? json({ error: error.message }, error.status)
           : json({ error: error instanceof Error ? error.message : "erreur interne" }, 500);
         if (isVisualExtensionRequest) {
           failure.headers.set("access-control-allow-origin", chromeOrigin!);
         }
-        if (error instanceof HttpError) {
+        if (error instanceof HttpError || error instanceof VoiceAgentError) {
           return failure;
         }
         console.error("Erreur serveur", error);

@@ -449,6 +449,12 @@ export class ConversationStore {
     return typeof text === "string" ? text : null;
   }
 
+  latestMessageText(id: string): string | null {
+    const row = this.db.query(`SELECT payload FROM events WHERE conversation_id = ?
+      AND json_extract(payload, '$.type') IN ('user-message', 'text-final') ORDER BY id DESC LIMIT 1`).get(id) as { payload: string } | null;
+    return row ? (JSON.parse(row.payload) as { text: string }).text : null;
+  }
+
   setArchived(id: string, archived: boolean): Conversation | null {
     this.db.query("UPDATE conversations SET archived = ?, updated_at = ? WHERE id = ?")
       .run(archived ? 1 : 0, new Date().toISOString(), id);

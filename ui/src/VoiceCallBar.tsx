@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import { Icon } from './Icon'
-import { flushVoice, hangUp, interruptVoice, sayInCall, useVoiceCall } from './voiceCall'
+import { flushVoice, hangUp, interruptVoice, openVoiceAgent, sayInCall, useVoiceCall } from './voiceCall'
 import type { DiffereOptions } from './voiceDiffere'
+import { VoiceAgentCards } from './VoiceAgentCards'
 import { VoiceLevel } from './VoiceLevel'
 import { VoiceSettings } from './VoiceSettings'
 import type { VoiceState } from './voiceSession'
@@ -9,13 +10,13 @@ import type { VoiceState } from './voiceSession'
 function statusLabel(state: VoiceState): string {
   if (state.status === 'connecting') return 'Démarrage…'
   if (state.status === 'closing') return 'Fin de l’appel…'
-  if (state.phase === 'speaking') return 'La voix parle'
+  if (state.phase === 'speaking') return 'Noémie parle'
   if (state.phase === 'listening' || state.phase === null) {
     if (state.microphone.silent) return 'Aucun son du micro'
     return state.microphone.hearing ? 'Je vous entends' : 'Parlez, je vous écoute'
   }
-  if (state.activity) return `L’agent ${state.activity}…`
-  return state.lines.some((line) => line.sent) ? 'L’agent réfléchit…' : 'L’agent prépare l’appel…'
+  if (state.activity) return `Noémie ${state.activity}…`
+  return state.lines.some((line) => line.sent) ? 'Noémie réfléchit…' : 'Noémie prépare l’appel…'
 }
 
 function sendHint(options: DiffereOptions): string {
@@ -78,6 +79,12 @@ export function VoiceCallBar() {
           />
           <button type="submit" className="voice-secondary" disabled={!draft.trim() || !live}>Envoyer</button>
         </form>
+      ) : null}
+      {state.conversation && state.agentIds.length > 0 ? (
+        <details className="voice-agent-panel">
+          <summary>Conversations suivies ({state.agentIds.length})</summary>
+          <VoiceAgentCards callId={state.conversation.conversationId} onOpen={openVoiceAgent} />
+        </details>
       ) : null}
       {settings ? <VoiceSettings /> : null}
       {state.microphone.silent ? (

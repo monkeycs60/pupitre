@@ -96,10 +96,10 @@ test("une conversation qui n'est pas un appel ne lance ni ne pilote rien", async
   await expect(h.agents.message({ callId: agent.conversationId, agentId: agent.conversationId, message: "x" })).rejects.toThrow("réservé aux appels vocaux");
 });
 
-test("seuls les agents lancés par la voix reçoivent un message ou un arrêt", async () => {
+test("le message accepte les conversations existantes, l’arrêt exige un agent de cet appel", async () => {
   const agent = await launched();
 
-  await expect(h.agents.message({ callId: h.call.id, agentId: h.call.id, message: "x" })).rejects.toThrow("agent inconnu");
+  await expect(h.agents.message({ callId: h.call.id, agentId: h.call.id, message: "x" })).rejects.toThrow("se relancer elle-même");
   await expect(h.agents.stop({ callId: h.call.id, agentId: "ailleurs" })).rejects.toThrow("agent inconnu");
   await h.agents.message({ callId: h.call.id, agentId: agent.conversationId, message: "Prends la première option." });
   await h.agents.stop({ callId: h.call.id, agentId: agent.conversationId });
@@ -236,4 +236,72 @@ test("une correction remplace la préparation précédente et exige un nouveau t
   const agent = await h.agents.launch({ callId: h.call.id, draftId: revised.draftId });
   expect(h.conversations.get(agent.conversationId)).toMatchObject(fast);
   expect(h.requests).toHaveLength(1);
+});
+
+
+test("reprendre une conversation l’inscrit dans l’appel une seule fois, sans la recréer", async () => {
+  const existing = h.conversations.create({ projectId: h.affilae.id, provider: "claude", model: "sonnet-5.5", firstMessage: "Existant" });
+  h.finish(existing.id, "Ancienne réponse");
+  h.agents.heard(h.call.id);
+  const view = await h.agents.message({ callId: h.call.id, agentId: existing.id, message: "Continue." });
+  await h.agents.message({ callId: h.call.id, agentId: existing.id, message: "Avec le contexte." });
+  expect(view).toMatchObject({ conversationId: existing.id, origin: "resumed", projectName: "affilae-mono", news: null });
+  expect(h.agents.byCall(h.call.id)).toHaveLength(1);
+  expect(h.requests.map((request) => request.path)).toEqual([`/api/conversations/${existing.id}/messages`, `/api/conversations/${existing.id}/messages`]);
+  h.finish(existing.id, "Nouvelle réponse ?");
+  expect(h.agents.byCall(h.call.id)[0]).toMatchObject({ state: "question", answer: "Nouvelle réponse ?" });
+  expect(h.agents.news(h.call.id, existing.id).preamble).toContain("Nouvelle réponse ?");
+});
+
+test("la même conversation reste liée à plusieurs appels avec une origine et des nouvelles indépendantes", async () => {
+  const created = await launched();
+  const second = h.conversations.create({ projectId: h.call.project_id, provider: "claude", model: "sonnet-5.5", firstMessage: "Autre appel" });
+  h.agents.registerCall(second.id);
+  h.agents.heard(second.id);
+  await h.agents.message({ callId: second.id, agentId: created.conversationId, message: "Suite" });
+  expect(h.agents.byCall(h.call.id)[0]!.origin).toBe("created");
+  expect(h.agents.byCall(second.id)[0]!.origin).toBe("resumed");
+  expect(h.agents.recent()).toHaveLength(1);
+  h.finish(created.conversationId, "Fini");
+  const news = h.agents.news(second.id, created.conversationId);
+  h.agents.reported(created.conversationId, news.eventId, second.id);
+  expect(h.agents.byCall(second.id)[0]!.news).toBeNull();
+  expect(h.agents.byCall(h.call.id)[0]!.news).not.toBeNull();
+});
+
+test("un message refusé ou spontané n’ajoute aucune conversation au suivi", async () => {
+  const existing = h.conversations.create({ projectId: h.affilae.id, provider: "claude", model: "sonnet-5.5", firstMessage: "Existant" });
+  await expect(h.agents.message({ callId: h.call.id, agentId: existing.id, message: "Non demandé" })).rejects.toThrow("rien demandé");
+  h.agents.heard(h.call.id);
+  await expect(h.agents.message({ callId: h.call.id, agentId: "absent", message: "x" })).rejects.toThrow("conversation inconnue");
+  await expect(h.agents.message({ callId: h.call.id, agentId: existing.id, message: " " })).rejects.toThrow("message vide");
+  (h.agents as unknown as { deps: { request: () => Promise<Response> } }).deps.request = async () => Response.json({ error: "occupé" }, { status: 409 });
+  await expect(h.agents.message({ callId: h.call.id, agentId: existing.id, message: "Suite" })).rejects.toThrow("occupé");
+  expect(h.agents.byCall(h.call.id)).toEqual([]);
+});
+
+test("la migration garde les appels existants et supporte plusieurs reprises après réouverture", () => {
+  const root = mkdtempSync(join(tmpdir(), "voice-migration-"));
+  const db = openDb(root);
+  const projects = new ProjectStore(db);
+  const conversations = new ConversationStore(db);
+  const project = projects.create({ name: "Maison", path: join(root, "maison") });
+  const call = conversations.create({ projectId: project.id, provider: "claude", model: "sonnet-5.5", firstMessage: "appel" });
+  const target = conversations.create({ projectId: project.id, provider: "claude", model: "sonnet-5.5", firstMessage: "agent" });
+  db.exec("DROP TABLE voice_agents; CREATE TABLE voice_agents (conversation_id TEXT PRIMARY KEY, call_id TEXT NOT NULL, reported_event_id INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)");
+  db.query("INSERT INTO voice_agents VALUES (?, ?, 42, '2026-12-01')").run(target.id, call.id);
+  db.close();
+  const reopened = openDb(root);
+  expect(new VoiceAgentStore(reopened).get(target.id, call.id)).toMatchObject({ origin: "created", reported_event_id: 42 });
+  reopened.close();
+  const twice = openDb(root);
+  expect(new VoiceAgentStore(twice).byCall(call.id)).toHaveLength(1);
+  twice.close();
+});
+
+
+test("la carte affiche le dernier message pendant le travail sans transformer une demande en question de l’agent", async () => {
+  const agent = await launched();
+  h.conversations.appendEvent(agent.conversationId, { type: "user-message", text: "Peux-tu vérifier le résultat ?", images: [] });
+  expect(h.agents.byCall(h.call.id)[0]).toMatchObject({ state: "running", answer: "Peux-tu vérifier le résultat ?" });
 });

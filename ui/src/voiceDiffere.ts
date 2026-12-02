@@ -14,6 +14,8 @@ export interface DiffereOptions {
 
 export const DIFFERE_DEFAULTS: DiffereOptions = { voice: 'phonon', silenceMs: 2000, codeWord: 'à toi', headset: false }
 
+export const VOICE_TURN_FALLBACK = 'Je n’ai pas pu terminer cette action. On peut réessayer ou continuer autrement.'
+
 const BARGE_IN_MS = 600
 const LISTEN_AGAIN_MS = 300
 const MUTED_AFTER_MS = 2000
@@ -298,6 +300,13 @@ export function createDiffereEngine(
     openTurn = mine
     const current = () => mine > droppedUpTo && phase !== 'closed'
     let accepted = false
+    let answered = false
+    let completed = false
+    const fallback = () => {
+      carry = ''
+      enqueueSay(VOICE_TURN_FALLBACK, mine)
+      answered = true
+    }
     let release!: () => void
     const previous = settledChain
     settledChain = new Promise<void>((resolve) => { release = resolve })
@@ -315,18 +324,28 @@ export function createDiffereEngine(
         if (line.type === 'say') {
           // L'agent a commencé à répondre : une reprise de parole sera une nouvelle demande.
           carry = ''
+          if (speakableText(line.text)) answered = true
           enqueueSay(line.text, mine)
         } else if (line.type === 'action') {
+          answered = false
           emit({ type: 'action', tool: line.tool })
         } else {
-          if (!line.cancelled) carry = ''
+          completed = true
+          carry = ''
+          if (!answered && !line.skipped) fallback()
           if (line.error) emit({ type: 'error', message: line.error })
           afterSpeech()
         }
       })
-    } catch (error) {
-      if (mine > droppedUpTo) {
+      if (!completed && current()) {
         openTurn = null
+        if (!answered) fallback()
+        afterSpeech()
+      }
+    } catch (error) {
+      if (current()) {
+        openTurn = null
+        if (!answered) fallback()
         emit({ type: 'error', message: error instanceof Error ? error.message : 'réponse impossible' })
         afterSpeech()
       }
@@ -367,7 +386,7 @@ export function createDiffereEngine(
     newsPending = true
     try {
       const agents = await deps.agents(conversationId)
-      if (agents.length > 0) emit({ type: 'agents', conversationIds: agents.map((agent) => agent.conversationId) })
+      emit({ type: 'agents', conversationIds: agents.map((agent) => agent.conversationId) })
       const current = new Set(agents.map((agent) => agent.conversationId))
       for (const id of pendingNews.keys()) if (!current.has(id)) pendingNews.delete(id)
       for (const agent of agents) {

@@ -495,6 +495,7 @@ if (process.argv.includes("--pupitre-mcp")) {
     visualFeedback,
     jarvis,
     voiceDiffere: new VoiceDiffere({
+      fallback: (id, text) => events.broadcast(id, conversations.appendStoredEvent(id, { type: "text-final", text })),
       speech: new LocalSpeech({ geminiKey }),
       conversations,
       runner,

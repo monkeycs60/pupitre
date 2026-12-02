@@ -479,7 +479,12 @@ function App() {
 
   useEffect(() => {
     let ignore = false
-    const savedLocation = readLastActiveLocation(window.localStorage)
+    const params = new URLSearchParams(window.location.search)
+    const linkedProject = params.get('project')
+    const linkedConversation = params.get('conversation')
+    const savedLocation = linkedProject && linkedConversation
+      ? { projectId: linkedProject, conversationId: linkedConversation }
+      : readLastActiveLocation(window.localStorage)
     if (savedLocation === null) {
       setLocationRestored(true)
       return () => {

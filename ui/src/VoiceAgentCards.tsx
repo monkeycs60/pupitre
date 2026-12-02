@@ -14,7 +14,6 @@ const STATES: Record<VoiceAgent['state'], string> = {
 }
 
 function detail(agent: VoiceAgent): string | null {
-  if (agent.state === 'running') return agent.tool ? `L’agent ${toolActivity(agent.tool, 'le projet')}…` : 'L’agent réfléchit…'
   return agent.answer === null ? null : speakableText(agent.answer)
 }
 
@@ -32,15 +31,23 @@ export function VoiceAgentCards({ callId, onOpen, load = listVoiceAgents }: {
   if (agents.length === 0) return null
 
   return (
-    <ul className="voice-agents" aria-label="Agents lancés pendant l’appel">
+    <ul className="voice-agents" aria-label="Conversations suivies pendant l’appel">
       {agents.map((agent) => (
         <li key={agent.conversationId} className={`voice-agent is-${agent.state}`}>
           <div className="voice-agent-head">
-            <span className="voice-agent-project">{agent.projectName}</span>
-            <strong>{agent.title}</strong>
+            <strong title={agent.title}>{agent.title}</strong>
             <span className="voice-agent-state">{STATES[agent.state]}</span>
-            <button type="button" className="voice-secondary" onClick={() => onOpen(agent.projectId, agent.conversationId)}>Ouvrir</button>
+            <a className="voice-secondary" href={`?project=${encodeURIComponent(agent.projectId)}&conversation=${encodeURIComponent(agent.conversationId)}`} onClick={(event) => {
+              if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+              event.preventDefault()
+              onOpen(agent.projectId, agent.conversationId)
+            }}>Ouvrir</a>
           </div>
+          <div className="voice-agent-meta">
+            <span className="voice-agent-project">{agent.projectName}</span>
+            <span>{agent.origin === 'created' ? 'Créée par Noémie' : 'Reprise par Noémie'}</span>
+          </div>
+          {agent.state === 'running' ? <p className="voice-agent-activity">{agent.tool ? `L’agent ${toolActivity(agent.tool, 'le projet')}…` : 'L’agent réfléchit…'}</p> : null}
           {detail(agent) ? <p>{detail(agent)}</p> : null}
         </li>
       ))}

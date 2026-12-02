@@ -2664,3 +2664,65 @@ test("voix de bout en bout : MCP prépare, attend une réponse, lance et persist
     await client.close();
   }
 });
+
+test("voix : message_agent et les POST directs rattachent les conversations existantes au bon appel", async () => {
+  const { deps, db, server, baseUrl } = current!;
+  const root = mkdtempSync(join(tmpdir(), "voice-resume-e2e-"));
+  mkdirSync(join(root, "maison"));
+  const project = deps.projects.create({ name: "Maison", path: join(root, "maison") });
+  deps.voiceDiffere = new VoiceDiffere({
+    conversations: deps.conversations, runner: deps.runner, projects: deps.projects,
+    subscribe: (listener) => deps.events.subscribe(listener),
+    fallback: (id, text) => deps.events.broadcast(id, deps.conversations.appendStoredEvent(id, { type: "text-final", text })),
+    speech: { warm: () => {}, transcribe: async () => { throw new Error("audio non utilisé"); }, speak: async () => { throw new Error("audio non utilisé"); } },
+    agents: new VoiceAgents({
+      store: new VoiceAgentStore(db), conversations: deps.conversations, projects: deps.projects, runner: deps.runner,
+      request: (path, body) => fetch(`${baseUrl}${path}`, { method: "POST", headers: jsonHeaders(), body: JSON.stringify(body) }),
+    }),
+  });
+  const opening = await (await postJson("/api/voice/turn", { text: "Test des reprises" })).text();
+  const callId = JSON.parse(opening.split("\n")[0]!).conversationId;
+  const existing = deps.conversations.create({ projectId: project.id, provider: "claude", model: "sonnet-5.5", firstMessage: "Conversation existante" });
+  const other = deps.conversations.create({ projectId: project.id, provider: "claude", model: "sonnet-5.5", firstMessage: "Seconde conversation" });
+  const mcp = createPupitreServer({ conversationId: callId, port: server.port!, voiceCall: true });
+  const client = new Client({ name: "voice-resume-e2e", version: "1" });
+  const [left, right] = InMemoryTransport.createLinkedPair();
+  await Promise.all([mcp.connect(left), client.connect(right)]);
+  try {
+    const sent = await client.callTool({ name: "message_agent", arguments: { agent_id: existing.id, message: "Continue cette conversation." } });
+    expect(sent.isError).not.toBe(true);
+    expect(JSON.stringify(sent.content)).toContain("Reprise par Noémie");
+    await waitForRunnerIdle(existing.id);
+    expect((await postJson(`/api/conversations/${other.id}/messages`, { message: "Continue aussi.", sourceCallId: callId })).status).toBe(202);
+    await waitForRunnerIdle(other.id);
+    const cards = await (await fetch(`${baseUrl}/api/voice/agents?call=${callId}`)).json() as Array<{ conversationId: string; origin: string }>;
+    expect(cards.map((card) => card.conversationId).sort()).toEqual([existing.id, other.id].sort());
+    expect(cards.every((card) => card.origin === "resumed")).toBe(true);
+    expect(deps.conversations.listByProject(project.id)).toHaveLength(3);
+    const invalid = await postJson(`/api/conversations/${existing.id}/messages`, { message: "Pas transmis", sourceCallId: "absent" });
+    expect(invalid.status).toBe(403);
+    const self = await postJson(`/api/conversations/${callId}/messages`, { message: "Boucle", sourceCallId: callId });
+    expect(self.status).toBe(409);
+  } finally {
+    await client.close();
+  }
+});
+
+test("voix : onze secondes sans texte n’interrompent pas le flux ni sa réponse de repli", async () => {
+  const { deps, db, baseUrl } = current!;
+  const root = mkdtempSync(join(tmpdir(), "voice-timeout-e2e-"));
+  mkdirSync(join(root, "maison"));
+  deps.projects.create({ name: "Maison", path: join(root, "maison") });
+  deps.voiceDiffere = new VoiceDiffere({
+    conversations: deps.conversations, projects: deps.projects,
+    runner: { isRunning: () => false, runTurn: async () => { await Bun.sleep(11_000); return { state: "error", error: "outil annulé" }; } },
+    subscribe: (listener) => deps.events.subscribe(listener),
+    fallback: (id, text) => deps.events.broadcast(id, deps.conversations.appendStoredEvent(id, { type: "text-final", text })),
+    speech: { warm: () => {}, transcribe: async () => { throw new Error("audio non utilisé"); }, speak: async () => { throw new Error("audio non utilisé"); } },
+    agents: new VoiceAgents({ store: new VoiceAgentStore(db), conversations: deps.conversations, projects: deps.projects, runner: deps.runner, request: async () => Response.json({}) }),
+  });
+  const response = await fetch(`${baseUrl}/api/voice/turn`, { method: "POST", headers: jsonHeaders(), body: "{}" });
+  const result = (await response.text()).trim().split("\n").map((line) => JSON.parse(line));
+  expect(result.at(-2).text).toContain("réessayer");
+  expect(result.at(-1)).toEqual({ type: "done", error: "outil annulé", cancelled: false });
+}, 15_000);

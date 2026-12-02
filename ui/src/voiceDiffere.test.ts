@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   createDiffereEngine,
+  VOICE_TURN_FALLBACK,
   speakableText,
   spokenChunks,
   withoutCodeWord,
@@ -42,6 +43,8 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
   let autoReply = true
   let failedRequests = 0
   let agents: VoiceAgent[] = []
+  let turnFailure: Error | null = null
+  let truncate = false
   const transcripts = [...said]
   let speakImpl: DiffereDeps['speak'] = async (text) => {
     spoken.push(text)
@@ -64,6 +67,8 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
         onLine({ type: 'say', text: 'Bonjour Clément, quel film ?' })
         return onLine(done)
       }
+      if (turnFailure) throw turnFailure
+      if (truncate) return
       if (autoReply) {
         onLine({ type: 'say', text: 'Je regarde.' })
         onLine({ type: 'action', tool: 'mcp__vrac__add_items' })
@@ -103,6 +108,8 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
     stops: () => stops,
     phases: () => events.filter((event) => event.type === 'phase').map((event) => event.phase),
     setAgents: (next: VoiceAgent[]) => { agents = next },
+    failTurn: () => { turnFailure = new Error('connexion perdue') },
+    truncateTurn: () => { truncate = true },
     manualReplies: () => { autoReply = false },
     failRequests: (count: number) => { failedRequests = count },
     holdPlayback: () => { holdPlayback = true },
@@ -309,7 +316,7 @@ describe('moteur différé', () => {
     expect(h.events.at(-1)).toEqual({ type: 'closed' })
   })
 
-  const finished: VoiceAgent = { conversationId: 'agent-1', projectId: 'p', projectName: 'Affilae', title: 'Export CSV', state: 'done', tool: null, answer: 'Corrigé.', news: 7 }
+  const finished: VoiceAgent = { conversationId: 'agent-1', origin: 'created', projectId: 'p', projectName: 'Affilae', title: 'Export CSV', state: 'done', tool: null, answer: 'Corrigé.', news: 7 }
 
   test('un agent qui finit est annoncé quand Clément se tait, puis plus jamais', async () => {
     const h = harness()
@@ -495,4 +502,60 @@ describe('moteur différé', () => {
 
     expect(h.turns.at(-1)?.text).toBe('Bonjour.')
   })
+})
+
+
+test.each([
+  { type: 'done' as const, cancelled: false, error: null },
+  { type: 'done' as const, cancelled: true, error: null },
+  { type: 'done' as const, cancelled: false, error: 'Bash terminé avec le code 137' },
+])('un tour muet lit exactement un repli et revient à l’écoute : %j', async (done) => {
+  const h = harness()
+  await h.engine.start()
+  await h.settle()
+  h.manualReplies()
+  h.engine.say('Vérifie')
+  await h.settle()
+  h.pending[0]!.onLine({ type: 'say', text: 'Je regarde.' })
+  h.pending[0]!.onLine({ type: 'action', tool: 'Bash' })
+  h.pending[0]!.onLine(done)
+  h.pending[0]!.finish()
+  await h.settle()
+  expect(h.spoken.filter((text) => VOICE_TURN_FALLBACK.includes(text))).not.toHaveLength(0)
+  expect(h.events.filter((event) => event.type === 'assistant-text' && event.text === VOICE_TURN_FALLBACK)).toHaveLength(1)
+  expect(h.phases().at(-1)).toBe('listening')
+  await h.engine.stop()
+})
+
+test.each(['network', 'truncated'] as const)('le repli couvre un flux interrompu : %s', async (failure) => {
+  const h = harness()
+  await h.engine.start()
+  await h.settle()
+  if (failure === 'network') h.failTurn()
+  else h.truncateTurn()
+  h.engine.say('Vérifie')
+  await h.settle()
+  expect(h.events.filter((event) => event.type === 'assistant-text' && event.text === VOICE_TURN_FALLBACK)).toHaveLength(1)
+  expect(h.phases().at(-1)).toBe('listening')
+  await h.engine.stop()
+})
+
+test('couper volontairement un tour ne lit aucun repli ni réponse tardive', async () => {
+  const h = harness()
+  await h.engine.start()
+  await h.settle()
+  h.manualReplies()
+  h.holdPlayback()
+  h.engine.say('Vérifie')
+  await h.settle()
+  h.pending[0]!.onLine({ type: 'say', text: 'Je regarde.' })
+  await h.settle()
+  h.engine.interrupt()
+  h.pending[0]!.onLine({ type: 'action', tool: 'Bash' })
+  h.pending[0]!.onLine({ type: 'say', text: 'Trop tard.' })
+  h.pending[0]!.onLine({ type: 'done', cancelled: true, error: null })
+  h.pending[0]!.finish()
+  await h.settle()
+  expect(h.events.some((event) => event.type === 'assistant-text' && (event.text === VOICE_TURN_FALLBACK || event.text === 'Trop tard.'))).toBe(false)
+  await h.engine.stop()
 })

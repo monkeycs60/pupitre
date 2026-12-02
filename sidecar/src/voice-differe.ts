@@ -12,7 +12,8 @@ const IDLE_WAIT_MS = 20_000;
 const IDLE_POLL_MS = 150;
 
 const SPOKEN_RULES = [
-  "Appel vocal en différé avec Clément. Ce qu'il dit est transcrit automatiquement ; chacun de tes textes est lu à voix haute dès qu'il arrive, et tout s'affiche aussi dans le fil de cette conversation Pupitre.",
+  "Tu t’appelles Noémie. Appel vocal en différé avec Clément. Ce qu'il dit est transcrit automatiquement ; chacun de tes textes est lu à voix haute dès qu'il arrive, et tout s'affiche aussi dans le fil de cette conversation Pupitre.",
+  "Si un outil échoue ou est annulé, y compris une commande Bash tuée avec le code 137, ne reste jamais muette : réessaie si cela convient, continue autrement, ou annonce l’échec à voix haute et propose de réessayer ou de basculer. Termine toujours par une phrase qui dit le résultat après les outils, même après avoir annoncé une action.",
   "Texte lu : une à trois phrases courtes, en français parlé, sans markdown, liste, emoji ni lien, sans bloc TODO ni FOLLOW-UP. Une seule question à la fois. Écris notes et nombres comme on les dit (« huit et demi sur dix »).",
   "Écris d'abord la phrase à dire, avant toute recherche ou action. Quand tu agis (Vrac, wiki, rappel, recherche), annonce-le en une phrase, puis donne le résultat en une phrase.",
   "Pour montrer des films, des livres, des lieux ou des choix, termine par un bloc ```pupitre-ui (list ou cards, catalogue dans les instructions du serveur MCP pupitre, images par l'outil find_image) : il s'affiche à l'écran et n'est jamais lu.",
@@ -34,7 +35,7 @@ const AGENT_RULES = [
   "Un travail dans un autre projet se confie à un agent de ce projet : n'y touche pas toi-même. Appelle prepare_agent (project, title, instruction, provider?, model?, effort?, speed?). Transmets les réglages dictés dans ces paramètres, jamais seulement dans instruction ; utilise les identifiants du catalogue de l’outil. Si seul le modèle est dicté, son provider sera déduit. Sans précision, omets les paramètres correspondants : Pupitre propose les réglages par défaut du projet.",
   "Après prepare_agent, redis la tâche et le projet en une phrase avec le provider, le modèle et l’effort effectifs renvoyés par l’outil, et la vitesse pour Codex, même si Clément n’a précisé aucun réglage. Exemple : « Pour cette tâche dans Maison, avec Claude, Opus 5.5 en effort xhigh, je lance ? » Ne confirme jamais des réglages avant le résultat de prepare_agent.",
   "Appelle launch_agent (draft_id) au tour suivant, seulement s'il dit oui. S'il corrige, prépare à nouveau ; s'il refuse, n'en parle plus.",
-  "Pupitre te prévient quand un agent finit ou attend une réponse. Transmets avec message_agent (agent_id, message) ce que Clément lui répond ; list_agents dit où ils en sont, stop_agent (agent_id) en arrête un.",
+  "Pupitre te prévient quand un agent finit ou attend une réponse. Transmets avec message_agent (agent_id, message) ce que Clément lui répond ; message_agent accepte toute conversation existante et l’ajoute au suivi de cet appel. Utilise cet outil pour reprendre une conversation, list_agents dit où elles en sont, stop_agent (agent_id) en arrête un.",
 ].join("\n");
 
 /** Le fil n'affiche que `visible` ; les consignes partent en préambule, hors du fil. */
@@ -85,7 +86,8 @@ export interface VoiceDiffereDeps {
   conversations: Pick<ConversationStore, "create" | "get" | "markRead">;
   runner: Pick<ConversationRunner, "runTurn" | "isRunning">;
   projects: { list(): Pick<Project, "id" | "path">[] };
-  agents: Pick<VoiceAgents, "registerCall" | "heard" | "unprompted" | "dropDrafts" | "projectNames" | "prepare" | "launch" | "message" | "stop" | "byCall" | "recent" | "news" | "reported">;
+  agents: Pick<VoiceAgents, "registerCall" | "heard" | "unprompted" | "dropDrafts" | "projectNames" | "prepare" | "launch" | "message" | "stop" | "byCall" | "recent" | "news" | "reported" | "validateMessageSource" | "trackMessage">;
+  fallback?: (conversationId: string, text: string) => void;
   subscribe: (listener: (conversationId: string, event: StoredEvent) => void) => () => void;
   wait?: (ms: number) => Promise<void>;
 }
@@ -135,6 +137,14 @@ export class VoiceDiffere {
 
   written(conversationId: string) {
     this.deps.agents.heard(conversationId);
+  }
+
+  validateMessageSource(callId: string, conversationId: string) {
+    this.deps.agents.validateMessageSource(callId, conversationId);
+  }
+
+  messageSent(callId: string, conversationId: string, reportedEventId?: number) {
+    this.deps.agents.trackMessage(callId, conversationId, reportedEventId);
   }
 
   private agentAction(action: string, body: Record<string, unknown>): unknown {
@@ -232,7 +242,7 @@ export class VoiceDiffere {
           return ndjson([{ type: "done", cancelled: false, error: null, skipped: true }]);
         }
         // La livraison est l'injection dans le fil : une reprise de parole ne doit pas la réinjecter.
-        agents.reported(newsOf, news.eventId);
+        agents.reported(newsOf, news.eventId, conversationId);
         agents.unprompted(conversationId);
         return this.stream(maison.id, conversationId, news, settled);
       }
@@ -244,32 +254,61 @@ export class VoiceDiffere {
   /** Chaque texte de l'agent part dès qu'il arrive : la voix le lit pendant que l'agent continue. */
   private stream(projectId: string, conversationId: string, prompt: VoicePrompt, settled: () => void): Response {
     const encoder = new TextEncoder();
+    let disconnected = false;
+    let unsubscribe = () => {};
     const body = new ReadableStream<Uint8Array>({
       start: async (controller) => {
-        const write = (line: VoiceTurnLine) => controller.enqueue(encoder.encode(`${JSON.stringify(line)}\n`));
+        const write = (line: VoiceTurnLine) => {
+          if (disconnected) return;
+          try {
+            controller.enqueue(encoder.encode(`${JSON.stringify(line)}\n`));
+          } catch {
+            disconnected = true;
+            unsubscribe();
+          }
+        };
         write({ type: "conversation", projectId, conversationId });
-        const unsubscribe = this.deps.subscribe((id, event) => {
-          if (id !== conversationId) return;
-          if (event.type === "text-final" && event.text.trim()) write({ type: "say", text: event.text });
-          else if (event.type === "tool-start") write({ type: "action", tool: event.toolName });
+        let answered = false;
+        let usedFallback = false;
+        const fallback = () => {
+          usedFallback = true;
+          const text = "Je n’ai pas pu terminer cette action. On peut réessayer ou continuer autrement.";
+          this.deps.fallback?.(conversationId, text);
+          write({ type: "say", text });
+        };
+        unsubscribe = this.deps.subscribe((id, event) => {
+          if (id !== conversationId || usedFallback) return;
+          if (event.type === "text-final" && spokenText(event.text)) {
+            answered = true;
+            write({ type: "say", text: event.text });
+          } else if (event.type === "tool-start") {
+            answered = false;
+            write({ type: "action", tool: event.toolName });
+          }
         });
         try {
-          const outcome = await this.deps.runner.runTurn(conversationId, prompt.visible, [], [], { responseFormat: false, preamble: prompt.preamble });
+          const outcome = await this.deps.runner.runTurn(conversationId, prompt.visible, [], [], { responseFormat: false, preamble: `${prompt.preamble}\nPour reprendre une conversation, utilise message_agent. Si une requête HTTP directe est nécessaire, ajoute sourceCallId: "${conversationId}" dans le JSON du POST /api/conversations/:id/messages pour la rattacher à cet appel.` });
+          if (!answered) fallback();
           // La réponse a été entendue : la conversation n'a plus rien « à lire ».
           if (outcome.state === "done" && !outcome.cancelled) {
             this.deps.conversations.markRead(conversationId);
           }
           write({ type: "done", cancelled: outcome.cancelled === true, error: outcome.state === "error" && !outcome.cancelled ? outcome.error ?? "l'agent n'a pas répondu" : null });
         } catch (error) {
+          if (!answered) fallback();
           write({ type: "done", cancelled: false, error: error instanceof Error ? error.message : "l'agent n'a pas répondu" });
         } finally {
           unsubscribe();
           try {
-            controller.close();
+            if (!disconnected) controller.close();
           } finally {
             settled();
           }
         }
+      },
+      cancel() {
+        disconnected = true;
+        unsubscribe();
       },
     });
     return new Response(body, { headers: { "content-type": "application/x-ndjson" } });
@@ -278,4 +317,10 @@ export class VoiceDiffere {
 
 function ndjson(lines: VoiceTurnLine[]): Response {
   return new Response(lines.map((line) => `${JSON.stringify(line)}\n`).join(""), { headers: { "content-type": "application/x-ndjson" } });
+}
+
+function spokenText(text: string): string {
+  return text.replace(/```[\s\S]*?```/g, " ")
+    .replace(/^\s*\*?(TODO|FOLLOW-UP)\*?[\s\S]*$/m, " ")
+    .replace(/[*_#>`|\s]/g, "");
 }

@@ -19,6 +19,7 @@ export class VoiceAgentError extends Error {
 interface AgentRow {
   conversation_id: string;
   call_id: string;
+  origin: "created" | "resumed";
   reported_event_id: number;
   created_at: string;
 }
@@ -34,12 +35,15 @@ export class VoiceAgentStore {
     return this.db.query("SELECT 1 FROM voice_calls WHERE conversation_id = ?").get(conversationId) !== null;
   }
 
-  add(callId: string, conversationId: string) {
-    this.db.query("INSERT INTO voice_agents (conversation_id, call_id, created_at) VALUES (?, ?, ?)").run(conversationId, callId, new Date().toISOString());
+  add(callId: string, conversationId: string, origin: AgentRow["origin"] = "created", reportedEventId = 0) {
+    this.db.query(`INSERT INTO voice_agents (conversation_id, call_id, origin, reported_event_id, created_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(call_id, conversation_id) DO NOTHING`).run(conversationId, callId, origin, reportedEventId, new Date().toISOString());
   }
 
-  get(conversationId: string): AgentRow | null {
-    return this.db.query("SELECT * FROM voice_agents WHERE conversation_id = ?").get(conversationId) as AgentRow | null;
+  get(conversationId: string, callId?: string): AgentRow | null {
+    return (callId
+      ? this.db.query("SELECT * FROM voice_agents WHERE conversation_id = ? AND call_id = ?").get(conversationId, callId)
+      : this.db.query("SELECT * FROM voice_agents WHERE conversation_id = ? ORDER BY created_at DESC LIMIT 1").get(conversationId)) as AgentRow | null;
   }
 
   byCall(callId: string): AgentRow[] {
@@ -50,8 +54,9 @@ export class VoiceAgentStore {
     return this.db.query("SELECT * FROM voice_agents WHERE created_at >= ? ORDER BY created_at").all(createdAt) as AgentRow[];
   }
 
-  markReported(conversationId: string, eventId: number) {
-    this.db.query("UPDATE voice_agents SET reported_event_id = MAX(reported_event_id, ?) WHERE conversation_id = ?").run(eventId, conversationId);
+  markReported(conversationId: string, eventId: number, callId?: string) {
+    const row = this.get(conversationId, callId);
+    if (row) this.db.query("UPDATE voice_agents SET reported_event_id = MAX(reported_event_id, ?) WHERE conversation_id = ? AND call_id = ?").run(eventId, conversationId, row.call_id);
   }
 }
 
@@ -59,6 +64,7 @@ export type VoiceAgentState = "running" | "question" | "done" | "error" | "stopp
 
 export interface VoiceAgentView {
   conversationId: string;
+  origin: AgentRow["origin"];
   projectId: string;
   projectName: string;
   title: string;
@@ -98,7 +104,7 @@ interface Draft {
 
 export interface VoiceAgentsDeps {
   store: VoiceAgentStore;
-  conversations: Pick<ConversationStore, "get" | "listByProject" | "rename" | "latestStatus" | "latestToolStartSince" | "latestTurnAnswer">;
+  conversations: Pick<ConversationStore, "get" | "listByProject" | "rename" | "latestStatus" | "latestToolStartSince" | "latestTurnAnswer" | "latestMessageText">;
   runner: Pick<ConversationRunner, "isRunning">;
   projects: { list(): Array<Pick<Project, "id" | "name" | "path" | "default_launch_config" | "archived_at">> };
   request: (path: string, body: unknown) => Promise<Response>;
@@ -164,22 +170,33 @@ export class VoiceAgents {
     const { id } = await response.json() as { id: string };
     this.deps.conversations.rename(id, draft.title);
     this.deps.store.add(input.callId, id);
-    return this.view(this.deps.store.get(id)!)!;
+    return this.view(this.deps.store.get(id, input.callId)!)!;
   }
 
   async message(input: { callId: string; agentId: string; message: string }) {
-    this.requireAttended(input.callId);
-    const row = this.requireAgent(input.agentId);
+    this.validateMessageSource(input.callId, input.agentId);
     const message = input.message.trim();
     if (!message) throw new VoiceAgentError(400, "message vide");
-    const response = await this.deps.request(`/api/conversations/${encodeURIComponent(row.conversation_id)}/messages`, { message });
+    const reportedEventId = this.deps.conversations.latestStatus(input.agentId)?.id ?? 0;
+    const response = await this.deps.request(`/api/conversations/${encodeURIComponent(input.agentId)}/messages`, { message });
     if (!response.ok) throw new VoiceAgentError(502, `message refusé : ${await errorOf(response)}`);
-    return this.view(row);
+    this.trackMessage(input.callId, input.agentId, reportedEventId);
+    return this.view(this.deps.store.get(input.agentId, input.callId)!);
+  }
+
+  validateMessageSource(callId: string, conversationId: string) {
+    this.requireAttended(callId);
+    if (!this.deps.conversations.get(conversationId)) throw new VoiceAgentError(404, "conversation inconnue");
+    if (callId === conversationId) throw new VoiceAgentError(409, "la conversation de l’appel ne peut pas se relancer elle-même");
+  }
+
+  trackMessage(callId: string, conversationId: string, reportedEventId = this.deps.conversations.latestStatus(conversationId)?.id ?? 0) {
+    this.deps.store.add(callId, conversationId, "resumed", reportedEventId);
   }
 
   async stop(input: { callId: string; agentId: string }) {
     this.requireAttended(input.callId);
-    const row = this.requireAgent(input.agentId);
+    const row = this.requireAgent(input.agentId, input.callId);
     const response = await this.deps.request(`/api/conversations/${encodeURIComponent(row.conversation_id)}/cancel`, {});
     if (!response.ok) throw new VoiceAgentError(502, `arrêt refusé : ${await errorOf(response)}`);
     return this.view(row);
@@ -191,11 +208,12 @@ export class VoiceAgents {
 
   recent(): VoiceAgentView[] {
     const now = this.deps.now?.() ?? Date.now();
-    return this.views(this.deps.store.since(new Date(now - RECENT_MS).toISOString()));
+    const rows = this.deps.store.since(new Date(now - RECENT_MS).toISOString());
+    return this.views([...new Map(rows.map((row) => [row.conversation_id, row])).values()]);
   }
 
   news(callId: string, agentId: string): VoiceAgentNews {
-    const row = this.requireAgent(agentId);
+    const row = this.requireAgent(agentId, callId);
     const view = this.view(row);
     if (row.call_id !== callId || !view || view.news === null) throw new VoiceAgentError(409, "aucune nouvelle de cet agent");
     const answer = this.deps.conversations.latestTurnAnswer(agentId)?.trim() || view.answer || "(aucun message)";
@@ -210,8 +228,8 @@ export class VoiceAgents {
     };
   }
 
-  reported(agentId: string, eventId: number) {
-    this.deps.store.markReported(agentId, eventId);
+  reported(agentId: string, eventId: number, callId?: string) {
+    this.deps.store.markReported(agentId, eventId, callId);
   }
 
   private views(rows: AgentRow[]): VoiceAgentView[] {
@@ -223,10 +241,11 @@ export class VoiceAgents {
     if (!conversation) return null;
     const running = this.deps.runner.isRunning(row.conversation_id);
     const status = this.deps.conversations.latestStatus(row.conversation_id);
-    const answer = running ? null : this.deps.conversations.latestTurnAnswer(row.conversation_id)?.trim() || null;
+    const answer = this.deps.conversations.latestTurnAnswer(row.conversation_id)?.trim() || null;
     const state = agentState(running, status, answer);
     return {
       conversationId: row.conversation_id,
+      origin: row.origin,
       projectId: conversation.project_id,
       projectName: this.deps.projects.list().find((project) => project.id === conversation.project_id)?.name ?? "projet",
       title: conversation.title,
@@ -234,7 +253,7 @@ export class VoiceAgents {
       tool: state === "running" && status
         ? this.deps.conversations.latestToolStartSince(row.conversation_id, 0, status.createdAt ?? row.created_at).tool?.toolName ?? null
         : null,
-      answer: answer === null ? status?.error ?? null : answer.slice(0, MAX_ANSWER_CARD),
+      answer: (status?.error || answer || this.deps.conversations.latestMessageText(row.conversation_id))?.slice(0, MAX_ANSWER_CARD) ?? null,
       news: state !== "running" && state !== "stopped" && status !== undefined && status.id > row.reported_event_id ? status.id : null,
     };
   }
@@ -252,9 +271,9 @@ export class VoiceAgents {
     if (!this.attended.has(callId)) throw new VoiceAgentError(409, "Clément n'a rien demandé dans ce tour : attends sa réponse");
   }
 
-  private requireAgent(agentId: string): AgentRow {
-    const row = this.deps.store.get(agentId);
-    if (!row) throw new VoiceAgentError(404, "agent inconnu : seuls les agents lancés par la voix se pilotent ici");
+  private requireAgent(agentId: string, callId: string): AgentRow {
+    const row = this.deps.store.get(agentId, callId);
+    if (!row) throw new VoiceAgentError(404, "agent inconnu dans cet appel");
     return row;
   }
 

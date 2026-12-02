@@ -296,8 +296,31 @@
 }
 
 .voice-agent-head .voice-secondary {
-  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
   padding: 0 10px;
+  text-decoration: none;
+}
+
+.voice-agent-panel {
+  margin-top: 12px;
+}
+
+.voice-agent-panel summary {
+  margin-bottom: 8px;
+  cursor: pointer;
+  color: var(--text-strong);
+  font-size: var(--text-sm);
+}
+
+.voice-agent-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 6px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
 }
 
 .voice-agent p {
@@ -374,5 +397,5 @@
 
   .voice-agent-head { flex-wrap: wrap; }
   .voice-agent-head strong { flex-basis: 100%; order: 1; }
-  .voice-agent-project { flex: 1; }
+  .voice-agent-meta { gap: 4px 12px; }
 }

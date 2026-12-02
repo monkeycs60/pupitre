@@ -16,7 +16,7 @@ function reply(text: string, isError = false) {
 }
 
 function describe(agent: VoiceAgentView): string {
-  return `${agent.title} (${agent.projectName}), agent_id ${agent.conversationId}, état ${agent.state}${agent.answer ? ` : ${agent.answer}` : ""}`;
+  return `${agent.origin === "created" ? "Créée" : "Reprise"} par Noémie : ${agent.title} (${agent.projectName}), agent_id ${agent.conversationId}, état ${agent.state}${agent.answer ? ` : ${agent.answer}` : ""}`;
 }
 
 export function registerVoiceTools(server: McpServer, context: VoiceToolContext) {
@@ -61,15 +61,15 @@ export function registerVoiceTools(server: McpServer, context: VoiceToolContext)
   }, (args) => guarded(async () => `Lancé : ${describe(await call<VoiceAgentView>("launch", { draftId: args.draft_id }))}`));
   server.registerTool("list_agents", {
     title: "Où en sont les agents",
-    description: "Liste les agents lancés par la voix depuis 48 h, avec leur état et leur dernier message.",
+    description: "Liste les conversations créées ou reprises par Noémie depuis 48 h, avec leur état et leur dernier message.",
     inputSchema: {},
   }, () => guarded(async () => {
     const agents = await call<VoiceAgentView[]>("list", {});
-    return agents.length === 0 ? "Aucun agent lancé par la voix." : agents.map(describe).join("\n");
+    return agents.length === 0 ? "Aucune conversation créée ou reprise par Noémie." : agents.map(describe).join("\n");
   }));
   server.registerTool("message_agent", {
     title: "Écrire à un agent",
-    description: "Transmet à un agent lancé par la voix ce que Clément vient de lui répondre ou de lui demander. Jamais de ta propre initiative.",
+    description: "Transmet à toute conversation Pupitre existante ce que Clément vient de lui répondre ou de lui demander. La conversation rejoint le suivi de cet appel comme « Reprise par Noémie ». Jamais de ta propre initiative.",
     inputSchema: { agent_id: z.string().min(1), message: z.string().min(1) },
   }, (args) => guarded(async () => `Transmis à ${describe(await call<VoiceAgentView>("message", { agentId: args.agent_id, message: args.message }))}`));
   server.registerTool("stop_agent", {

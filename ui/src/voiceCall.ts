@@ -86,6 +86,10 @@ export function showVoiceCall() {
   if (conversation) openConversation?.(conversation.projectId, conversation.conversationId)
 }
 
+export function openVoiceAgent(projectId: string, conversationId: string) {
+  openConversation?.(projectId, conversationId)
+}
+
 export async function hangUp() {
   await controller?.stop()
 }

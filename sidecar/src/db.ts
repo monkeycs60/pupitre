@@ -315,10 +315,12 @@ export function openDb(dir: string = dataDir()): Database {
       created_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS voice_agents (
-      conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+      conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
       call_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+      origin TEXT NOT NULL CHECK (origin IN ('created', 'resumed')),
       reported_event_id INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (call_id, conversation_id)
     );
     CREATE INDEX IF NOT EXISTS idx_voice_agents_call ON voice_agents(call_id, created_at);
     CREATE TABLE IF NOT EXISTS changelog_reviews (
@@ -636,6 +638,26 @@ export function openDb(dir: string = dataDir()): Database {
     );
     CREATE INDEX IF NOT EXISTS idx_jarvis_costs_at ON jarvis_costs(at);
   `);
+  const voiceAgentColumns = db.query("PRAGMA table_info(voice_agents)").all() as { name: string }[];
+  if (!voiceAgentColumns.some((column) => column.name === "origin")) {
+    db.transaction(() => {
+      db.exec(`
+        ALTER TABLE voice_agents RENAME TO voice_agents_legacy;
+        DROP INDEX IF EXISTS idx_voice_agents_call;
+        CREATE TABLE voice_agents (
+          conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+          call_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+          origin TEXT NOT NULL CHECK (origin IN ('created', 'resumed')),
+          reported_event_id INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (call_id, conversation_id)
+        );
+        INSERT INTO voice_agents SELECT conversation_id, call_id, 'created', reported_event_id, created_at FROM voice_agents_legacy;
+        DROP TABLE voice_agents_legacy;
+        CREATE INDEX idx_voice_agents_call ON voice_agents(call_id, created_at);
+      `);
+    })();
+  }
   migrateProjectChangelogEntries(db);
   dropEventsForeignKey(db);
   migrateDocuments(db);
