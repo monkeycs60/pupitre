@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { claudeLoadedServers, McpHub, npxDirectLaunch } from "../src/mcp-hub";
+import { VOICE_TOOLS } from "../src/voice-mcp";
 
 const FAKE_SERVER = resolve(import.meta.dir, "fixtures/fake-mcp-server.ts");
 const hubs: McpHub[] = [];
@@ -124,6 +125,46 @@ test("avec sélection : garde tous les serveurs retenus et ne remplace que les s
   expect(servers.figma).toEqual(selected.figma);
   expect(servers.chrome).toEqual(selected.chrome);
   expect((servers.fake as { type: string }).type).toBe("http");
+});
+
+test("appel vocal : Vrac et Tavily sont chargés d'office, les autres serveurs et conversations ne changent pas", () => {
+  const { hub, home, fake } = setup();
+  const vrac = { type: "http", url: "https://vrac.test/mcp" };
+  const autre = { type: "http", url: "https://autre.test/mcp" };
+  writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers: { fake, tavily: fake, vrac, autre } }));
+  hub.attach(() => 4999, (id) => id === "appel");
+
+  const normal = hub.claudeServers(home, null, "texte");
+  expect(Object.keys(normal).sort()).toEqual(["fake", "tavily"]);
+  expect(JSON.stringify(normal)).not.toContain("alwaysLoad");
+
+  const voice = hub.claudeServers(home, null, "appel");
+  expect(voice).toEqual({
+    fake: normal.fake,
+    tavily: { ...normal.tavily as object, alwaysLoad: true },
+    vrac: { ...vrac, alwaysLoad: true },
+  });
+
+  const selected = { vrac, autre };
+  expect(hub.claudeServers(home, selected, "appel")).toEqual({ vrac: { ...vrac, alwaysLoad: true }, autre });
+  expect(hub.claudeServers(home, selected, "texte")).toEqual(selected);
+});
+
+test("appel vocal : seuls les outils d'agents du pont Pupitre sont chargés d'office", async () => {
+  const { hub } = setup();
+  hub.attach(() => 4999, (id) => id === "appel");
+  const config = hub.pupitreServer({ port: 4999, conversationId: "appel" }) as { url: string };
+  const post = (body: unknown) => hub.handle(new Request(config.url, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify(body),
+  })).then((response) => response.json() as Promise<any>);
+
+  await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } });
+  const { result } = await post({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+  const loaded = result.tools.filter((tool: any) => tool._meta?.["anthropic/alwaysLoad"] === true).map((tool: any) => tool.name);
+  expect(loaded.sort()).toEqual([...VOICE_TOOLS].sort());
+  expect(result.tools.length).toBeGreaterThan(loaded.length);
 });
 
 test("les serveurs du projet tournent dans le dossier de l'agent, un par dossier", async () => {

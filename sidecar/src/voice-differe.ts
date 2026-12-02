@@ -5,7 +5,7 @@ import type { ConversationStore } from "./stores/conversations";
 import type { Project } from "./stores/projects";
 import { VoiceAgentError, type VoiceAgents } from "./voice-agents";
 
-const VOICE_MODEL = "sonnet-5.5";
+const VOICE_MODEL = "opus-5.5";
 const VOICE_EFFORT = "low";
 const MAX_SPOKEN_CHARS = 2000;
 const IDLE_WAIT_MS = 20_000;

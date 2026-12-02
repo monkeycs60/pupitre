@@ -6,6 +6,8 @@ import { EFFORTS_BY_PROVIDER, MODELS_BY_PROVIDER, SPEEDS } from "./provider-opti
 
 export const VOICE_TOOLS = ["prepare_agent", "launch_agent", "list_agents", "message_agent", "stop_agent"] as const;
 
+const ALWAYS_LOADED = { "anthropic/alwaysLoad": true };
+
 interface VoiceToolContext {
   callId: () => string;
   baseUrl: () => string;
@@ -40,6 +42,7 @@ export function registerVoiceTools(server: McpServer, context: VoiceToolContext)
 
   server.registerTool("prepare_agent", {
     title: "Préparer un agent dans un projet",
+    _meta: ALWAYS_LOADED,
     description: "Prépare un agent dans un autre projet Pupitre, sans le lancer. Transmets les réglages dictés via provider, model, effort et speed. Les paramètres omis suivent les réglages du projet ; un modèle seul détermine son provider. Annonce la tâche, le projet et les réglages effectifs renvoyés, puis demande « je lance ? » avant launch_agent.",
     inputSchema: {
       project: z.string().min(1).describe("Nom du projet, même approximatif."),
@@ -56,11 +59,13 @@ export function registerVoiceTools(server: McpServer, context: VoiceToolContext)
   }));
   server.registerTool("launch_agent", {
     title: "Lancer l'agent préparé",
+    _meta: ALWAYS_LOADED,
     description: "Lance un agent préparé, seulement après le oui parlé de Clément. Refusé tant qu'il n'a pas répondu.",
     inputSchema: { draft_id: z.string().min(1) },
   }, (args) => guarded(async () => `Lancé : ${describe(await call<VoiceAgentView>("launch", { draftId: args.draft_id }))}`));
   server.registerTool("list_agents", {
     title: "Où en sont les agents",
+    _meta: ALWAYS_LOADED,
     description: "Liste les conversations créées ou reprises par Noémie depuis 48 h, avec leur état et leur dernier message.",
     inputSchema: {},
   }, () => guarded(async () => {
@@ -69,11 +74,13 @@ export function registerVoiceTools(server: McpServer, context: VoiceToolContext)
   }));
   server.registerTool("message_agent", {
     title: "Écrire à un agent",
+    _meta: ALWAYS_LOADED,
     description: "Transmet à toute conversation Pupitre existante ce que Clément vient de lui répondre ou de lui demander. La conversation rejoint le suivi de cet appel comme « Reprise par Noémie ». Jamais de ta propre initiative.",
     inputSchema: { agent_id: z.string().min(1), message: z.string().min(1) },
   }, (args) => guarded(async () => `Transmis à ${describe(await call<VoiceAgentView>("message", { agentId: args.agent_id, message: args.message }))}`));
   server.registerTool("stop_agent", {
     title: "Arrêter un agent",
+    _meta: ALWAYS_LOADED,
     description: "Interrompt un agent lancé par la voix, quand Clément le demande.",
     inputSchema: { agent_id: z.string().min(1) },
   }, (args) => guarded(async () => `Arrêté : ${describe(await call<VoiceAgentView>("stop", { agentId: args.agent_id }))}`));

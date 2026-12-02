@@ -121,7 +121,7 @@ test("premier tour : conversation Claude dans la Maison, consignes hors du fil",
     { type: "say", text: "réponse 1" },
     { type: "done", cancelled: false, error: null },
   ]);
-  expect(created[0]).toMatchObject({ projectId: "p-maison", provider: "claude", model: "sonnet-5.5", effort: "low", firstMessage: "Appel vocal" });
+  expect(created[0]).toMatchObject({ projectId: "p-maison", provider: "claude", model: "opus-5.5", effort: "low", firstMessage: "Appel vocal" });
   expect(turns[0]!.prompt).toBe("Appel vocal");
   expect(turns[0]!.options.responseFormat).toBe(false);
   expect(turns[0]!.options.preamble).toContain("wiki/films.md");

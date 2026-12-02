@@ -117,7 +117,7 @@ function claudeTurnArgs(opts: TurnOptions): string[] {
   // `--mcp-config` accepte un chemin de fichier OU un JSON inline (cf.
   // `claude --help`). Sans sélection de projet, pas de `--strict-mcp-config` :
   // les serveurs MCP que l'utilisateur a configurés lui-même restent chargés.
-  const mcpServers = mcpHub.claudeServers(opts.cwd, opts.mcpServers ?? null);
+  const mcpServers = mcpHub.claudeServers(opts.cwd, opts.mcpServers ?? null, opts.pupitre?.conversationId);
   const sharedPupitre = opts.pupitre ? mcpHub.pupitreServer(opts.pupitre) : null;
   if (opts.pupitre || opts.mcpServers || Object.keys(mcpServers).length > 0) {
     args.push(
