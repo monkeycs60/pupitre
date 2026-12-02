@@ -1,4 +1,6 @@
 mod design_panel;
+#[cfg(target_os = "linux")]
+mod microphone;
 mod runtime_path;
 
 use std::sync::{
@@ -284,7 +286,9 @@ fn spawn_sidecar(
 ) -> Result<(tauri::async_runtime::Receiver<CommandEvent>, CommandChild), tauri_plugin_shell::Error>
 {
     let instance = read_instance_env();
-    let vars = sidecar_env(&instance);
+    let mut vars = sidecar_env(&instance);
+    #[cfg(target_os = "linux")]
+    microphone::restore_pipewire(&mut vars);
     #[cfg(debug_assertions)]
     {
         let repository_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -818,6 +822,8 @@ fn design_webview_url(app: tauri::AppHandle) -> Option<String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     runtime_path::configure();
+    #[cfg(target_os = "linux")]
+    microphone::capture_through_pulse();
     let app = tauri::Builder::default()
         // Taille, position et état maximisé sont restaurés au démarrage et
         // sauvegardés à la fermeture : repartir de 1280x800 à chaque lancement

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { Segmenter } from './voiceSegmenter'
+import { HighPass, isDigitalSilence, levelDb, levelSteps, Segmenter } from './voiceSegmenter'
 
 const CHUNK = 1600
 
@@ -78,5 +78,35 @@ describe('Segmenter', () => {
     h.run(quiet, 1000)
 
     expect(h.pieces).toHaveLength(0)
+  })
+})
+
+describe('micro', () => {
+  const offset = (pcm: Int16Array) => pcm.map((sample) => sample - 1860)
+
+  test('un décalage constant ne passe pas pour de la parole', () => {
+    const pass = new HighPass()
+    const h = harness()
+    h.run(() => pass.process(offset(quiet())), 3000)
+    expect(h.segmenter.speaking).toBe(false)
+
+    h.run(() => pass.process(offset(voiced())), 1000)
+    expect(h.segmenter.speaking).toBe(true)
+    h.run(() => pass.process(offset(quiet())), 1000)
+    expect(h.segmenter.speaking).toBe(false)
+    expect(h.pieces).toHaveLength(1)
+  })
+
+  test('le filtre garde le niveau de la voix', () => {
+    const pass = new HighPass()
+    const voice = Int16Array.from({ length: CHUNK }, (_, i) => 3000 * Math.sin((2 * Math.PI * 300 * i) / 16_000) - 1860)
+    pass.process(voice)
+    expect(Math.abs(levelDb(pass.process(voice)) - 20 * Math.log10(3000 / Math.SQRT2 / 32768))).toBeLessThan(1)
+  })
+
+  test('le niveau va de 0 à 4, et seuls des zéros sont un silence numérique', () => {
+    expect([quiet(), voiced(200), voiced(1000), voiced()].map(levelSteps)).toEqual([0, 1, 3, 4])
+    expect(isDigitalSilence(new Int16Array(CHUNK))).toBe(true)
+    expect(isDigitalSilence(quiet())).toBe(false)
   })
 })

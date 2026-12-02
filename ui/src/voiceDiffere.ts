@@ -1,6 +1,6 @@
 import { cancelConversation, speakVoice, transcribeVoice, voiceTurn, type VoiceSpeechVoice } from './api'
 import { startPcm16Capture } from './voicePcm'
-import { RATE, Segmenter, wavOf } from './voiceSegmenter'
+import { HighPass, isDigitalSilence, levelSteps, RATE, Segmenter, wavOf } from './voiceSegmenter'
 import type { VoiceEngine, VoiceEngineEvent, VoiceScenarioId } from './voiceEngines'
 
 export interface DiffereOptions {
@@ -18,6 +18,8 @@ export const DIFFERE_DEFAULTS: DiffereOptions = { voice: 'phonon', silenceMs: 20
 
 const BARGE_IN_MS = 600
 const LISTEN_AGAIN_MS = 300
+const MUTED_AFTER_MS = 2000
+const MICROPHONE_WATCH_MS = 500
 const MIN_SPOKEN_CHUNK = 60
 const FIRST_CHUNK_MAX = 70
 const FIRST_CHUNK_MIN = 20
@@ -167,6 +169,17 @@ export function createDiffereEngine(
   let voice = options.voice
   let sentTurns = 0
   const segmenter = new Segmenter({ segment: onSegment })
+  const highPass = new HighPass()
+  let lastSoundAt = 0
+  let watch: ReturnType<typeof setInterval> | null = null
+  let shown = { silent: false, hearing: false, level: 0 }
+
+  function showMicrophone(level: number) {
+    const next = { silent: deps.now() - lastSoundAt >= MUTED_AFTER_MS, hearing: segmenter.speaking, level }
+    if (next.silent === shown.silent && next.hearing === shown.hearing && next.level === shown.level) return
+    shown = next
+    emit({ type: 'microphone', ...next })
+  }
 
   function setPhase(next: Phase) {
     phase = next
@@ -325,10 +338,16 @@ export function createDiffereEngine(
     await runTurn(text)
   }
 
-  function onChunk(pcm: Int16Array) {
-    if (phase === 'closed' || deps.now() < resumeAt) return
-    if (phase === 'speaking' && !options.headset) return
+  function onChunk(raw: Int16Array) {
+    if (phase === 'closed') return
+    if (!isDigitalSilence(raw)) lastSoundAt = deps.now()
+    const pcm = highPass.process(raw)
+    if (deps.now() < resumeAt || (phase === 'speaking' && !options.headset)) {
+      showMicrophone(0)
+      return
+    }
     segmenter.push(pcm, deps.now())
+    showMicrophone(levelSteps(pcm))
     if (segmenter.speechMs >= BARGE_IN_MS) {
       // Clément reprend la parole : avant la réponse, sa demande repart complétée ; pendant la voix, elle se tait.
       if (phase === 'thinking' && openTurn !== null && conversationId) dropTurn()
@@ -344,7 +363,9 @@ export function createDiffereEngine(
     async start() {
       player = deps.player()
       microphone = await deps.openMicrophone()
+      lastSoundAt = deps.now()
       stopCapture = await deps.capture(microphone, onChunk)
+      watch = setInterval(() => showMicrophone(shown.level), MICROPHONE_WATCH_MS)
       emit({ type: 'ready' })
       setPhase('thinking')
       await runTurn('')
@@ -360,6 +381,7 @@ export function createDiffereEngine(
       const wasOpen = openTurn !== null
       const pending = settledChain
       phase = 'closed'
+      if (watch !== null) clearInterval(watch)
       stopCapture?.()
       microphone?.getTracks().forEach((track) => track.stop())
       player?.close()

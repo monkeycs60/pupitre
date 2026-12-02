@@ -90,6 +90,16 @@ test('démarrer bascule sur la barre d’appel et ouvre la conversation dans le 
   expect(screen.getByRole('region', { name: 'Appel vocal en cours' })).toBeTruthy()
   expect(opened).toEqual(['maison/conv-1'])
 
+  expect(screen.queryByRole('button', { name: 'Envoyer' })).toBeNull()
+  expect(screen.getByRole('status').textContent).toBe('Parlez, je vous écoute')
+  expect(screen.getByText('Votre phrase part toute seule après 2 s de silence.')).toBeTruthy()
+  act(() => emit({ type: 'microphone', silent: false, hearing: true, level: 3 }))
+  expect(screen.getByRole('status').textContent).toBe('Je vous entends')
+  act(() => emit({ type: 'microphone', silent: true, hearing: false, level: 0 }))
+  expect(screen.getByRole('alert').textContent).toContain('aucun son')
+  act(() => emit({ type: 'microphone', silent: false, hearing: false, level: 0 }))
+  expect(screen.queryByRole('alert')).toBeNull()
+
   act(() => emit({ type: 'user-text', text: ' Alien, huit sur dix' }))
   expect(screen.getByText('Alien, huit sur dix')).toBeTruthy()
   act(() => {

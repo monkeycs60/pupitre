@@ -60,6 +60,12 @@ export class LocalSpeech {
     return this.deps.dir ?? process.env.PUPITRE_SPEECH_DIR ?? join(homedir(), ".local/share/pupitre-speech");
   }
 
+  warm() {
+    for (const kind of ["stt", "tts"] as const) {
+      this.ensure(kind).catch((error) => console.error("Voix locale indisponible", error));
+    }
+  }
+
   async transcribe(wav: Uint8Array): Promise<{ text: string; ms: number }> {
     const seconds = wavSeconds(wav);
     if (seconds < MIN_SEGMENT_SECONDS) return { text: "", ms: 0 };

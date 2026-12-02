@@ -103,6 +103,8 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
     setSpeak: (impl: DiffereDeps['speak']) => { speakImpl = impl },
     talk: (ms: number) => push(voiced, ms),
     pause: (ms: number) => push(quiet, ms),
+    feed: push,
+    microphone: () => events.filter((event) => event.type === 'microphone').at(-1),
     settle: tick,
     done,
   }
@@ -252,6 +254,31 @@ describe('moteur différé', () => {
 
     expect(tried).toEqual(['google', 'phonon'])
     expect(h.events.some((event) => event.type === 'error' && event.message.includes('voix Phonon à la place'))).toBe(true)
+  })
+
+  test('un micro qui n’envoie que des zéros est signalé, puis oublié dès qu’un son arrive', async () => {
+    const h = harness()
+    await h.engine.start()
+
+    await h.feed(() => new Int16Array(CHUNK), 2500)
+    expect(h.microphone()).toEqual({ type: 'microphone', silent: true, hearing: false, level: 0 })
+
+    await h.talk(800)
+    expect(h.microphone()).toMatchObject({ silent: false, hearing: true })
+    await h.engine.stop()
+  })
+
+  test('un micro décalé en continu n’annule pas l’ouverture et laisse la fin de phrase partir', async () => {
+    const h = harness({}, ['Bonjour.'])
+    await h.engine.start()
+    const offset = (chunk: () => Int16Array) => () => chunk().map((sample) => sample - 1860)
+
+    await h.feed(offset(quiet), 2000)
+    await h.feed(offset(voiced), 1500)
+    await h.feed(offset(quiet), 2500)
+
+    expect(h.cancelled).toEqual([])
+    expect(h.turns.at(-1)?.text).toBe('Bonjour.')
   })
 
   test('raccrocher sans avoir parlé ne lance aucun rangement', async () => {

@@ -271,6 +271,37 @@
   font-size: var(--text-xs);
 }
 
+.voice-dock-level {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 16px;
+}
+
+.voice-dock-level i {
+  width: 3px;
+  background: var(--border);
+  border-radius: 1px;
+}
+
+.voice-dock-level i:nth-child(1) { height: 4px; }
+.voice-dock-level i:nth-child(2) { height: 8px; }
+.voice-dock-level i:nth-child(3) { height: 12px; }
+.voice-dock-level i:nth-child(4) { height: 16px; }
+
+.voice-dock-level:is([data-level="1"], [data-level="2"], [data-level="3"], [data-level="4"]) i:nth-child(1),
+.voice-dock-level:is([data-level="2"], [data-level="3"], [data-level="4"]) i:nth-child(2),
+.voice-dock-level:is([data-level="3"], [data-level="4"]) i:nth-child(3),
+.voice-dock-level[data-level="4"] i:nth-child(4) {
+  background: var(--live);
+}
+
+.voice-hint {
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
 .voice-dock .voice-error {
   margin: 8px 0 0;
 }

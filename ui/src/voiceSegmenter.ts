@@ -24,6 +24,31 @@ export function levelDb(chunk: Int16Array): number {
   return rms > 0 ? 20 * Math.log10(rms / 32768) : -120
 }
 
+const HIGH_PASS_HZ = 80
+
+export function isDigitalSilence(pcm: Int16Array): boolean {
+  return pcm.every((sample) => sample === 0)
+}
+
+/** Certains micros ont une composante continue de -25 dB, au-dessus du seuil de parole du Segmenter. */
+export class HighPass {
+  private last: number | null = null
+  private out = 0
+  private readonly keep = 1 - (2 * Math.PI * HIGH_PASS_HZ) / RATE
+
+  process(pcm: Int16Array): Int16Array {
+    return pcm.map((sample) => {
+      this.out = this.keep * (this.out + sample - (this.last ?? sample))
+      this.last = sample
+      return Math.max(-32768, Math.min(32767, Math.round(this.out)))
+    })
+  }
+}
+
+export function levelSteps(pcm: Int16Array): number {
+  return Math.max(0, Math.min(4, Math.ceil((levelDb(pcm) + 48) / 8)))
+}
+
 type Chunk = { pcm: Int16Array; level: number; voiced: boolean }
 
 /**

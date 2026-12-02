@@ -149,7 +149,7 @@ export type VoiceTurnLine =
   | { type: "done"; cancelled: boolean; error: string | null };
 
 export interface VoiceDiffereDeps {
-  speech: Pick<LocalSpeech, "transcribe" | "speak">;
+  speech: Pick<LocalSpeech, "transcribe" | "speak" | "warm">;
   conversations: Pick<ConversationStore, "create" | "get" | "markRead">;
   runner: Pick<ConversationRunner, "runTurn" | "isRunning">;
   projects: { list(): Pick<Project, "id" | "path">[] };
@@ -221,6 +221,7 @@ export class VoiceDiffere {
     if (!maison) throw new VoiceTurnError(404, "projet Maison introuvable dans Pupitre");
     const person = scenario === "portrait" ? this.subject(maison.path, body.person) : null;
     if (!conversationId) {
+      this.deps.speech.warm();
       const prompt = openingPrompt(scenario, said, person);
       const conversation = this.deps.conversations.create({
         projectId: maison.id,

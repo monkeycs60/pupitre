@@ -16,8 +16,10 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
   const listeners = new Set<Listener>();
   let running = false;
   let runningChecks = 0;
+  let warmed = 0;
   const deps: VoiceDiffereDeps = {
     speech: {
+      warm: () => { warmed += 1; },
       transcribe: async (wav) => ({ text: `transcrit ${wav.length} octets`, ms: 12 }),
       speak: async (text, voice) => ({ wav: pcm16ToWav(new Uint8Array(48_000), 24_000), seconds: 1, usd: voice === "google" ? 0.01 : 0 }),
     },
@@ -56,7 +58,7 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
     },
     wait: async () => undefined,
   };
-  return { service: new VoiceDiffere(deps), turns, created, reads, setRunning: (value: boolean) => { running = value; } };
+  return { service: new VoiceDiffere(deps), turns, created, reads, warmed: () => warmed, setRunning: (value: boolean) => { running = value; } };
 }
 
 function post(path: string, body: unknown): [Request, string] {
@@ -94,10 +96,12 @@ test("premier tour : conversation Claude dans la Maison, consignes hors du fil",
 });
 
 test("tour suivant : la réplique s'affiche telle quelle, la consigne vocale reste en préambule", async () => {
-  const { service, turns, reads } = harness();
+  const { service, turns, reads, warmed } = harness();
   await (await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "orchestration", text: "" })))!.text();
+  expect(warmed()).toBe(1);
 
   const response = await service.handle(...post("/api/voice/turn", { conversationId: "conv-1", scenario: "orchestration", text: "Où en est le budget ?" }));
+  expect(warmed()).toBe(1);
 
   expect((await lines(response)).at(-2)).toEqual({ type: "say", text: "réponse 2" });
   expect(turns[1]!.prompt).toBe("Où en est le budget ?");

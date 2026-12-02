@@ -10,6 +10,7 @@ export type VoiceEngineEvent =
   | { type: 'conversation'; projectId: string; conversationId: string }
   | { type: 'action'; tool: string }
   | { type: 'phase'; phase: 'listening' | 'thinking' | 'speaking' }
+  | { type: 'microphone'; silent: boolean; hearing: boolean; level: number }
   | { type: 'closed' }
   | { type: 'error'; message: string }
 

@@ -14,6 +14,7 @@ export interface VoiceState {
   error: string | null
   lines: VoiceLine[]
   phase: 'listening' | 'thinking' | 'speaking' | null
+  microphone: { silent: boolean; hearing: boolean; level: number }
   /** Conversation Pupitre où l'appel est enregistré. */
   conversation: { projectId: string; conversationId: string } | null
   /** L'agent range l'appel dans la Maison après le raccrochage. */
@@ -48,6 +49,7 @@ export function createVoiceController(options: {
     error: null,
     lines: [],
     phase: null,
+    microphone: { silent: false, hearing: false, level: 0 },
     conversation: null,
     filing: false,
     activity: null,
@@ -93,6 +95,9 @@ export function createVoiceController(options: {
         return
       case 'phase':
         set(event.phase === 'listening' ? { phase: event.phase, activity: null } : { phase: event.phase })
+        return
+      case 'microphone':
+        set({ microphone: { silent: event.silent, hearing: event.hearing, level: event.level } })
         return
       case 'action':
         set({ activity: toolActivity(event.tool) })

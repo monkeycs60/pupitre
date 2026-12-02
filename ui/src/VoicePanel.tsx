@@ -29,9 +29,18 @@ function statusLabel(state: VoiceState): string {
   if (state.status === 'connecting') return 'Démarrage…'
   if (state.status === 'closing') return 'Fin de l’appel…'
   if (state.phase === 'speaking') return 'La voix parle'
-  if (state.phase === 'listening' || state.phase === null) return 'À l’écoute'
+  if (state.phase === 'listening' || state.phase === null) {
+    if (state.microphone.silent) return 'Aucun son du micro'
+    return state.microphone.hearing ? 'Je vous entends' : 'Parlez, je vous écoute'
+  }
   if (state.activity) return `L’agent ${state.activity}…`
   return state.lines.some((line) => line.sent) ? 'Envoyé · l’agent réfléchit…' : 'L’agent prépare l’appel…'
+}
+
+function sendHint(options: DiffereOptions): string {
+  const word = options.codeWord.trim()
+  if (options.silenceMs !== null) return `Votre phrase part toute seule après ${options.silenceMs / 1000} s de silence.`
+  return word ? `Terminez par « ${word} » pour envoyer votre phrase.` : 'Cliquez sur Envoyer quand vous avez fini.'
 }
 
 export function VoicePanel({
@@ -117,12 +126,13 @@ export function VoicePanel({
       <section className={`voice-panel voice-dock is-${state.phase ?? 'listening'}`} role="region" aria-label="Appel vocal en cours">
         <div className="voice-dock-row">
           <span className="voice-dock-mic" aria-hidden="true"><Icon name="mic" size={15} /></span>
+          <span className="voice-dock-level" data-level={state.microphone.level} aria-hidden="true"><i /><i /><i /><i /></span>
           <span className="voice-dock-status" role="status">{statusLabel(state)}</span>
           {status === 'live' && state.phase === 'speaking' ? (
             <button type="button" className="voice-secondary" onClick={() => controllerRef.current?.interrupt()}>
               Couper la voix
             </button>
-          ) : status === 'live' ? (
+          ) : status === 'live' && differe.silenceMs === null ? (
             <button type="button" className="voice-secondary" disabled={state.phase !== 'listening'} onClick={() => controllerRef.current?.flush()}>
               Envoyer
             </button>
@@ -132,6 +142,12 @@ export function VoicePanel({
           </button>
         </div>
         {heard ? <p className="voice-heard"><span>Vous</span>{heard}</p> : null}
+        {!heard && state.phase === 'listening' && !state.microphone.silent ? <p className="voice-hint">{sendHint(differe)}</p> : null}
+        {state.microphone.silent ? (
+          <p className="voice-error" role="alert">
+            Le micro n’envoie aucun son à Pupitre. Vérifiez qu’il n’est pas coupé, puis raccrochez et rappelez.
+          </p>
+        ) : null}
         {state.error ? <p className="voice-error" role="alert">{state.error}</p> : null}
       </section>
     )
