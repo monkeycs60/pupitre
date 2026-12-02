@@ -173,7 +173,7 @@ const MAX_GALLERY = 12
 const MAX_CRITERIA = 8
 const MAX_CHART_LABELS = 60
 const MAX_ITEMS = 24
-const MAX_POINTS = 4
+const MAX_POINTS = 6
 const MAX_PAGES = 5
 
 const TYPE_ALIASES: Record<string, UiSpec['type']> = {

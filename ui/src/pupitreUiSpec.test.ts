@@ -114,12 +114,12 @@ describe('parseUi', () => {
 })
 
 describe('points forts et faibles', () => {
-  test('leur nombre varie d’une fiche à l’autre, jusqu’à quatre', () => {
+  test('leur nombre varie d’une fiche à l’autre, jusqu’à six', () => {
     const spec = only<ListSpec>(JSON.stringify({ type: 'list', items: [
-      { title: 'A', pros: ['1', '2', '3', '4', '5'], cons: ['x'] },
+      { title: 'A', pros: ['1', '2', '3', '4', '5', '6', '7'], cons: ['x'] },
       { title: 'B', pros: ['1'], cons: ['x', 'y', 'z'] },
     ] }))
-    expect(spec.items.map((item) => [item.pros.length, item.cons.length])).toEqual([[4, 1], [1, 3]])
+    expect(spec.items.map((item) => [item.pros.length, item.cons.length])).toEqual([[6, 1], [1, 3]])
   })
 })
 
