@@ -144,6 +144,10 @@ test("appel vocal : Vrac est chargé d'office, les autres serveurs et conversati
     vrac: { ...vrac, alwaysLoad: true },
   });
 
+  expect(hub.claudeEnv("appel")).toEqual({ CLAUDE_CODE_MCP_STARTUP_WAIT_MS: "0" });
+  expect(hub.claudeEnv("texte")).toEqual({});
+  expect(hub.claudeEnv()).toEqual({});
+
   const selected = { vrac, autre };
   expect(hub.claudeServers(home, selected, "appel")).toEqual({ vrac: { ...vrac, alwaysLoad: true }, autre });
   expect(hub.claudeServers(home, selected, "texte")).toEqual(selected);

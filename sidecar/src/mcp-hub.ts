@@ -404,6 +404,11 @@ export class McpHub {
     return selected === null ? shared : { ...selected, ...shared };
   }
 
+  claudeEnv(conversationId?: string): Record<string, string> {
+    const voiceCall = conversationId !== undefined && this.isVoiceCall(conversationId);
+    return voiceCall ? { CLAUDE_CODE_MCP_STARTUP_WAIT_MS: "0" } : {};
+  }
+
   /**
    * Pont Pupitre d'un agent Claude, servi en HTTP par le sidecar lui-même :
    * aucun process par agent. Null quand le hub est coupé.

@@ -54,6 +54,7 @@ export function runClaudeTurn(opts: TurnOptions, emit: EmitFn): Promise<void> {
       registerSteer: opts.registerSteer,
       openAutonomousTurn: opts.openAutonomousTurn,
       oneShot: opts.oneShot,
+      env: mcpHub.claudeEnv(opts.pupitre?.conversationId),
       ...(opts.remoteControl ? { remoteControl: opts.remoteControl } : {}),
       ...(opts.sessionName ? { name: opts.sessionName } : {}),
     });
@@ -178,6 +179,7 @@ export function prewarmClaudeTurn(opts: TurnOptions): void {
     bin: process.env.PUPITRE_CLAUDE_BIN ?? "claude",
     args: claudeTurnArgs(opts),
     cwd: opts.cwd,
+    env: mcpHub.claudeEnv(opts.pupitre?.conversationId),
     ...(opts.sessionName ? { name: opts.sessionName } : {}),
   });
 }

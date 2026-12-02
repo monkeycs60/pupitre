@@ -63,6 +63,7 @@ export interface ClaudeTurnRequest {
   oneShot?: boolean;
   /** Présent quand la conversation est suivie depuis le téléphone. */
   remoteControl?: RemoteControlHooks;
+  env?: Record<string, string>;
   /** Passé en `--name` au lancement seulement : un titre qui change ne relance pas le process. */
   name?: string;
 }
@@ -81,6 +82,10 @@ export interface RemoteControlRequest extends AutonomousHost {
 
 function nameArgs(name: string | undefined): string[] {
   return name ? ["--name", name] : [];
+}
+
+function envOf({ env }: Pick<ClaudeTurnRequest, "env">): NodeJS.ProcessEnv {
+  return { ...process.env, ...env };
 }
 
 interface ActiveTurn {
@@ -410,7 +415,7 @@ class ClaudeSessionPool {
   /** Process lancés d'avance, par forme, en attente de leur premier tour. */
   private spares = new Map<string, { session: ClaudeSession; timer: ReturnType<typeof setTimeout> }>();
 
-  warm(request: Pick<ClaudeTurnRequest, "bin" | "args" | "cwd" | "name">, ttlMs = SPARE_TTL_MS): void {
+  warm(request: Pick<ClaudeTurnRequest, "bin" | "args" | "cwd" | "name" | "env">, ttlMs = SPARE_TTL_MS): void {
     const shape = shapeOf(request);
     const existing = this.spares.get(shape);
     if (existing?.session.alive) {
@@ -419,7 +424,7 @@ class ClaudeSessionPool {
       existing.timer.unref?.();
       return;
     }
-    const child = spawnGroup(request.bin, [...request.args, ...nameArgs(request.name)], { cwd: request.cwd, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawnGroup(request.bin, [...request.args, ...nameArgs(request.name)], { cwd: request.cwd, env: envOf(request), stdio: ["pipe", "pipe", "pipe"] });
     const session = new ClaudeSession(shape, child, (gone) => {
       this.forget(gone);
       if (this.spares.get(shape)?.session === gone) this.dropSpare(shape);
@@ -474,6 +479,7 @@ class ClaudeSessionPool {
     const args = [...request.args, ...(id === null ? [] : ["-r", id]), ...nameArgs(request.name)];
     const child = spawnGroup(request.bin, args, {
       cwd: request.cwd,
+      env: envOf(request),
       stdio: ["pipe", "pipe", "pipe"],
     });
     const session = new ClaudeSession(shape, child, (gone) => this.forget(gone));
