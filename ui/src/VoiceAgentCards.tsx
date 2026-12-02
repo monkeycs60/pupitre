@@ -14,7 +14,8 @@ const STATES: Record<VoiceAgent['state'], string> = {
 }
 
 function detail(agent: VoiceAgent): string | null {
-  return agent.answer === null ? null : speakableText(agent.answer)
+  if (agent.answer !== null) return speakableText(agent.answer)
+  return agent.request === null ? null : `Demande : ${speakableText(agent.request)}`
 }
 
 export function isVoiceProject(path: string): boolean {

@@ -14,7 +14,7 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
   const listeners = new Set<Listener>();
   let running = false;
   const fallbacks: string[] = [];
-  let responseEvents: Array<{ type: string; text?: string; toolName?: string }> | null = null;
+  let responseEvents: Array<{ type: string; text?: string; toolName?: string; isError?: boolean }> | null = null;
   let thrown: Error | null = null;
   let waiting: Promise<void> = Promise.resolve();
   let runningChecks = 0;
@@ -351,10 +351,9 @@ test("les consignes vocales imposent les réglages effectifs dans la confirmatio
 test.each([
   { state: "done" as const },
   { state: "error" as const, error: "Bash killed with code 137" },
-  { state: "done" as const, cancelled: true },
 ])("un tour sans réponse lit un repli et le conserve dans le fil : %j", async (outcome) => {
   const h = harness(outcome);
-  h.setEvents([{ type: "text-final", text: "Je regarde." }, { type: "tool-start", toolName: "Bash" }]);
+  h.setEvents([{ type: "text-final", text: "Je regarde." }, { type: "tool-start", toolName: "Bash" }, { type: "tool-end", isError: true }]);
   const result = await lines(await h.service.handle(...post("/api/voice/turn", { text: "Test" })));
   expect(result.at(-2).type).toBe("say");
   expect(result.at(-2).text).toContain("réessayer");
@@ -362,11 +361,57 @@ test.each([
   expect(h.fallbacks).toHaveLength(1);
 });
 
-test.each(["", "   ", "```pupitre-ui\n{}\n```", "*TODO*\n1. Relancer"])("une réponse sans texte lisible appelle le repli : %s", async (text) => {
+test("un tour coupé par Clément ne lit ni n’écrit aucun repli", async () => {
+  const h = harness({ state: "error", error: "annulé", cancelled: true });
+  h.setEvents([{ type: "text-final", text: "Je regarde." }, { type: "tool-start", toolName: "Bash" }, { type: "tool-end", isError: true }]);
+  const result = await lines(await h.service.handle(...post("/api/voice/turn", { text: "Test" })));
+  expect(result.map((line) => line.type)).toEqual(["conversation", "say", "action", "done"]);
+  expect(result.at(-1)).toEqual({ type: "done", cancelled: true, error: null });
+  expect(h.fallbacks).toEqual([]);
+});
+
+test("une action réussie mais sans phrase finale n’est pas annoncée comme un échec", async () => {
+  const h = harness();
+  h.setEvents([{ type: "text-final", text: "J’ajoute." }, { type: "tool-start", toolName: "mcp__vrac__add_items" }, { type: "tool-end" }]);
+  const result = await lines(await h.service.handle(...post("/api/voice/turn", { text: "Test" })));
+  expect(result.at(-2).text).toContain("fini");
+  expect(result.at(-2).text).not.toContain("pas pu");
+});
+
+test.each(["```pupitre-ui\n{}\n```", "*TODO*\n1. Relancer"])("une réponse seulement visuelle renvoie à l’écran : %s", async (text) => {
+  const h = harness();
+  h.setEvents([{ type: "text-final", text: "Voici trois films." }, { type: "tool-start", toolName: "find_image" }, { type: "tool-end" }, { type: "text-final", text }]);
+  const result = await lines(await h.service.handle(...post("/api/voice/turn", {})));
+  expect(result.at(-2).text).toContain("écran");
+  expect(result.at(-2).text).not.toContain("pas pu");
+});
+
+test.each(["", "   "])("une réponse vide appelle un repli : « %s »", async (text) => {
   const h = harness();
   h.setEvents([{ type: "text-final", text }]);
   const result = await lines(await h.service.handle(...post("/api/voice/turn", {})));
-  expect(result.at(-2).text).toContain("réessayer");
+  expect(result.at(-2).type).toBe("say");
+  expect(h.fallbacks).toHaveLength(1);
+});
+
+test("une nouvelle d’agent restée sans phrase est quand même nommée, une seule fois", async () => {
+  const h = harness();
+  await (await h.service.handle(...post("/api/voice/turn", {})))!.text();
+  h.setEvents([]);
+  const result = await lines(await h.service.handle(...post("/api/voice/turn", { conversationId: "conv-1", news: "agent-1" })));
+  expect(result.filter((line) => line.type === "say")).toHaveLength(1);
+  expect(result.at(-2).text).toContain("Nouvelles de agent-1");
+  expect(h.agentLog.filter((entry) => entry.startsWith("reported"))).toHaveLength(1);
+});
+
+test("la consigne borne la reprise après un échec", async () => {
+  const h = harness();
+  await (await h.service.handle(...post("/api/voice/turn", {})))!.text();
+  expect(h.turns[0]!.options.preamble).toContain("une seule fois");
+  expect(h.turns[0]!.options.preamble).toContain("run_in_background");
+  expect(h.turns[0]!.options.preamble).toContain('sourceCallId: "conv-1"');
+  await (await h.service.handle(...post("/api/voice/turn", { conversationId: "conv-1", news: "agent-1" })))!.text();
+  expect(h.turns[1]!.options.preamble).not.toContain("sourceCallId");
 });
 
 test("une exception du runner produit un repli avant l’erreur, sans masquer le diagnostic", async () => {
@@ -396,5 +441,6 @@ test("une déconnexion du flux ne fait pas échouer les événements du runner",
   await response!.body!.cancel();
   release();
   await new Promise((resolve) => setTimeout(resolve, 5));
-  expect(h.reads).toEqual(["conv-1"]);
+  expect(h.fallbacks).toEqual([]);
+  expect(h.reads).toEqual([]);
 });

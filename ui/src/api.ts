@@ -1636,6 +1636,7 @@ export interface VoiceAgent {
   state: 'running' | 'question' | 'done' | 'error' | 'stopped'
   tool: string | null
   answer: string | null
+  request: string | null
   news: number | null
 }
 

@@ -71,6 +71,7 @@ export interface VoiceAgentView {
   state: VoiceAgentState;
   tool: string | null;
   answer: string | null;
+  request: string | null;
   news: number | null;
 }
 
@@ -196,7 +197,7 @@ export class VoiceAgents {
 
   async stop(input: { callId: string; agentId: string }) {
     this.requireAttended(input.callId);
-    const row = this.requireAgent(input.agentId, input.callId);
+    const row = this.requireAgent(input.agentId);
     const response = await this.deps.request(`/api/conversations/${encodeURIComponent(row.conversation_id)}/cancel`, {});
     if (!response.ok) throw new VoiceAgentError(502, `arrêt refusé : ${await errorOf(response)}`);
     return this.view(row);
@@ -253,7 +254,8 @@ export class VoiceAgents {
       tool: state === "running" && status
         ? this.deps.conversations.latestToolStartSince(row.conversation_id, 0, status.createdAt ?? row.created_at).tool?.toolName ?? null
         : null,
-      answer: (status?.error || answer || this.deps.conversations.latestMessageText(row.conversation_id))?.slice(0, MAX_ANSWER_CARD) ?? null,
+      answer: (status?.error || answer)?.slice(0, MAX_ANSWER_CARD) ?? null,
+      request: answer ? null : this.deps.conversations.latestMessageText(row.conversation_id)?.slice(0, MAX_ANSWER_CARD) ?? null,
       news: state !== "running" && state !== "stopped" && status !== undefined && status.id > row.reported_event_id ? status.id : null,
     };
   }
@@ -271,9 +273,9 @@ export class VoiceAgents {
     if (!this.attended.has(callId)) throw new VoiceAgentError(409, "Clément n'a rien demandé dans ce tour : attends sa réponse");
   }
 
-  private requireAgent(agentId: string, callId: string): AgentRow {
+  private requireAgent(agentId: string, callId?: string): AgentRow {
     const row = this.deps.store.get(agentId, callId);
-    if (!row) throw new VoiceAgentError(404, "agent inconnu dans cet appel");
+    if (!row) throw new VoiceAgentError(404, "agent inconnu : seules les conversations suivies par un appel s’arrêtent ici");
     return row;
   }
 

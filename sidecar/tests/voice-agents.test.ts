@@ -44,7 +44,7 @@ function harness() {
     conversations.appendEvent(id, { type: "status", state: "done" });
     running.delete(id);
   }
-  return { agents, store, projects, conversations, affilae, call, requests, finish };
+  return { agents, store, projects, conversations, affilae, call, requests, finish, stopRunning: (id: string) => { running.delete(id); } };
 }
 
 let h: ReturnType<typeof harness>;
@@ -96,7 +96,7 @@ test("une conversation qui n'est pas un appel ne lance ni ne pilote rien", async
   await expect(h.agents.message({ callId: agent.conversationId, agentId: agent.conversationId, message: "x" })).rejects.toThrow("réservé aux appels vocaux");
 });
 
-test("le message accepte les conversations existantes, l’arrêt exige un agent de cet appel", async () => {
+test("le message accepte les conversations existantes, l’arrêt exige une conversation suivie", async () => {
   const agent = await launched();
 
   await expect(h.agents.message({ callId: h.call.id, agentId: h.call.id, message: "x" })).rejects.toThrow("se relancer elle-même");
@@ -300,8 +300,30 @@ test("la migration garde les appels existants et supporte plusieurs reprises apr
 });
 
 
-test("la carte affiche le dernier message pendant le travail sans transformer une demande en question de l’agent", async () => {
+test("pendant le travail, la carte montre la demande envoyée sans la prêter à l’agent", async () => {
   const agent = await launched();
   h.conversations.appendEvent(agent.conversationId, { type: "user-message", text: "Peux-tu vérifier le résultat ?", images: [] });
-  expect(h.agents.byCall(h.call.id)[0]).toMatchObject({ state: "running", answer: "Peux-tu vérifier le résultat ?" });
+  expect(h.agents.byCall(h.call.id)[0]).toMatchObject({ state: "running", answer: null, request: "Peux-tu vérifier le résultat ?" });
+  h.finish(agent.conversationId, "Vérifié.");
+  expect(h.agents.byCall(h.call.id)[0]).toMatchObject({ state: "done", answer: "Vérifié.", request: null });
+});
+
+test("un agent fini sans réponse ne fait pas passer la demande de Clément pour la sienne", async () => {
+  const agent = await launched();
+  h.conversations.appendEvent(agent.conversationId, { type: "user-message", text: "Supprime tout", images: [] });
+  h.conversations.appendEvent(agent.conversationId, { type: "status", state: "done" });
+  h.stopRunning(agent.conversationId);
+  const news = h.agents.news(h.call.id, agent.conversationId);
+  expect(news.preamble).not.toContain("Supprime tout");
+  expect(news.preamble).toContain("(aucun message)");
+});
+
+test("un agent lancé dans un appel précédent s’arrête depuis le suivant", async () => {
+  const agent = await launched();
+  const second = h.conversations.create({ projectId: h.call.project_id, provider: "claude", model: "sonnet-5.5", firstMessage: "Autre appel" });
+  h.agents.registerCall(second.id);
+  h.agents.heard(second.id);
+  expect(h.agents.recent().map((view) => view.conversationId)).toContain(agent.conversationId);
+  await h.agents.stop({ callId: second.id, agentId: agent.conversationId });
+  expect(h.requests.at(-1)?.path).toBe(`/api/conversations/${agent.conversationId}/cancel`);
 });

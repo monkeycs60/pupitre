@@ -15,6 +15,7 @@ function statusLabel(state: VoiceState): string {
     if (state.microphone.silent) return 'Aucun son du micro'
     return state.microphone.hearing ? 'Je vous entends' : 'Parlez, je vous écoute'
   }
+  if (state.microphone.hearing) return 'Je vous entends'
   if (state.activity) return `Noémie ${state.activity}…`
   return state.lines.some((line) => line.sent) ? 'Noémie réfléchit…' : 'Noémie prépare l’appel…'
 }

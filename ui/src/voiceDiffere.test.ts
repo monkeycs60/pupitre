@@ -45,6 +45,7 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
   let agents: VoiceAgent[] = []
   let turnFailure: Error | null = null
   let truncate = false
+  let stalled = false
   const transcripts = [...said]
   let speakImpl: DiffereDeps['speak'] = async (text) => {
     spoken.push(text)
@@ -57,7 +58,7 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
       feed = onChunk
       return () => undefined
     },
-    transcribe: async () => ({ text: transcripts.shift() ?? '' }),
+    transcribe: async () => stalled ? new Promise<never>(() => undefined) : { text: transcripts.shift() ?? '' },
     turn: async (input, onLine) => {
       turns.push(input)
       if (failedRequests > 0) { failedRequests -= 1; throw new Error('réseau indisponible') }
@@ -110,6 +111,7 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
     setAgents: (next: VoiceAgent[]) => { agents = next },
     failTurn: () => { turnFailure = new Error('connexion perdue') },
     truncateTurn: () => { truncate = true },
+    stallTranscription: () => { stalled = true },
     manualReplies: () => { autoReply = false },
     failRequests: (count: number) => { failedRequests = count },
     holdPlayback: () => { holdPlayback = true },
@@ -205,13 +207,14 @@ describe('moteur différé', () => {
     expect(h.turns.at(-1)?.text).toBe('Inception, je mets trois')
 
     await h.talk(800)
-    expect(h.cancelled).toEqual(['conv-1'])
+    expect(h.cancelled).toEqual([])
     h.pending[0]!.onLine({ type: 'say', text: 'Réponse trop tardive.' })
-    h.pending[0]!.onLine({ type: 'done', cancelled: true, error: null })
+    h.pending[0]!.onLine(h.done)
     h.pending[0]!.finish()
     await h.talk(700)
     await h.pause(2200)
 
+    expect(h.cancelled).toEqual(['conv-1'])
     expect(h.turns.at(-1)?.text).toBe('Inception, je mets trois parce que la narration est confuse.')
     expect(h.spoken).not.toContain('Réponse trop tardive.')
   })
@@ -316,7 +319,7 @@ describe('moteur différé', () => {
     expect(h.events.at(-1)).toEqual({ type: 'closed' })
   })
 
-  const finished: VoiceAgent = { conversationId: 'agent-1', origin: 'created', projectId: 'p', projectName: 'Affilae', title: 'Export CSV', state: 'done', tool: null, answer: 'Corrigé.', news: 7 }
+  const finished: VoiceAgent = { conversationId: 'agent-1', origin: 'created', projectId: 'p', projectName: 'Affilae', title: 'Export CSV', state: 'done', tool: null, answer: 'Corrigé.', request: null, news: 7 }
 
   test('un agent qui finit est annoncé quand Clément se tait, puis plus jamais', async () => {
     const h = harness()
@@ -420,6 +423,7 @@ describe('moteur différé', () => {
     await h.pause(12_000)
     expect(h.turns.filter((turn) => turn.news)).toHaveLength(2)
     expect(h.cancelled).toEqual([])
+    expect(h.events.some((event) => event.type === 'assistant-text' && event.text === VOICE_TURN_FALLBACK)).toBe(false)
     await h.engine.stop()
   })
 
@@ -449,6 +453,7 @@ describe('moteur différé', () => {
     expect(h.turns.at(-1)?.news).toBe('agent-1')
 
     await h.talk(800)
+    await h.pause(1000)
     h.pending[0]?.finish()
     await h.settle()
     await h.pause(2500)
@@ -507,7 +512,6 @@ describe('moteur différé', () => {
 
 test.each([
   { type: 'done' as const, cancelled: false, error: null },
-  { type: 'done' as const, cancelled: true, error: null },
   { type: 'done' as const, cancelled: false, error: 'Bash terminé avec le code 137' },
 ])('un tour muet lit exactement un repli et revient à l’écoute : %j', async (done) => {
   const h = harness()
@@ -557,5 +561,126 @@ test('couper volontairement un tour ne lit aucun repli ni réponse tardive', asy
   h.pending[0]!.finish()
   await h.settle()
   expect(h.events.some((event) => event.type === 'assistant-text' && (event.text === VOICE_TURN_FALLBACK || event.text === 'Trop tard.'))).toBe(false)
+  await h.engine.stop()
+})
+
+const fallbacks = (events: VoiceEngineEvent[]) => events.filter((event) => event.type === 'assistant-text' && event.text === VOICE_TURN_FALLBACK)
+
+async function working(options: Partial<DiffereOptions> = {}, said: string[] = []) {
+  const h = harness(options, said)
+  await h.engine.start()
+  await h.settle()
+  h.manualReplies()
+  h.engine.say('Cherche les détails')
+  await h.settle()
+  h.pending[0]!.onLine({ type: 'say', text: 'Je cherche.' })
+  h.pending[0]!.onLine({ type: 'action', tool: 'Bash' })
+  await h.settle()
+  await h.pause(500)
+  return h
+}
+
+test.each([[200, []], [900, ['']]] as Array<[number, string[]]>)('un bruit de %i ms pendant une commande ne tue pas le tour et la réponse est lue', async (ms, said) => {
+  const h = await working({}, said)
+  await h.talk(ms)
+  await h.pause(400)
+  h.pending[0]!.onLine({ type: 'say', text: 'Voici le résultat.' })
+  h.pending[0]!.onLine(h.done)
+  h.pending[0]!.finish()
+  await h.pause(3000)
+
+  expect(h.cancelled).toEqual([])
+  expect(h.spoken.at(-1)).toBe('Voici le résultat.')
+  expect(fallbacks(h.events)).toEqual([])
+  expect(h.phases().at(-1)).toBe('listening')
+  expect(h.turns).toHaveLength(2)
+  await h.engine.stop()
+})
+
+test('des mots dits pendant une commande coupent le tour, sans repli ni réponse tardive', async () => {
+  const h = await working({}, ['Non, arrête.'])
+  await h.talk(900)
+  await h.pause(1000)
+  expect(h.cancelled).toEqual(['conv-1'])
+  h.pending[0]!.onLine({ type: 'say', text: 'Trop tard.' })
+  h.pending[0]!.onLine({ type: 'done', cancelled: true, error: null })
+  h.pending[0]!.finish()
+  await h.pause(2500)
+
+  expect(h.turns.at(-1)?.text).toBe('Non, arrête.')
+  expect(h.spoken).not.toContain('Trop tard.')
+  expect(fallbacks(h.events)).toEqual([])
+  h.pending[1]!.onLine(h.done)
+  h.pending[1]!.finish()
+  await h.engine.stop()
+})
+
+test('une transcription qui ne répond pas ne retient pas la réponse', async () => {
+  const h = await working()
+  h.stallTranscription()
+  await h.talk(900)
+  h.pending[0]!.onLine({ type: 'say', text: 'Voici le résultat.' })
+  h.pending[0]!.onLine(h.done)
+  h.pending[0]!.finish()
+  await h.pause(12_000)
+
+  expect(h.spoken).toContain('Voici le résultat.')
+  expect(h.cancelled).toEqual([])
+  await h.engine.stop()
+})
+
+test('avec un casque, un bruit qui coupe la voix est suivi d’une proposition de reprendre', async () => {
+  const h = await working({ headset: true })
+  h.holdPlayback()
+  h.pending[0]!.onLine({ type: 'say', text: 'Voici une longue réponse.' })
+  await h.settle()
+  expect(h.phases().at(-1)).toBe('speaking')
+  await h.talk(200)
+  await h.pause(500)
+  expect(h.stops()).toBeGreaterThan(0)
+  h.releasePlayback()
+  h.pending[0]!.onLine({ type: 'done', cancelled: true, error: null })
+  h.pending[0]!.finish()
+  await h.pause(6000)
+
+  expect(h.spoken.filter((text) => text.includes('cru que tu parlais'))).toHaveLength(1)
+  expect(fallbacks(h.events)).toEqual([])
+  expect(h.phases().at(-1)).toBe('listening')
+  await h.engine.stop()
+})
+
+test('arrêter le tour depuis le fil reste silencieux', async () => {
+  const h = await working()
+  h.pending[0]!.onLine({ type: 'done', cancelled: true, error: null })
+  h.pending[0]!.finish()
+  await h.settle()
+  expect(fallbacks(h.events)).toEqual([])
+  expect(h.phases().at(-1)).toBe('listening')
+  await h.engine.stop()
+})
+
+test('raccrocher pendant une commande ne lit ni n’affiche de repli', async () => {
+  const h = await working()
+  const stopping = h.engine.stop()
+  h.pending[0]!.onLine({ type: 'done', cancelled: false, error: 'interrompu' })
+  h.pending[0]!.finish()
+  await stopping
+  expect(fallbacks(h.events)).toEqual([])
+})
+
+test('une demande jamais partie est annoncée, puis complétée par « oui, réessaie »', async () => {
+  const h = harness({}, ['Oui, réessaie.'])
+  await h.engine.start()
+  await h.settle()
+  h.failRequests(1)
+  h.engine.say('Vérifie le ticket')
+  await h.settle()
+  expect(fallbacks(h.events)).toHaveLength(1)
+  expect(h.turns).toHaveLength(2)
+
+  await h.pause(1000)
+  await h.talk(900)
+  await h.pause(3000)
+  expect(h.turns.at(-1)?.text).toBe('Vérifie le ticket Oui, réessaie.')
   await h.engine.stop()
 })

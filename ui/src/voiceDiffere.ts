@@ -1,4 +1,4 @@
-import { cancelConversation, listVoiceAgents, speakVoice, transcribeVoice, voiceTurn, type VoiceAgent, type VoiceSpeechVoice } from './api'
+import { cancelConversation, listVoiceAgents, speakVoice, transcribeVoice, voiceTurn, type VoiceAgent, type VoiceSpeechVoice, type VoiceTurnLine } from './api'
 import { startPcm16Capture } from './voicePcm'
 import { HighPass, isDigitalSilence, levelSteps, RATE, Segmenter, wavOf } from './voiceSegmenter'
 import type { VoiceEngine, VoiceEngineEvent } from './voiceEngines'
@@ -15,8 +15,11 @@ export interface DiffereOptions {
 export const DIFFERE_DEFAULTS: DiffereOptions = { voice: 'phonon', silenceMs: 2000, codeWord: 'à toi', headset: false }
 
 export const VOICE_TURN_FALLBACK = 'Je n’ai pas pu terminer cette action. On peut réessayer ou continuer autrement.'
+const VOICE_CUT_FALLBACK = 'Je me suis arrêtée, j’ai cru que tu parlais. Je reprends ?'
 
 const BARGE_IN_MS = 600
+const DOUBT_MAX_MS = 10_000
+const CUT_FALLBACK_AFTER_MS = 1500
 const LISTEN_AGAIN_MS = 300
 const MUTED_AFTER_MS = 2000
 const MICROPHONE_WATCH_MS = 500
@@ -169,6 +172,8 @@ export function createDiffereEngine(
   let speech: Promise<void> = Promise.resolve()
   let pendingSpeech = 0
   let resumeAt = 0
+  let doubt: { since: number; held: Array<() => void> } | null = null
+  let cutByVoice = false
   let voice = options.voice
   let sentTurns = 0
   let newsCheckedAt = 0
@@ -205,13 +210,18 @@ export function createDiffereEngine(
       .then(() => deps.transcribe(wav))
       .then(({ text }) => {
         part.text = text
-        if (text) emit({ type: 'user-text', text: ` ${text}` })
+        if (!text) return
+        emit({ type: 'user-text', text: ` ${text}` })
+        if (doubt) dropTurn()
       })
       .catch((error: unknown) => {
         part.text = ''
         emit({ type: 'error', message: `Transcription : ${error instanceof Error ? error.message : 'échec'}` })
       })
-      .finally(check)
+      .finally(() => {
+        settleDoubt()
+        check()
+      })
   }
 
   function check() {
@@ -227,10 +237,36 @@ export function createDiffereEngine(
   }
 
   function flush() {
-    if (phase !== 'listening') return
+    if (phase !== 'listening' && !doubt) return
     segmenter.flush()
-    const wait = () => parts.some((part) => part.text === null) ? window.setTimeout(wait, 100) : void send(heard())
+    const wait = () => {
+      if (parts.some((part) => part.text === null)) window.setTimeout(wait, 100)
+      else if (phase === 'listening') void send(heard())
+    }
     wait()
+  }
+
+  function releaseDoubt() {
+    const held = doubt?.held ?? []
+    doubt = null
+    for (const resume of held) resume()
+  }
+
+  function settleDoubt() {
+    if (!doubt) return
+    const pending = segmenter.speaking || parts.some((part) => part.text === null)
+    if (pending && deps.now() - doubt.since < DOUBT_MAX_MS) return
+    parts = []
+    releaseDoubt()
+  }
+
+  function offerAfterCut() {
+    if (!cutByVoice || phase !== 'listening' || pendingSpeech > 0 || segmenter.speaking) return
+    if (parts.some((part) => part.text === null) || segmenter.silenceMs(deps.now()) < CUT_FALLBACK_AFTER_MS) return
+    cutByVoice = false
+    if (heard() !== '') return
+    parts = []
+    enqueueSay(VOICE_CUT_FALLBACK, ++token)
   }
 
   /** Abandonne le tour en cours : sa voix se tait, ses textes restants ne seront pas lus. */
@@ -240,6 +276,7 @@ export function createDiffereEngine(
     if (openTurn !== null && conversationId) void deps.cancel(conversationId).catch(() => undefined)
     openTurn = null
     setPhase('listening')
+    releaseDoubt()
   }
 
   function afterSpeech() {
@@ -303,9 +340,34 @@ export function createDiffereEngine(
     let answered = false
     let completed = false
     const fallback = () => {
-      carry = ''
-      enqueueSay(VOICE_TURN_FALLBACK, mine)
+      if (answered || !current() || (news && !accepted)) return
       answered = true
+      if (accepted) carry = ''
+      enqueueSay(VOICE_TURN_FALLBACK, mine)
+    }
+    const handle = (line: VoiceTurnLine) => {
+      if (mine <= droppedUpTo) return
+      if (line.type === 'say') {
+        // L'agent a commencé à répondre : une reprise de parole sera une nouvelle demande.
+        carry = ''
+        if (speakableText(line.text)) answered = true
+        enqueueSay(line.text, mine)
+      } else if (line.type === 'action') {
+        answered = false
+        emit({ type: 'action', tool: line.tool })
+      } else if (line.type === 'done') {
+        completed = true
+        carry = ''
+        if (!line.skipped && !line.cancelled) fallback()
+        if (line.error) emit({ type: 'error', message: line.error })
+        afterSpeech()
+      }
+    }
+    const undoubted = async () => {
+      while (doubt) {
+        const { held } = doubt
+        await new Promise<void>((resolve) => { held.push(resolve) })
+      }
     }
     let release!: () => void
     const previous = settledChain
@@ -318,34 +380,20 @@ export function createDiffereEngine(
         if (line.type === 'conversation') {
           if (conversationId === null) emit({ type: 'conversation', projectId: line.projectId, conversationId: line.conversationId })
           conversationId = line.conversationId
-          return
-        }
-        if (mine <= droppedUpTo) return
-        if (line.type === 'say') {
-          // L'agent a commencé à répondre : une reprise de parole sera une nouvelle demande.
-          carry = ''
-          if (speakableText(line.text)) answered = true
-          enqueueSay(line.text, mine)
-        } else if (line.type === 'action') {
-          answered = false
-          emit({ type: 'action', tool: line.tool })
-        } else {
-          completed = true
-          carry = ''
-          if (!answered && !line.skipped) fallback()
-          if (line.error) emit({ type: 'error', message: line.error })
-          afterSpeech()
-        }
+        } else if (doubt) doubt.held.push(() => handle(line))
+        else handle(line)
       })
+      await undoubted()
       if (!completed && current()) {
         openTurn = null
-        if (!answered) fallback()
+        fallback()
         afterSpeech()
       }
     } catch (error) {
+      await undoubted()
       if (current()) {
         openTurn = null
-        if (!answered) fallback()
+        fallback()
         emit({ type: 'error', message: error instanceof Error ? error.message : 'réponse impossible' })
         afterSpeech()
       }
@@ -360,6 +408,7 @@ export function createDiffereEngine(
   async function send(text: string) {
     parts = []
     carry = text
+    cutByVoice = false
     if (!text) return
     setPhase('thinking')
     emit({ type: 'sent' })
@@ -425,13 +474,16 @@ export function createDiffereEngine(
     segmenter.push(pcm, deps.now())
     showMicrophone(levelSteps(pcm))
     if (segmenter.speechMs >= BARGE_IN_MS) {
-      // Clément reprend la parole : avant la réponse, sa demande repart complétée ; pendant la voix, elle se tait.
-      if (phase === 'thinking' && openTurn !== null && conversationId) dropTurn()
+      // Clément reprend la parole : avant la réponse, sa demande repart complétée dès que ses mots sont transcrits ; pendant la voix, elle se tait.
+      if (phase === 'thinking' && openTurn !== null && conversationId) doubt ??= { since: deps.now(), held: [] }
       else if (phase === 'speaking') {
         carry = ''
         dropTurn()
+        cutByVoice = true
       }
     }
+    settleDoubt()
+    offerAfterCut()
     check()
     void checkNews()
     deliverNews()
@@ -458,12 +510,14 @@ export function createDiffereEngine(
     interrupt() {
       if (phase !== 'speaking') return
       carry = ''
+      cutByVoice = false
       dropTurn()
     },
     async stop() {
       const wasOpen = openTurn !== null
       const pending = settledChain
       phase = 'closed'
+      releaseDoubt()
       if (watch !== null) clearInterval(watch)
       stopCapture?.()
       microphone?.getTracks().forEach((track) => track.stop())

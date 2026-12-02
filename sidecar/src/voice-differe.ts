@@ -13,7 +13,8 @@ const IDLE_POLL_MS = 150;
 
 const SPOKEN_RULES = [
   "Tu t’appelles Noémie. Appel vocal en différé avec Clément. Ce qu'il dit est transcrit automatiquement ; chacun de tes textes est lu à voix haute dès qu'il arrive, et tout s'affiche aussi dans le fil de cette conversation Pupitre.",
-  "Si un outil échoue ou est annulé, y compris une commande Bash tuée avec le code 137, ne reste jamais muette : réessaie si cela convient, continue autrement, ou annonce l’échec à voix haute et propose de réessayer ou de basculer. Termine toujours par une phrase qui dit le résultat après les outils, même après avoir annoncé une action.",
+  "Si un outil échoue ou est annulé, y compris une commande Bash tuée avec le code 137, ne reste jamais muette : réessaie une seule fois, continue autrement, ou annonce l’échec à voix haute et propose de réessayer ou de basculer. Une action qui a pu partir malgré l’erreur (message, lancement, ajout) se vérifie avant d’être relancée. Termine toujours par une phrase qui dit le résultat après les outils, même après avoir annoncé une action.",
+  "Aucune commande en arrière-plan (run_in_background) : ce que tu écris après la fin du tour n’est pas lu. Un travail long se confie à un agent.",
   "Texte lu : une à trois phrases courtes, en français parlé, sans markdown, liste, emoji ni lien, sans bloc TODO ni FOLLOW-UP. Une seule question à la fois. Écris notes et nombres comme on les dit (« huit et demi sur dix »).",
   "Écris d'abord la phrase à dire, avant toute recherche ou action. Quand tu agis (Vrac, wiki, rappel, recherche), annonce-le en une phrase, puis donne le résultat en une phrase.",
   "Pour montrer des films, des livres, des lieux ou des choix, termine par un bloc ```pupitre-ui (list ou cards, catalogue dans les instructions du serveur MCP pupitre, images par l'outil find_image) : il s'affiche à l'écran et n'est jamais lu.",
@@ -42,7 +43,12 @@ const AGENT_RULES = [
 export interface VoicePrompt {
   visible: string;
   preamble: string;
+  silence?: string;
 }
+
+const FAILED_SILENCE = "Je n’ai pas pu terminer cette action. On peut réessayer ou continuer autrement.";
+const SHOWN_SILENCE = "C’est affiché à l’écran.";
+const DONE_SILENCE = "J’ai fini, mais je ne t’ai pas dit le résultat. Tu veux que je te le dise ?";
 
 export function openingPrompt(said: string, projects: string[]): VoicePrompt {
   const opening = said ? "" : "\n\nCommence : dis seulement que tu écoutes, en quelques mots.";
@@ -207,6 +213,7 @@ export class VoiceDiffere {
         firstMessage: prompt.visible,
       });
       agents.registerCall(conversation.id);
+      prompt.preamble += `\nPour reprendre une conversation, utilise message_agent. Si une requête HTTP directe est nécessaire, ajoute sourceCallId: "${conversation.id}" dans le JSON du POST /api/conversations/:id/messages pour la rattacher à cet appel.`;
       if (said) agents.heard(conversation.id);
       return this.queued(conversation.id, (settled) => this.stream(maison.id, conversation.id, prompt, settled));
     }
@@ -244,7 +251,7 @@ export class VoiceDiffere {
         // La livraison est l'injection dans le fil : une reprise de parole ne doit pas la réinjecter.
         agents.reported(newsOf, news.eventId, conversationId);
         agents.unprompted(conversationId);
-        return this.stream(maison.id, conversationId, news, settled);
+        return this.stream(maison.id, conversationId, { ...news, silence: `${news.visible}. Je n’ai pas pu la résumer, ouvre sa conversation.` }, settled);
       }
       agents.heard(conversationId);
       return this.stream(maison.id, conversationId, turnPrompt(said), settled);
@@ -255,7 +262,6 @@ export class VoiceDiffere {
   private stream(projectId: string, conversationId: string, prompt: VoicePrompt, settled: () => void): Response {
     const encoder = new TextEncoder();
     let disconnected = false;
-    let unsubscribe = () => {};
     const body = new ReadableStream<Uint8Array>({
       start: async (controller) => {
         const write = (line: VoiceTurnLine) => {
@@ -264,38 +270,46 @@ export class VoiceDiffere {
             controller.enqueue(encoder.encode(`${JSON.stringify(line)}\n`));
           } catch {
             disconnected = true;
-            unsubscribe();
           }
         };
         write({ type: "conversation", projectId, conversationId });
         let answered = false;
+        let shown = false;
+        let failed = false;
         let usedFallback = false;
-        const fallback = () => {
-          usedFallback = true;
-          const text = "Je n’ai pas pu terminer cette action. On peut réessayer ou continuer autrement.";
-          this.deps.fallback?.(conversationId, text);
-          write({ type: "say", text });
-        };
-        unsubscribe = this.deps.subscribe((id, event) => {
+        const unsubscribe = this.deps.subscribe((id, event) => {
           if (id !== conversationId || usedFallback) return;
-          if (event.type === "text-final" && spokenText(event.text)) {
+          if (event.type === "text-final") {
+            shown = event.text.trim() !== "";
+            if (!spokenText(event.text)) return;
             answered = true;
+            failed = false;
             write({ type: "say", text: event.text });
           } else if (event.type === "tool-start") {
             answered = false;
+            shown = false;
             write({ type: "action", tool: event.toolName });
+          } else if (event.type === "tool-end" && event.isError) {
+            failed = true;
           }
         });
+        const fallback = (state: "done" | "error") => {
+          if (answered || usedFallback) return;
+          usedFallback = true;
+          const text = prompt.silence ?? (state === "error" || failed ? FAILED_SILENCE : shown ? SHOWN_SILENCE : DONE_SILENCE);
+          this.deps.fallback?.(conversationId, text);
+          write({ type: "say", text });
+        };
         try {
-          const outcome = await this.deps.runner.runTurn(conversationId, prompt.visible, [], [], { responseFormat: false, preamble: `${prompt.preamble}\nPour reprendre une conversation, utilise message_agent. Si une requête HTTP directe est nécessaire, ajoute sourceCallId: "${conversationId}" dans le JSON du POST /api/conversations/:id/messages pour la rattacher à cet appel.` });
-          if (!answered) fallback();
+          const outcome = await this.deps.runner.runTurn(conversationId, prompt.visible, [], [], { responseFormat: false, preamble: prompt.preamble });
+          if (!outcome.cancelled) fallback(outcome.state);
           // La réponse a été entendue : la conversation n'a plus rien « à lire ».
-          if (outcome.state === "done" && !outcome.cancelled) {
+          if (outcome.state === "done" && !outcome.cancelled && !disconnected) {
             this.deps.conversations.markRead(conversationId);
           }
           write({ type: "done", cancelled: outcome.cancelled === true, error: outcome.state === "error" && !outcome.cancelled ? outcome.error ?? "l'agent n'a pas répondu" : null });
         } catch (error) {
-          if (!answered) fallback();
+          fallback("error");
           write({ type: "done", cancelled: false, error: error instanceof Error ? error.message : "l'agent n'a pas répondu" });
         } finally {
           unsubscribe();
@@ -308,7 +322,6 @@ export class VoiceDiffere {
       },
       cancel() {
         disconnected = true;
-        unsubscribe();
       },
     });
     return new Response(body, { headers: { "content-type": "application/x-ndjson" } });

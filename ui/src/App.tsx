@@ -482,9 +482,14 @@ function App() {
     const params = new URLSearchParams(window.location.search)
     const linkedProject = params.get('project')
     const linkedConversation = params.get('conversation')
-    const savedLocation = linkedProject && linkedConversation
-      ? { projectId: linkedProject, conversationId: linkedConversation }
-      : readLastActiveLocation(window.localStorage)
+    if (linkedProject && linkedConversation) {
+      writeLastActiveLocation(window.localStorage, { projectId: linkedProject, conversationId: linkedConversation })
+      params.delete('project')
+      params.delete('conversation')
+      const query = params.toString()
+      window.history.replaceState(window.history.state, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`)
+    }
+    const savedLocation = readLastActiveLocation(window.localStorage)
     if (savedLocation === null) {
       setLocationRestored(true)
       return () => {

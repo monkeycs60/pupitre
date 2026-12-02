@@ -100,6 +100,9 @@ test('la barre suit l’appel : écoute, voix entendue, micro muet, réflexion',
   fake.emit({ type: 'sent' })
   fake.emit({ type: 'phase', phase: 'thinking' })
   expect(screen.getByRole('status').textContent).toBe('Noémie réfléchit…')
+  fake.emit({ type: 'microphone', silent: false, hearing: true, level: 2 })
+  expect(screen.getByRole('status').textContent).toBe('Je vous entends')
+  fake.emit({ type: 'microphone', silent: false, hearing: false, level: 0 })
   fake.emit({ type: 'phase', phase: 'speaking' })
   expect(screen.getByRole('button', { name: 'Couper la voix' })).toBeTruthy()
 })
@@ -153,14 +156,14 @@ test('les agents lancés par la voix ne notifient pas pendant l’appel, puis de
   expect(isCalledAgent('a1')).toBe(false)
 })
 
-const agent: VoiceAgent = { conversationId: 'a1', origin: 'created', projectId: 'affilae', projectName: 'affilae-mono', title: 'Export CSV', state: 'running', tool: 'Bash', answer: null, news: null }
+const agent: VoiceAgent = { conversationId: 'a1', origin: 'created', projectId: 'affilae', projectName: 'affilae-mono', title: 'Export CSV', state: 'running', tool: 'Bash', answer: null, request: null, news: null }
 
 test('chaque agent lancé a sa carte, qui ouvre sa vraie conversation', async () => {
   const opened: string[] = []
   render(createElement(VoiceAgentCards, {
     callId: 'conv-1',
     onOpen: (project: string, id: string) => { opened.push(`${project}/${id}`) },
-    load: async () => [agent, { ...agent, origin: 'resumed', conversationId: 'a2', title: 'Titre', state: 'question', answer: 'Quel `format` ?\n\n*TODO*\n1. Choisir' }],
+    load: async () => [{ ...agent, request: 'Corrige le `CSV`.' }, { ...agent, origin: 'resumed', conversationId: 'a2', title: 'Titre', state: 'question', answer: 'Quel `format` ?\n\n*TODO*\n1. Choisir' }],
   }))
   await act(async () => { await Promise.resolve() })
 
@@ -172,6 +175,7 @@ test('chaque agent lancé a sa carte, qui ouvre sa vraie conversation', async ()
   expect(screen.getByText('L’agent lance une commande…')).toBeTruthy()
   expect(screen.getByText('Attend une réponse')).toBeTruthy()
   expect(screen.getByText('Quel format ?')).toBeTruthy()
+  expect(screen.getByText('Demande : Corrige le CSV.')).toBeTruthy()
   fireEvent.click(screen.getAllByRole('link', { name: 'Ouvrir' })[1]!)
   expect(opened).toEqual(['affilae/a2'])
 })
