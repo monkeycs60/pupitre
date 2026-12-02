@@ -7,6 +7,13 @@ const { cleanup, renderHook, waitFor } = await import('@testing-library/react')
 const { useQuotas } = await import('./useQuotas')
 
 const originalFetch = globalThis.fetch
+const originalSocket = globalThis.WebSocket
+
+class SilentSocket {
+  addEventListener() {}
+  close() {}
+}
+
 const settings = {
   quotaVisibleProviders: ['codex', 'claude'],
   quotaProviderOrder: ['codex', 'claude', 'grok', 'reasonix'],
@@ -19,11 +26,13 @@ function json(body: unknown, status = 200): Response {
 
 beforeEach(() => {
   localStorage.clear()
+  globalThis.WebSocket = SilentSocket as unknown as typeof WebSocket
 })
 
 afterEach(() => {
   cleanup()
   globalThis.fetch = originalFetch
+  globalThis.WebSocket = originalSocket
 })
 
 test('les jauges masquées restent masquées quand les réglages ne répondent pas au premier essai', async () => {

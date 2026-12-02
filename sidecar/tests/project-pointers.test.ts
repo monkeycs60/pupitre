@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { POINTERS_END, POINTERS_START, publicRemote, syncProjectPointers } from "../src/project-pointers";
 
 function setup() {
-  const home = mkdtempSync(join(tmpdir(), "pupitre-pointeurs-"));
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "pupitre-pointeurs-")));
   const dir = (name: string) => { const path = join(home, name); mkdirSync(path, { recursive: true }); return path; };
   const maison = dir("maison");
   const api = dir("Desktop/api");
