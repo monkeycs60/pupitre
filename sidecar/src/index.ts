@@ -79,7 +79,6 @@ import { ActivityJournal, ActivityReportService, ActivityStore, DEFAULT_ACTIVITY
 import { fleetSnapshot } from "./fleet";
 import { claudeJarvisPrewarm, jarvisGenerator, JarvisService } from "./jarvis";
 import { jevRouter } from "./jarvis-router";
-import { VoiceService } from "./voice";
 import { VoiceDiffere } from "./voice-differe";
 import { LocalSpeech } from "./speech";
 
@@ -493,13 +492,6 @@ if (process.argv.includes("--pupitre-mcp")) {
     sharedFiles: new SharedFilesService(db, media, htmlDocuments),
     visualFeedback,
     jarvis,
-    voice: new VoiceService({
-      openAiKey: () => {
-        const tokens = settings.get<Record<string, string>>(INTEGRATION_TOKENS_KEY) ?? {};
-        return tokens.openai ?? process.env.OPENAI_API_KEY?.trim() ?? null;
-      },
-      geminiKey,
-    }),
     voiceDiffere: new VoiceDiffere({
       speech: new LocalSpeech({ geminiKey }),
       conversations,

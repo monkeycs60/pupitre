@@ -145,7 +145,7 @@ export function createDiffereEngine(
   options: DiffereOptions,
   emit: (event: DiffereEvent) => void,
   deps: DiffereDeps = defaultDeps,
-): VoiceEngine & { flush(): void; interrupt(): void } {
+): VoiceEngine {
   let phase: Phase = 'opening'
   let conversationId: string | null = null
   let microphone: MediaStream | null = null
@@ -222,6 +222,7 @@ export function createDiffereEngine(
     carry = text
     if (!text) return
     setPhase('thinking')
+    emit({ type: 'sent' })
     sentTurns += 1
     const mine = ++token
     let release!: () => void
@@ -231,6 +232,7 @@ export function createDiffereEngine(
     try {
       await previous
       const result = await deps.turn({ conversationId, scenario, text, person: options.person })
+      if (conversationId === null) emit({ type: 'conversation', projectId: result.projectId, conversationId: result.conversationId })
       conversationId = result.conversationId
       if (inflight !== mine) {
         if (!result.cancelled) carry = ''
@@ -320,6 +322,7 @@ export function createDiffereEngine(
       try {
         const opening = await deps.turn({ conversationId: null, scenario, text: '', person: options.person })
         conversationId = opening.conversationId
+        emit({ type: 'conversation', projectId: opening.projectId, conversationId })
         if (parts.length > 0 || segmenter.speaking) setPhase('listening')
         else await say(opening.text, null)
       } catch (error) {
@@ -329,7 +332,6 @@ export function createDiffereEngine(
         release()
       }
     },
-    update() {},
     flush,
     interrupt() {
       if (phase !== 'speaking') return

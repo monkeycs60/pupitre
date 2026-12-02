@@ -117,12 +117,13 @@ export class VoiceTurnError extends Error {
 
 export interface VoiceDiffereDeps {
   speech: Pick<LocalSpeech, "transcribe" | "speak">;
-  conversations: Pick<ConversationStore, "create" | "get" | "listEvents">;
+  conversations: Pick<ConversationStore, "create" | "get" | "listEvents" | "markRead">;
   runner: Pick<ConversationRunner, "runTurn" | "isRunning">;
   projects: { list(): Pick<Project, "id" | "path">[] };
 }
 
 export interface VoiceTurnResult {
+  projectId: string;
   conversationId: string;
   text: string;
   cancelled: boolean;
@@ -190,28 +191,33 @@ export class VoiceDiffere {
         effort: VOICE_EFFORT,
         firstMessage: prompt,
       });
-      return this.run(conversation.id, prompt);
+      return this.run(maison.id, conversation.id, prompt);
     }
     if (!this.deps.conversations.get(conversationId)) throw new VoiceTurnError(404, "conversation vocale inconnue");
     if (this.deps.runner.isRunning(conversationId)) throw new VoiceTurnError(409, "l'agent répond encore");
     if (body.closing === true) {
       void this.deps.runner.runTurn(conversationId, closingPrompt(scenario, person), [], [], { responseFormat: false })
+        .then((outcome) => {
+          if (outcome.state === "done" && !outcome.cancelled) this.deps.conversations.markRead(conversationId);
+        })
         .catch((error) => console.error("Rangement de l'appel vocal en échec", error));
-      return { conversationId, text: "", cancelled: false };
+      return { projectId: maison.id, conversationId, text: "", cancelled: false };
     }
     if (!said) throw new VoiceTurnError(400, "réplique vide");
-    return this.run(conversationId, `Clément : ${said}`);
+    return this.run(maison.id, conversationId, `Clément : ${said}`);
   }
 
-  private async run(conversationId: string, prompt: string): Promise<VoiceTurnResult> {
+  /** La réponse est lue à voix haute : Clément l'a entendue, la conversation n'a plus rien « à lire ». */
+  private async run(projectId: string, conversationId: string, prompt: string): Promise<VoiceTurnResult> {
     const before = this.deps.conversations.listEvents(conversationId).length;
     const outcome = await this.deps.runner.runTurn(conversationId, prompt, [], [], { responseFormat: false });
-    if (outcome.cancelled) return { conversationId, text: "", cancelled: true };
+    if (outcome.cancelled) return { projectId, conversationId, text: "", cancelled: true };
     if (outcome.state !== "done") throw new VoiceTurnError(502, outcome.error ?? "l'agent n'a pas répondu");
     const final = this.deps.conversations.listEvents(conversationId).slice(before)
       .filter((event) => event.type === "text-final")
       .at(-1);
     const text = final && "text" in final && typeof final.text === "string" ? final.text : "";
-    return { conversationId, text, cancelled: false };
+    this.deps.conversations.markRead(conversationId);
+    return { projectId, conversationId, text, cancelled: false };
   }
 }

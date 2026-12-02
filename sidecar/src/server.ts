@@ -137,7 +137,6 @@ import {
 import type { McpHub } from "./mcp-hub";
 import { UI_EVENT_RETENTION_DAYS, validUiEvents, type UiEventStore } from "./stores/ui-events";
 import type { JarvisService } from "./jarvis";
-import { GptLiveRelay, type VoiceService } from "./voice";
 import type { VoiceDiffere } from "./voice-differe";
 import { refreshProjectPointers } from "./project-pointers";
 import { handleImageSearch } from "./image-search";
@@ -221,7 +220,6 @@ export interface ServerDeps {
   sharedFiles?: SharedFilesService;
   visualFeedback?: VisualFeedbackService;
   jarvis?: JarvisService;
-  voice?: VoiceService;
   voiceDiffere?: VoiceDiffere;
   runningApplications?: (contexts: ApplicationContext[]) => RunningApplication[];
   /**
@@ -366,8 +364,7 @@ type WebSocketData =
   | { channel: "quotas" }
   | { channel: "fleet" }
   | { channel: "tickets"; projectId: string }
-  | { channel: "navigation" }
-  | { channel: "voice"; relay: GptLiveRelay };
+  | { channel: "navigation" };
 
 const EFFORTS_BY_PROVIDER = {
   claude: ["low", "medium", "high", "xhigh", "max"],
@@ -1454,8 +1451,6 @@ export function createServer(deps: ServerDeps) {
 
         const jarvisResponse = await deps.jarvis?.handle(request, pathname);
         if (jarvisResponse) return new Response(jarvisResponse.body, {status: jarvisResponse.status, headers: {...TAURI_CORS_HEADERS, "content-type": "application/json"}});
-        const voiceResponse = await deps.voice?.handle(request, pathname);
-        if (voiceResponse) return new Response(voiceResponse.body, {status: voiceResponse.status, headers: {...TAURI_CORS_HEADERS, "content-type": "application/json"}});
         const differeResponse = await deps.voiceDiffere?.handle(request, pathname);
         if (differeResponse) return new Response(differeResponse.body, {status: differeResponse.status, headers: {...TAURI_CORS_HEADERS, "content-type": "application/json"}});
 
@@ -4509,13 +4504,6 @@ export function createServer(deps: ServerDeps) {
             if (server.upgrade(request, { data: { channel: "navigation" } })) return;
             throw new HttpError(400, "upgrade WebSocket refusé");
           }
-          if (channel === "voice") {
-            if (!deps.voice) throw new HttpError(404, "voix indisponible");
-            const relay = deps.voice.openRelay(url.searchParams.get("scenario"));
-            if (!(relay instanceof GptLiveRelay)) throw new HttpError(relay.status, relay.error);
-            if (server.upgrade(request, { data: { channel: "voice", relay } })) return;
-            throw new HttpError(400, "upgrade WebSocket refusé");
-          }
           if (channel !== null && channel !== "conversation") {
             throw new HttpError(400, "canal inconnu");
           }
@@ -4585,10 +4573,6 @@ export function createServer(deps: ServerDeps) {
           navigationSockets.add(socket);
           return;
         }
-        if (socket.data.channel === "voice") {
-          socket.data.relay.attach(socket);
-          return;
-        }
         const { conversationId } = socket.data;
         let subscribers = sockets.get(conversationId);
         if (!subscribers) {
@@ -4621,18 +4605,12 @@ export function createServer(deps: ServerDeps) {
           navigationSockets.delete(socket);
           return;
         }
-        if (socket.data.channel === "voice") {
-          socket.data.relay.detach();
-          return;
-        }
         const { conversationId } = socket.data;
         const subscribers = sockets.get(conversationId);
         subscribers?.delete(socket);
         if (subscribers?.size === 0) sockets.delete(conversationId);
       },
-      message(socket, message) {
-        if (socket.data.channel === "voice") socket.data.relay.fromClient(String(message));
-      },
+      message() {},
     },
   });
 }

@@ -1,21 +1,23 @@
-import {
-  askJarvis,
-  cancelConversation,
-  getConversationEvents,
-  getFleet,
-  getJarvisJob,
-  listProjects,
-  sendMessage,
-} from './api'
-import { startConversationInProject } from './jarvisActions'
 import { DIFFERE_DEFAULTS, type DiffereOptions } from './voiceDiffere'
 import { createVoiceEngine } from './voiceEngines'
-import { fullTranscript, type VoiceControllerDeps, type VoiceLine, type VoiceRun } from './voiceSession'
+import type { VoiceControllerDeps, VoiceRun } from './voiceSession'
 
 const RUNS_KEY = 'pupitre.voice.runs'
 const RUNS_KEPT = 20
-const TRANSCRIPT_KEY = 'pupitre.voice.lastTranscript'
 const DIFFERE_KEY = 'pupitre.voice.differe'
+
+export const defaultVoiceDeps: VoiceControllerDeps = { createEngine: createVoiceEngine }
+
+const voiceConversations = new Set<string>()
+
+/** Les tours d'un appel vocal se suivent dans le panneau : leurs notifications le recouvriraient. */
+export function rememberVoiceConversation(conversationId: string) {
+  voiceConversations.add(conversationId)
+}
+
+export function isVoiceConversation(conversationId: string): boolean {
+  return voiceConversations.has(conversationId)
+}
 
 export function readDiffereOptions(): DiffereOptions {
   try {
@@ -39,38 +41,10 @@ export function saveDiffereOptions(options: DiffereOptions) {
   }
 }
 
-async function recordInterview(prompt: string) {
-  const maison = (await listProjects()).find((project) => /\/maison\/?$/.test(project.path))
-  if (!maison) throw new Error('projet Maison introuvable dans Pupitre')
-  const conversation = await startConversationInProject(maison.id, prompt)
-  return { title: conversation.title }
-}
-
-export function saveLastTranscript(lines: VoiceLine[]) {
-  if (lines.length === 0) return
-  try {
-    localStorage.setItem(TRANSCRIPT_KEY, JSON.stringify({ savedAt: new Date().toISOString(), text: fullTranscript(lines) }))
-  } catch {
-    return
-  }
-}
-
-export const defaultVoiceDeps: VoiceControllerDeps = {
-  createEngine: createVoiceEngine,
-  askJarvis,
-  getJarvisJob: (jobId) => getJarvisJob(jobId),
-  getFleet: () => getFleet(),
-  getConversationEvents: (conversationId) => getConversationEvents(conversationId),
-  startConversation: (projectId, prompt) => startConversationInProject(projectId, prompt),
-  sendMessage: (conversationId, message) => sendMessage(conversationId, { message }),
-  cancelConversation,
-  recordInterview,
-}
-
 export function readVoiceRuns(): VoiceRun[] {
   try {
     const parsed = JSON.parse(localStorage.getItem(RUNS_KEY) ?? '[]') as unknown
-    return Array.isArray(parsed) ? parsed as VoiceRun[] : []
+    return Array.isArray(parsed) ? (parsed as VoiceRun[]).filter((run) => run.engine === 'differe') : []
   } catch {
     return []
   }

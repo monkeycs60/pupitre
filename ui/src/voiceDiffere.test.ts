@@ -38,7 +38,7 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
   const turns: TurnInput[] = []
   const cancelled: string[] = []
   const spoken: string[] = []
-  const pendingTurns: Array<ReturnType<typeof deferred<{ conversationId: string; text: string; cancelled: boolean }>>> = []
+  const pendingTurns: Array<ReturnType<typeof deferred<{ projectId: string; conversationId: string; text: string; cancelled: boolean }>>> = []
   let autoReply = true
   const transcripts = [...said]
   let speakImpl: DiffereDeps['speak'] = async (text) => {
@@ -54,10 +54,10 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
     transcribe: async () => ({ text: transcripts.shift() ?? '' }),
     turn: async (input) => {
       turns.push(input)
-      if (input.closing) return { conversationId: 'conv-1', text: '', cancelled: false }
-      if (input.conversationId === null) return { conversationId: 'conv-1', text: 'Bonjour Clément, quel film ?', cancelled: false }
-      if (autoReply) return { conversationId: 'conv-1', text: `Réponse à « ${input.text} ».`, cancelled: false }
-      const waiting = deferred<{ conversationId: string; text: string; cancelled: boolean }>()
+      if (input.closing) return { projectId: 'maison', conversationId: 'conv-1', text: '', cancelled: false }
+      if (input.conversationId === null) return { projectId: 'maison', conversationId: 'conv-1', text: 'Bonjour Clément, quel film ?', cancelled: false }
+      if (autoReply) return { projectId: 'maison', conversationId: 'conv-1', text: `Réponse à « ${input.text} ».`, cancelled: false }
+      const waiting = deferred<{ projectId: string; conversationId: string; text: string; cancelled: boolean }>()
       pendingTurns.push(waiting)
       return waiting.promise
     },
@@ -134,6 +134,8 @@ describe('moteur différé', () => {
     expect(h.turns[1]).toEqual({ conversationId: 'conv-1', scenario: 'films', text: 'Je mets huit à Alien.' } as never)
     expect(h.spoken.at(-1)).toBe('Réponse à « Je mets huit à Alien. ».')
     expect(h.events.some((event) => event.type === 'turn')).toBe(true)
+    expect(h.events.filter((event) => event.type === 'sent')).toHaveLength(1)
+    expect(h.events.find((event) => event.type === 'conversation')).toEqual({ type: 'conversation', projectId: 'maison', conversationId: 'conv-1' })
   })
 
   test('le mot de fin envoie sans attendre le silence', async () => {
@@ -167,7 +169,7 @@ describe('moteur différé', () => {
 
     await h.talk(800)
     expect(h.cancelled).toEqual(['conv-1'])
-    h.pendingTurns[0]!.resolve({ conversationId: 'conv-1', text: '', cancelled: true })
+    h.pendingTurns[0]!.resolve({ projectId: 'maison', conversationId: 'conv-1', text: '', cancelled: true })
     await h.talk(700)
     await h.pause(2200)
 

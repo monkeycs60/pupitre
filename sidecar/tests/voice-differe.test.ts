@@ -11,6 +11,7 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
   const events = new Map<string, Array<{ type: string; text?: string }>>();
   const turns: Turn[] = [];
   const created: Array<Record<string, unknown>> = [];
+  const reads: string[] = [];
   let running = false;
   const deps: VoiceDiffereDeps = {
     speech: {
@@ -25,6 +26,10 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
       }) as never,
       get: ((id: string) => events.has(id) ? { id } : null) as never,
       listEvents: ((id: string) => events.get(id) ?? []) as never,
+      markRead: ((id: string) => {
+        reads.push(id);
+        return null;
+      }) as never,
     },
     runner: {
       runTurn: (async (conversationId: string, prompt: string, _images: string[], _attachments: unknown[], options: unknown) => {
@@ -36,7 +41,7 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
     },
     projects: { list: () => [{ id: "p-code", path: "/home/clement/Desktop/pupitre" }, { id: "p-maison", path: "/home/clement/maison" }] },
   };
-  return { service: new VoiceDiffere(deps), turns, created, setRunning: (value: boolean) => { running = value; } };
+  return { service: new VoiceDiffere(deps), turns, created, reads, setRunning: (value: boolean) => { running = value; } };
 }
 
 function post(path: string, body: unknown): [Request, string] {
@@ -52,7 +57,7 @@ test("premier tour : conversation Claude dans la Maison, sans bloc de format Pup
 
   const response = await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "films", text: "" }));
 
-  expect(await response!.json()).toEqual({ conversationId: "conv-1", text: "réponse 1", cancelled: false });
+  expect(await response!.json()).toEqual({ projectId: "p-maison", conversationId: "conv-1", text: "réponse 1", cancelled: false });
   expect(created[0]).toMatchObject({ projectId: "p-maison", provider: "claude", model: "sonnet-5.5", effort: "low" });
   expect(turns[0]!.options).toEqual({ responseFormat: false });
   expect(turns[0]!.prompt).toContain("wiki/films.md");
@@ -60,12 +65,13 @@ test("premier tour : conversation Claude dans la Maison, sans bloc de format Pup
 });
 
 test("tour suivant : la réplique part dans la même conversation", async () => {
-  const { service, turns } = harness();
+  const { service, turns, reads } = harness();
   await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "orchestration", text: "" }));
 
   const response = await service.handle(...post("/api/voice/turn", { conversationId: "conv-1", scenario: "orchestration", text: "Où en est le budget ?" }));
 
-  expect(await response!.json()).toEqual({ conversationId: "conv-1", text: "réponse 2", cancelled: false });
+  expect(await response!.json()).toEqual({ projectId: "p-maison", conversationId: "conv-1", text: "réponse 2", cancelled: false });
+  expect(reads).toEqual(["conv-1", "conv-1"]);
   expect(turns[1]!.prompt).toBe("Clément : Où en est le budget ?");
 });
 
@@ -74,7 +80,7 @@ test("un tour annulé rend une réponse vide marquée annulée", async () => {
 
   const response = await service.handle(...post("/api/voice/turn", { conversationId: null, scenario: "films", text: "" }));
 
-  expect(await response!.json()).toEqual({ conversationId: "conv-1", text: "", cancelled: true });
+  expect(await response!.json()).toEqual({ projectId: "p-maison", conversationId: "conv-1", text: "", cancelled: true });
 });
 
 test("une réplique pendant que l'agent répond encore est refusée", async () => {
@@ -93,7 +99,7 @@ test("fin d'appel : le rangement part sans attendre la réponse", async () => {
 
   const response = await service.handle(...post("/api/voice/turn", { conversationId: "conv-1", scenario: "films", text: "", closing: true }));
 
-  expect(await response!.json()).toEqual({ conversationId: "conv-1", text: "", cancelled: false });
+  expect(await response!.json()).toEqual({ projectId: "p-maison", conversationId: "conv-1", text: "", cancelled: false });
   expect(turns[1]!.prompt).toContain("L'appel vocal est terminé");
   expect(turns[1]!.prompt).toContain("Commit puis push");
 });

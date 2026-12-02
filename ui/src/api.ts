@@ -1582,18 +1582,6 @@ export function launchRequest<T>(path: string, method = 'GET', body?: unknown): 
   return fetchJson(path, { method, ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) })
 }
 
-export type VoiceSessionGrant =
-  | { engine: 'gpt-live'; model: string; sessionId: string; sdp: string }
-  | { engine: 'gemini-live'; model: string; token: string; setup: Record<string, unknown> }
-
-export function createVoiceSession(input: {
-  engine: 'gpt-live' | 'gemini-live'
-  scenario: 'films' | 'orchestration'
-  sdp?: string
-}): Promise<VoiceSessionGrant> {
-  return fetchJson('/api/voice/session', jsonPost(input))
-}
-
 export type VoiceSpeechVoice = 'phonon' | 'piper' | 'google'
 
 export function transcribeVoice(wav: Blob): Promise<{ text: string; ms: number }> {
@@ -1611,7 +1599,7 @@ export function voiceTurn(input: {
   /** Fiche `wiki/gens/<slug>.md` du scénario portrait. */
   person?: string | null
   closing?: boolean
-}): Promise<{ conversationId: string; text: string; cancelled: boolean }> {
+}): Promise<{ projectId: string; conversationId: string; text: string; cancelled: boolean }> {
   return fetchJson('/api/voice/turn', jsonPost(input))
 }
 

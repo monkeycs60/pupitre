@@ -53,6 +53,7 @@ import { branchOfWorktree } from './conversationBranch'
 import { ConversationHeader } from './ConversationHeader'
 import { Jarvis } from './Jarvis'
 import { VoicePanel } from './VoicePanel'
+import { isVoiceConversation } from './voiceDefaults'
 import type { JarvisActionContext } from './jarvisActions'
 import { LevelCard } from './LevelCard'
 import { useSentryLinks, useTicketLinks } from './ticketLinks'
@@ -455,7 +456,7 @@ function App() {
     const failed = item.outcome === 'error'
     const cancelled = item.outcome === 'cancelled'
     const inFront = document.hasFocus() && item.conversationId === selectedConversationIdRef.current
-    if (inFront && !failed) return
+    if ((inFront || isVoiceConversation(item.conversationId)) && !failed) return
     const noun = item.kind === 'routine' ? 'Routine' : 'Tour'
     const feminine = item.kind === 'routine' ? 'e' : ''
     pushToast({
@@ -1381,7 +1382,11 @@ function App() {
         conversationId={selectedConversation?.id ?? null}
         context={jarvisContext}
       />
-      <VoicePanel open={voiceOpen} onOpenChange={setVoiceOpen} projectId={selectedProject?.id ?? null} />
+      <VoicePanel
+        open={voiceOpen}
+        onOpenChange={setVoiceOpen}
+        onOpenConversation={(projectId, conversationId) => void handleRoutineConversationSelect(projectId, conversationId)}
+      />
       <CommandPalette
         open={paletteOpen}
         onOpenChange={(open) => {

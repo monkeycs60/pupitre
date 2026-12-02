@@ -2,9 +2,16 @@ import { useEffect, useRef, useState } from 'react'
 import { listVoicePeople, type VoicePerson } from './api'
 import { dollars } from './dollars'
 import { Icon } from './Icon'
-import { defaultVoiceDeps, readDiffereOptions, readVoiceRuns, saveDiffereOptions, saveLastTranscript, saveVoiceRun } from './voiceDefaults'
+import {
+  defaultVoiceDeps,
+  readDiffereOptions,
+  readVoiceRuns,
+  rememberVoiceConversation,
+  saveDiffereOptions,
+  saveVoiceRun,
+} from './voiceDefaults'
 import type { DiffereOptions } from './voiceDiffere'
-import { VOICE_ENGINE_LABELS, type VoiceEngineId, type VoiceScenarioId } from './voiceEngines'
+import type { VoiceScenarioId } from './voiceEngines'
 import {
   createVoiceController,
   voiceRunOf,
@@ -14,15 +21,13 @@ import {
   type VoiceState,
 } from './voiceSession'
 
-const WATCH_MS = 4000
-
 const SCENARIO_LABELS: Record<VoiceScenarioId, string> = {
   films: 'Interview films',
-  orchestration: 'Pilotage d’agents',
+  orchestration: 'Conversation libre',
   portrait: 'Portrait d’un proche',
 }
 
-const DIFFERE_VOICES: Array<{ id: DiffereOptions['voice']; label: string }> = [
+const VOICES: Array<{ id: DiffereOptions['voice']; label: string }> = [
   { id: 'phonon', label: 'Voix Phonon (locale)' },
   { id: 'piper', label: 'Voix Piper (locale)' },
   { id: 'google', label: 'Voix Google (payante)' },
@@ -35,19 +40,21 @@ const SILENCES: Array<{ ms: number | null; label: string }> = [
   { ms: null, label: 'Fin au mot seulement' },
 ]
 
-const PHASE_LABELS: Record<NonNullable<VoiceState['phase']>, string> = {
-  listening: 'À l’écoute',
-  thinking: 'L’agent réfléchit…',
-  speaking: 'La voix parle',
-}
-
 const STATUS_LABELS: Record<VoiceState['status'], string> = {
   idle: 'Prêt',
-  connecting: 'Connexion…',
-  live: 'En direct',
+  connecting: 'Démarrage…',
+  live: 'À l’écoute',
   closing: 'Fermeture…',
   ended: 'Terminée',
   error: 'Erreur',
+}
+
+function statusLabel(state: VoiceState | null): string {
+  if (!state) return STATUS_LABELS.idle
+  if (state.status !== 'live' || !state.phase) return STATUS_LABELS[state.status]
+  if (state.phase === 'speaking') return 'La voix parle'
+  if (state.phase === 'listening') return 'À l’écoute'
+  return state.lines.some((line) => line.sent) ? 'Envoyé · l’agent réfléchit…' : 'L’agent prépare l’appel…'
 }
 
 function duration(seconds: number): string {
@@ -61,17 +68,16 @@ function milliseconds(value: number | null): string {
 export function VoicePanel({
   open,
   onOpenChange,
-  projectId,
+  onOpenConversation,
   deps = defaultVoiceDeps,
   listPeople = listVoicePeople,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
-  projectId: string | null
+  onOpenConversation?: (projectId: string, conversationId: string) => void
   deps?: VoiceControllerDeps
   listPeople?: () => Promise<VoicePerson[]>
 }) {
-  const [engine, setEngine] = useState<VoiceEngineId>('gpt-live')
   const [scenario, setScenario] = useState<VoiceScenarioId>('films')
   const [differe, setDiffere] = useState<DiffereOptions>(readDiffereOptions)
   const [people, setPeople] = useState<VoicePerson[] | null>(null)
@@ -84,23 +90,7 @@ export function VoicePanel({
 
   const status = state?.status ?? 'idle'
   const busy = status === 'connecting' || status === 'live' || status === 'closing'
-
-  useEffect(() => {
-    if (status !== 'live') return
-    const timer = window.setInterval(() => {
-      void controllerRef.current?.watchAgents().catch(() => undefined)
-    }, WATCH_MS)
-    return () => window.clearInterval(timer)
-  }, [status])
-
-  useEffect(() => {
-    if (!state || (state.status !== 'ended' && state.status !== 'error')) return
-    const run = voiceRunOf(state)
-    if (!run || savedRef.current === run.id) return
-    savedRef.current = run.id
-    setRuns(saveVoiceRun(run))
-    saveLastTranscript(state.lines)
-  }, [state])
+  const missingPerson = scenario === 'portrait' && !differe.person
 
   useEffect(() => {
     const list = transcriptRef.current
@@ -113,8 +103,20 @@ export function VoicePanel({
 
   if (!open) return null
 
+  function onStateChange(next: VoiceState) {
+    if (next.conversation) rememberVoiceConversation(next.conversation.conversationId)
+    if (next.status === 'ended' || next.status === 'error') {
+      const run = voiceRunOf(next)
+      if (run && savedRef.current !== run.id) {
+        savedRef.current = run.id
+        setRuns(saveVoiceRun(run))
+      }
+    }
+    setState(next)
+  }
+
   async function handleStart() {
-    const controller = createVoiceController({ engine, scenario, projectId, deps, onChange: setState, differe })
+    const controller = createVoiceController({ scenario, deps, onChange: onStateChange, differe })
     controllerRef.current = controller
     await controller.start()
   }
@@ -123,15 +125,15 @@ export function VoicePanel({
     await controllerRef.current?.stop()
   }
 
+  async function handleClose() {
+    if (busy) await handleStop()
+    onOpenChange(false)
+  }
+
   function changeDiffere(patch: Partial<DiffereOptions>) {
     const next = { ...differe, ...patch }
     setDiffere(next)
     saveDiffereOptions(next)
-  }
-
-  function chooseEngine(id: VoiceEngineId) {
-    setEngine(id)
-    if (id !== 'differe' && scenario === 'portrait') setScenario('films')
   }
 
   async function chooseScenario(id: VoiceScenarioId) {
@@ -147,25 +149,15 @@ export function VoicePanel({
     }
   }
 
-  const scenarios = (Object.keys(SCENARIO_LABELS) as VoiceScenarioId[]).filter((id) => id !== 'portrait' || engine === 'differe')
-  const missingPerson = scenario === 'portrait' && !differe.person
-
-  const statusLabel = status === 'live' && state?.phase
-    ? PHASE_LABELS[state.phase]
-    : state?.standby && status === 'live' ? 'En veille' : STATUS_LABELS[status]
-
-  async function handleClose() {
-    if (busy) await handleStop()
-    onOpenChange(false)
-  }
+  const conversation = state?.conversation ?? null
 
   return (
     <section className="voice-panel" role="dialog" aria-label="Conversation vocale">
       <header className="voice-top">
         <Icon name="mic" size={15} />
         <strong>Conversation vocale</strong>
-        <span className={`voice-status is-${status}${state?.standby && status === 'live' ? ' is-standby' : ''}${status === 'live' && state?.phase ? ` is-${state.phase}` : ''}`}>
-          {statusLabel}
+        <span className={`voice-status is-${status}${status === 'live' && state?.phase ? ` is-${state.phase}` : ''}`}>
+          {statusLabel(state)}
         </span>
         <button type="button" className="voice-close" aria-label="Fermer" onClick={() => void handleClose()}>
           <Icon name="close" size={14} />
@@ -173,43 +165,40 @@ export function VoicePanel({
       </header>
 
       <div className="voice-controls">
-        <div className="voice-engines" role="radiogroup" aria-label="Moteur vocal">
-          {(Object.keys(VOICE_ENGINE_LABELS) as VoiceEngineId[]).map((id) => (
-            <button
-              key={id}
-              type="button"
-              role="radio"
-              aria-checked={engine === id}
-              className={engine === id ? 'is-active' : ''}
-              disabled={busy}
-              onClick={() => chooseEngine(id)}
-            >
-              {VOICE_ENGINE_LABELS[id]}
-            </button>
-          ))}
-        </div>
         <select
           aria-label="Scénario"
           value={scenario}
           disabled={busy}
           onChange={(event) => void chooseScenario(event.target.value as VoiceScenarioId)}
         >
-          {scenarios.map((id) => (
+          {(Object.keys(SCENARIO_LABELS) as VoiceScenarioId[]).map((id) => (
             <option key={id} value={id}>{SCENARIO_LABELS[id]}</option>
           ))}
         </select>
-        {busy && engine === 'differe' && status === 'live' ? (
-          <>
-            {state?.phase === 'speaking' ? (
-              <button type="button" className="voice-secondary" onClick={() => controllerRef.current?.interrupt()}>
-                Couper la voix
-              </button>
-            ) : (
-              <button type="button" className="voice-secondary" disabled={state?.phase !== 'listening'} onClick={() => controllerRef.current?.flush()}>
-                Envoyer
-              </button>
-            )}
-          </>
+        {scenario === 'portrait' ? (
+          <select
+            className="voice-person"
+            aria-label="Personne"
+            value={differe.person ?? ''}
+            disabled={busy || people === null}
+            onChange={(event) => changeDiffere({ person: event.target.value })}
+          >
+            {people === null ? <option value="">Chargement des fiches…</option> : null}
+            {(people ?? []).map((person) => (
+              <option key={person.slug} value={person.slug}>{person.link ? `${person.name} · ${person.link}` : person.name}</option>
+            ))}
+          </select>
+        ) : null}
+        {status === 'live' ? (
+          state?.phase === 'speaking' ? (
+            <button type="button" className="voice-secondary" onClick={() => controllerRef.current?.interrupt()}>
+              Couper la voix
+            </button>
+          ) : (
+            <button type="button" className="voice-secondary" disabled={state?.phase !== 'listening'} onClick={() => controllerRef.current?.flush()}>
+              Envoyer
+            </button>
+          )
         ) : null}
         {busy ? (
           <button type="button" className="voice-primary is-stop" disabled={status === 'closing'} onClick={() => void handleStop()}>
@@ -222,118 +211,81 @@ export function VoicePanel({
         )}
       </div>
 
-      {engine === 'differe' ? (
-        <div className="voice-controls voice-differe" aria-label="Réglages du mode différé">
-          {scenario === 'portrait' ? (
-            <select
-              aria-label="Personne"
-              value={differe.person ?? ''}
-              disabled={busy || people === null}
-              onChange={(event) => changeDiffere({ person: event.target.value })}
-            >
-              {people === null ? <option value="">Chargement des fiches…</option> : null}
-              {(people ?? []).map((person) => (
-                <option key={person.slug} value={person.slug}>{person.link ? `${person.name} · ${person.link}` : person.name}</option>
-              ))}
-            </select>
-          ) : null}
-          <select
-            aria-label="Voix"
-            value={differe.voice}
+      <div className="voice-controls voice-settings" aria-label="Réglages de la voix">
+        <select
+          aria-label="Voix"
+          value={differe.voice}
+          disabled={busy}
+          onChange={(event) => changeDiffere({ voice: event.target.value as DiffereOptions['voice'] })}
+        >
+          {VOICES.map((voice) => <option key={voice.id} value={voice.id}>{voice.label}</option>)}
+        </select>
+        <select
+          aria-label="Fin de réplique"
+          value={differe.silenceMs === null ? 'mot' : String(differe.silenceMs)}
+          disabled={busy}
+          onChange={(event) => changeDiffere({ silenceMs: event.target.value === 'mot' ? null : Number(event.target.value) })}
+        >
+          {SILENCES.map((silence) => (
+            <option key={silence.label} value={silence.ms === null ? 'mot' : String(silence.ms)}>{silence.label}</option>
+          ))}
+        </select>
+        <label className="voice-codeword">
+          <span>Mot de fin</span>
+          <input
+            type="text"
+            value={differe.codeWord}
             disabled={busy}
-            onChange={(event) => changeDiffere({ voice: event.target.value as DiffereOptions['voice'] })}
-          >
-            {DIFFERE_VOICES.map((voice) => <option key={voice.id} value={voice.id}>{voice.label}</option>)}
-          </select>
-          <select
-            aria-label="Fin de réplique"
-            value={differe.silenceMs === null ? 'mot' : String(differe.silenceMs)}
-            disabled={busy}
-            onChange={(event) => changeDiffere({ silenceMs: event.target.value === 'mot' ? null : Number(event.target.value) })}
-          >
-            {SILENCES.map((silence) => (
-              <option key={silence.label} value={silence.ms === null ? 'mot' : String(silence.ms)}>{silence.label}</option>
-            ))}
-          </select>
-          <label className="voice-codeword">
-            <span>Mot de fin</span>
-            <input
-              type="text"
-              value={differe.codeWord}
-              disabled={busy}
-              placeholder="aucun"
-              onChange={(event) => changeDiffere({ codeWord: event.target.value })}
-            />
-          </label>
-        </div>
-      ) : null}
+            placeholder="aucun"
+            onChange={(event) => changeDiffere({ codeWord: event.target.value })}
+          />
+        </label>
+      </div>
 
       {peopleError && scenario === 'portrait' ? <p className="voice-error" role="alert">Fiches des proches : {peopleError}</p> : null}
       {state?.error ? <p className="voice-error" role="alert">{state.error}</p> : null}
-      {state?.record ? <p className={`voice-record is-${state.record.status}`} role="status">{state.record.detail}</p> : null}
 
       <div className="voice-body">
         <ol className="voice-transcript" ref={transcriptRef} aria-label="Transcription">
           {(state?.lines ?? []).length === 0 ? (
             <li className="voice-empty">
-              {status === 'live' ? 'Parlez, la transcription s’affiche ici.' : 'Choisissez un moteur et un scénario, puis « Parler ».'}
+              {status === 'live' ? 'Parlez, la transcription s’affiche ici.' : 'Choisissez un scénario, puis « Parler ».'}
             </li>
           ) : state!.lines.map((line, index) => (
             <li key={index} className={`voice-line is-${line.role}`}>
               <span>{line.role === 'user' ? 'Vous' : 'Voix'}</span>
-              <p>{line.text}</p>
+              <p>
+                {line.text}
+                {line.sent ? <span className="voice-sent" aria-label="Envoyé à l’agent"><Icon name="check" size={11} /> envoyé</span> : null}
+              </p>
             </li>
           ))}
         </ol>
 
-        {(state?.tasks.length ?? 0) > 0 ? (
-          <section className="voice-section" aria-label="Demandes à Jarvis">
-            <h3>Demandes à Jarvis</h3>
-            <ul>
-              {state!.tasks.map((task) => (
-                <li key={task.id} className={`voice-task is-${task.status}`}>
-                  <p className="voice-task-request">{task.request}</p>
-                  {task.status === 'thinking' ? (
-                    <p className="voice-task-answer is-thinking"><span className="jarvis-spinner" aria-hidden="true" />Jarvis réfléchit…</p>
-                  ) : (
-                    <p className="voice-task-answer">
-                      {task.answer}
-                      {task.answeredAt ? <span className="voice-figure"> · {milliseconds(task.answeredAt - task.startedAt)}</span> : null}
-                    </p>
-                  )}
-                  {task.actions.map((action) => <p key={action} className="voice-task-action">{action}</p>)}
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : null}
-
-        {(state?.agents.length ?? 0) > 0 ? (
-          <section className="voice-section" aria-label="Agents suivis">
-            <h3>Agents suivis</h3>
-            <ul>
-              {state!.agents.map((agent) => (
-                <li key={agent.conversationId} className={`voice-agent is-${agent.status}`}>
-                  <span className="voice-agent-dot" aria-hidden="true" />
-                  <strong>{agent.title}</strong>
-                  <span>{agent.status === 'running' ? agent.lastEvent ?? 'démarre…' : 'terminé'}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
+        {conversation ? (
+          <div className="voice-saved" role="status">
+            <p>
+              {status === 'ended' && state?.filing
+                ? 'Appel enregistré. L’agent range ce qu’il a appris dans la Maison, puis commit et push.'
+                : 'Appel enregistré comme une conversation du projet Maison.'}
+            </p>
+            {onOpenConversation ? (
+              <button type="button" className="voice-secondary" onClick={() => onOpenConversation(conversation.projectId, conversation.conversationId)}>
+                Ouvrir la conversation
+              </button>
+            ) : null}
+          </div>
         ) : null}
 
         {runs.length > 0 ? (
-          <section className="voice-section" aria-label="Comparatif des sessions">
-            <h3>Comparatif des sessions</h3>
+          <section className="voice-section" aria-label="Historique des appels">
+            <h3>Historique des appels</h3>
             <table className="voice-runs">
               <thead>
                 <tr>
-                  <th>Moteur</th>
                   <th>Scénario</th>
                   <th>Durée</th>
-                  <th>Connexion</th>
-                  <th>Demandes</th>
+                  <th>Répliques</th>
                   <th>Réponse médiane</th>
                   <th>Coût voix</th>
                 </tr>
@@ -341,10 +293,8 @@ export function VoicePanel({
               <tbody>
                 {runs.map((run) => (
                   <tr key={run.id}>
-                    <td>{VOICE_ENGINE_LABELS[run.engine]}</td>
                     <td>{SCENARIO_LABELS[run.scenario]}</td>
                     <td className="voice-figure">{duration(run.durationS)}</td>
-                    <td className="voice-figure">{milliseconds(run.connectMs)}</td>
                     <td className="voice-figure">{run.delegations}</td>
                     <td className="voice-figure">{milliseconds(run.medianAnswerMs)}</td>
                     <td className="voice-figure">{run.costUsd === null ? '—' : dollars(run.costUsd)}</td>

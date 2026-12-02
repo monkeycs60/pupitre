@@ -21,21 +21,19 @@ function scenarioOptions() {
   return [...(screen.getByLabelText('Scénario') as HTMLSelectElement).options].map((option) => option.value)
 }
 
-test('le portrait n’existe qu’en mode Différé et choisit d’emblée le proche le plus documenté', async () => {
+test('le portrait choisit d’emblée le proche le plus documenté, sans recharger la liste', async () => {
   let calls = 0
   render(createElement(VoicePanel, {
     open: true,
     onOpenChange: () => undefined,
-    projectId: null,
     listPeople: async () => {
       calls += 1
       return people
     },
   }))
-  expect(scenarioOptions()).toEqual(['films', 'orchestration'])
-
-  fireEvent.click(screen.getByRole('radio', { name: 'Différé' }))
   expect(scenarioOptions()).toEqual(['films', 'orchestration', 'portrait'])
+  expect(screen.queryByRole('radio')).toBeNull()
+
   await act(async () => {
     fireEvent.change(screen.getByLabelText('Scénario'), { target: { value: 'portrait' } })
   })
@@ -49,8 +47,23 @@ test('le portrait n’existe qu’en mode Différé et choisit d’emblée le pr
   expect((screen.getByRole('button', { name: 'Parler' }) as HTMLButtonElement).disabled).toBe(false)
   expect(JSON.parse(localStorage.getItem('pupitre.voice.differe') ?? '{}').person).toBe('solenn-toupin')
 
-  fireEvent.click(screen.getByRole('radio', { name: 'GPT-Live-1.1' }))
-  expect((screen.getByLabelText('Scénario') as HTMLSelectElement).value).toBe('films')
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText('Scénario'), { target: { value: 'films' } })
+  })
   expect(screen.queryByLabelText('Personne')).toBeNull()
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText('Scénario'), { target: { value: 'portrait' } })
+  })
   expect(calls).toBe(1)
+})
+
+test('l’historique ne garde que les appels en différé', () => {
+  localStorage.setItem('pupitre.voice.runs', JSON.stringify([
+    { id: '1', engine: 'gpt-live', scenario: 'films', startedAt: '', durationS: 60, connectMs: 100, delegations: 3, medianAnswerMs: 2000, costUsd: 0.3 },
+    { id: '2', engine: 'differe', scenario: 'portrait', startedAt: '', durationS: 222, connectMs: 100, delegations: 5, medianAnswerMs: 5800, costUsd: 0 },
+  ]))
+  render(createElement(VoicePanel, { open: true, onOpenChange: () => undefined }))
+
+  const rows = screen.getAllByRole('row').slice(1).map((row) => row.textContent)
+  expect(rows).toEqual(['Portrait d’un proche3 min 4255.8 s0 $'])
 })

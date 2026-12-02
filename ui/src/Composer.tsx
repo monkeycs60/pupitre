@@ -889,7 +889,7 @@ export function Composer({
               type="button"
               className="composer-icon-button"
               onClick={() => window.dispatchEvent(new CustomEvent('pupitre:open-voice'))}
-              title="Conversation vocale avec Jarvis"
+              title="Conversation vocale avec l’agent de la Maison"
               aria-label="Conversation vocale"
             >
               <Icon name="mic" size={15} />
