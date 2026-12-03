@@ -992,6 +992,15 @@ export type AppEvent =
       model: string
       label?: string
     }
+  | { type: 'side-question'; questionId: string; question: string; answer: string; createdAt: string }
+  | {
+      type: 'fork-ref'
+      role: 'source' | 'copy'
+      conversationId: string
+      label: string
+      branch: string | null
+      createdAt: string
+    }
   | {
       type: 'debrief-ref'
       debriefId: string

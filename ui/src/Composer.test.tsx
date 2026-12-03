@@ -236,10 +236,9 @@ test('un fichier déposé laisse le message intact quand le réglage est décoch
 })
 
 async function withSideQuestions(
-  respond: (body: { question: string; history: unknown[] }) => Response | Promise<Response>,
+  respond: (body: unknown) => Response | Promise<Response>,
   run: () => Promise<void>,
 ) {
-  const { dismissSideQuestions } = await import('./sideQuestions')
   const defaultFetch = globalThis.fetch
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => (
     String(input).includes('/api/conversations/conversation-1/side-question')
@@ -249,7 +248,6 @@ async function withSideQuestions(
   try {
     await run()
   } finally {
-    dismissSideQuestions('conversation-1')
     globalThis.fetch = defaultFetch
   }
 }
@@ -259,54 +257,64 @@ function ClaudeHarness({ initial, isRunning = true }: { initial: string; isRunni
   return createElement(Composer, { ...composerProps(isRunning), provider: 'claude', message, onMessageChange: setMessage })
 }
 
-test('/btw pendant un tour affiche la réponse à part, enchaîne avec l’historique et se ferme avec Échap', async () => {
+test('/btw part pendant un tour sans envoyer de message, et vide le champ', async () => {
   const { fireEvent, waitFor } = await import('@testing-library/react')
-  const bodies: unknown[] = []
+  const bodies: Array<{ questionId: string; question: string }> = []
   await withSideQuestions((body) => {
-    bodies.push(body)
-    return Response.json({ answer: `Réponse ${bodies.length}` })
+    bodies.push(body as { questionId: string; question: string })
+    return Response.json({ answer: 'Réponse' })
   }, async () => {
     render(createElement(ClaudeHarness, { initial: '/btw quel port ?' }))
     fireEvent.click(screen.getByRole('button', { name: /Demander/ }))
-
-    expect((await screen.findByText('Réponse 1')).textContent).toBe('Réponse 1')
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(bodies[0]).toEqual({ questionId: expect.any(String), question: 'quel port ?' })
     expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('')
-
-    const followUp = screen.getByLabelText('Autre question à part')
-    fireEvent.change(followUp, { target: { value: 'et l’autre ?' } })
-    fireEvent.keyDown(followUp, { key: 'Enter' })
-    await screen.findByText('Réponse 2')
-    expect(bodies).toEqual([
-      { question: 'quel port ?', history: [] },
-      { question: 'et l’autre ?', history: [{ question: 'quel port ?', response: 'Réponse 1' }] },
-    ])
-
-    fireEvent.keyDown(screen.getByLabelText('Message'), { key: 'Escape' })
-    await waitFor(() => expect(document.querySelector('.side-question')).toBeNull())
   })
 })
 
-test('une question à part fermée avant sa réponse ne rouvre pas le panneau', async () => {
-  const { act, fireEvent } = await import('@testing-library/react')
-  let answer: (response: Response) => void = () => {}
-  await withSideQuestions(() => new Promise((resolve) => { answer = resolve }), async () => {
-    render(createElement(ClaudeHarness, { initial: '/btw quel port ?' }))
-    fireEvent.click(screen.getByRole('button', { name: /Demander/ }))
-    await screen.findByText('Claude répond…')
-    fireEvent.click(screen.getByRole('button', { name: 'Fermer la question à part' }))
-    await act(async () => { answer(Response.json({ answer: 'trop tard' })) })
-    expect(document.querySelector('.side-question')).toBeNull()
-  })
+test('/fork envoie la consigne seule à la copie et vide le champ', async () => {
+  const { fireEvent, waitFor } = await import('@testing-library/react')
+  const calls: Array<{ url: string; body: unknown }> = []
+  const defaultFetch = globalThis.fetch
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST' && String(input).includes('/api/conversations/')) {
+      calls.push({ url: String(input), body: JSON.parse(String(init.body)) })
+      return Response.json({ conversation: { id: 'copie' } }, { status: 201 })
+    }
+    return Response.json([])
+  }) as typeof fetch
+  try {
+    render(createElement(ClaudeHarness, { initial: '/fork ajoute les tests' }))
+    fireEvent.click(screen.getByRole('button', { name: /Copier/ }))
+    await waitFor(() => expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe(''))
+    expect(calls.map((call) => call.url.replace(/^.*\/api/, '/api'))).toEqual(['/api/conversations/conversation-1/fork'])
+    expect(calls[0]!.body).toEqual({ message: 'ajoute les tests', images: [], attachments: [] })
+  } finally {
+    globalThis.fetch = defaultFetch
+  }
 })
 
-test('/btw affiche l’échec dans le panneau', async () => {
+test('/fork garde la consigne et montre l’erreur quand la copie est impossible', async () => {
   const { fireEvent } = await import('@testing-library/react')
-  await withSideQuestions(() => Response.json({ error: 'process Claude arrêté' }, { status: 502 }), async () => {
-    render(createElement(ClaudeHarness, { initial: '/btw quel port ?', isRunning: false }))
-    fireEvent.click(screen.getByRole('button', { name: /Demander/ }))
-    const panel = document.querySelector('.side-question')
-    expect((await screen.findByText(/process Claude arrêté/)).closest('.side-question')).toBe(panel)
-  })
+  const defaultFetch = globalThis.fetch
+  globalThis.fetch = (async (input: RequestInfo | URL) => String(input).includes('/fork')
+    ? Response.json({ error: 'copie du dossier impossible : disque plein' }, { status: 409 })
+    : Response.json([])) as typeof fetch
+  try {
+    render(createElement(ClaudeHarness, { initial: '/fork ajoute les tests', isRunning: false }))
+    fireEvent.click(screen.getByRole('button', { name: /Copier/ }))
+    expect((await screen.findByRole('alert')).textContent).toContain('disque plein')
+    expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('/fork ajoute les tests')
+  } finally {
+    globalThis.fetch = defaultFetch
+  }
+})
+
+test('/fork sans consigne demande d’en écrire une', async () => {
+  const { fireEvent } = await import('@testing-library/react')
+  render(createElement(ClaudeHarness, { initial: '/fork', isRunning: false }))
+  fireEvent.click(screen.getByRole('button', { name: /Copier/ }))
+  expect((await screen.findByRole('alert')).textContent).toContain('Ajoute ta consigne après /fork')
 })
 
 test('/btw refuse une conversation qui n’est pas Claude, sans envoyer le message', async () => {
@@ -327,7 +335,7 @@ test('/btw refuse une conversation qui n’est pas Claude, sans envoyer le messa
   }
 })
 
-test('/ propose btw dans une conversation Claude seulement et l’insère sans l’exécuter', async () => {
+test('/ propose btw et fork dans une conversation Claude seulement et l’insère sans l’exécuter', async () => {
   const { fireEvent } = await import('@testing-library/react')
   const actions: string[] = []
   function Harness({ provider }: { provider: 'claude' | 'codex' }) {
@@ -339,15 +347,19 @@ test('/ propose btw dans une conversation Claude seulement et l’insère sans l
   }
   const view = render(createElement(Harness, { provider: 'claude' }))
   const area = screen.getByLabelText('Message') as HTMLTextAreaElement
-  fireEvent.change(area, { target: { value: '/btw', selectionStart: 4, selectionEnd: 4 } })
-  expect((await screen.findByRole('option')).textContent).toContain('/btw')
-  fireEvent.keyDown(area, { key: 'Enter' })
-  expect(area.value).toBe('/btw ')
+  for (const command of ['/btw', '/fork']) {
+    fireEvent.change(area, { target: { value: command, selectionStart: command.length, selectionEnd: command.length } })
+    expect((await screen.findByRole('option')).textContent).toContain(command)
+    fireEvent.keyDown(area, { key: 'Enter' })
+    expect(area.value).toBe(`${command} `)
+  }
   expect(actions).toEqual([])
   view.unmount()
 
   render(createElement(Harness, { provider: 'codex' }))
   const codexArea = screen.getByLabelText('Message') as HTMLTextAreaElement
-  fireEvent.change(codexArea, { target: { value: '/btw', selectionStart: 4, selectionEnd: 4 } })
-  expect(screen.queryByRole('option')).toBeNull()
+  for (const command of ['/btw', '/fork']) {
+    fireEvent.change(codexArea, { target: { value: command, selectionStart: command.length, selectionEnd: command.length } })
+    expect(screen.queryByRole('option')).toBeNull()
+  }
 })

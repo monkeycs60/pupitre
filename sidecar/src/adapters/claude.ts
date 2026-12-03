@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createClaudeLineParser } from "./claude-parser";
-import { claudeSessions, persistenceEnabled, type AttachRequest } from "./claude-session";
+import { claudeSessions, persistenceEnabled, resumeArgs, type AttachRequest } from "./claude-session";
 import { spawnJsonl } from "./spawn-jsonl";
 import type { TurnOptions, EmitFn, RemoteControlHooks, RemoteControlState, SideExchange } from "./types";
 import { claudeMcpConfigArg } from "../pupitre";
@@ -47,6 +47,7 @@ export function runClaudeTurn(opts: TurnOptions, emit: EmitFn): Promise<void> {
       args,
       cwd: opts.cwd,
       cliSessionId: opts.cliSessionId,
+      ...(opts.forkFrom ? { forkFrom: opts.forkFrom } : {}),
       line: line(opts.prompt, opts.images),
       steerLine: line,
       emit,
@@ -60,7 +61,7 @@ export function runClaudeTurn(opts: TurnOptions, emit: EmitFn): Promise<void> {
     });
   }
 
-  if (opts.cliSessionId) args.push("-r", opts.cliSessionId);
+  args.push(...resumeArgs(opts));
 
   return spawnJsonl({
     bin,

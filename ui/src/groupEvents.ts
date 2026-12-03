@@ -53,6 +53,22 @@ export interface HtmlDocumentBlock {
   expiresAt: string | null
 }
 
+export interface SideQuestionBlock {
+  kind: 'side-question'
+  id: string
+  question: string
+  answer: string
+}
+
+export interface ForkBlock {
+  kind: 'fork'
+  id: string
+  role: 'source' | 'copy'
+  conversationId: string
+  label: string
+  branch: string | null
+}
+
 export type CodeExcerptBlock = Omit<Extract<AppEvent, { type: 'code-excerpt' }>, 'type'> & { kind: 'code-excerpt'; id: string }
 
 export type StreamBlock =
@@ -63,6 +79,8 @@ export type StreamBlock =
   | TestInventoryBlock
   | HtmlDocumentBlock
   | CodeExcerptBlock
+  | SideQuestionBlock
+  | ForkBlock
 
 function lineCount(text: string): number {
   return text.length === 0 ? 0 : text.split('\n').length
@@ -219,6 +237,7 @@ export function groupEvents(
   let turnFooter: Extract<EventBlock, { kind: 'turn-footer' }> | null = null
   let turnFooterId: string | null = null
   let turnFiles = new Map<string, { added: number; removed: number }>()
+  let asides: Array<SideQuestionBlock | ForkBlock> = []
   let turnPrompt: Extract<EventBlock, { kind: 'turn-footer' }>['prompt'] | null = null
 
   function ensureTurnFooter() {
@@ -233,6 +252,8 @@ export function groupEvents(
   function flushTurnFooter() {
     if (turnFooter !== null) blocks.push(turnFooter)
     turnFooter = null
+    blocks.push(...asides)
+    asides = []
   }
 
   events.forEach((event, index) => {
@@ -372,6 +393,19 @@ export function groupEvents(
         })
         break
       }
+      case 'side-question':
+        asides.push({ kind: 'side-question', id: `side-question-${eventKey}`, question: event.question, answer: event.answer })
+        break
+      case 'fork-ref':
+        asides.push({
+          kind: 'fork',
+          id: `fork-${eventKey}`,
+          role: event.role,
+          conversationId: event.conversationId,
+          label: event.label,
+          branch: event.branch,
+        })
+        break
       case 'debrief-ref':
         assistant = null
         blocks.push({

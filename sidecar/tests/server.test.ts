@@ -2727,36 +2727,157 @@ test("voix : onze secondes sans texte n’interrompent pas le flux ni sa répons
   expect(result.at(-1)).toEqual({ type: "done", error: "outil annulé", cancelled: false });
 }, 15_000);
 
-test("/btw répond sans écrire dans la conversation et refuse celles qui n'ont pas de session Claude", async () => {
-  if (!current) throw new Error("serveur de test non démarré");
+async function withFakeClaude(run: () => Promise<void>): Promise<void> {
   const bin = process.env.PUPITRE_CLAUDE_BIN;
   process.env.PUPITRE_CLAUDE_BIN = join(import.meta.dir, "fake-bins/fake-claude-btw");
   try {
-    const project = await createProject(tmpdir());
-    const created = await postJson("/api/conversations", {
-      projectId: project.id, provider: "claude", model: "haiku", message: "salut",
-    });
-    const { id } = await created.json() as { id: string };
-    const events = async () => await (await fetch(`${current!.baseUrl}/api/conversations/${id}/events`)).json() as StoredEvent[];
-    const limite = performance.now() + 3_000;
-    while (!(await events()).some((event) => event.type === "status" && event.state === "done") && performance.now() < limite) {
-      await Bun.sleep(20);
-    }
-    const before = await events();
-
-    const answered = await postJson(`/api/conversations/${id}/side-question`, { question: "et ça ?", history: [] });
-    expect(answered.status).toBe(200);
-    expect(await answered.json()).toEqual({ answer: "réponse à part" });
-    expect(await events()).toEqual(before);
-
-    expect((await postJson(`/api/conversations/${id}/side-question`, { question: "  " })).status).toBe(400);
-    expect((await postJson(`/api/conversations/${id}/side-question`, { question: "q", history: [{ question: 1 }] })).status).toBe(400);
-    expect((await postJson("/api/conversations/inconnue/side-question", { question: "q" })).status).toBe(404);
+    await run();
   } finally {
+    claudeSessions.shutdown();
     if (bin === undefined) delete process.env.PUPITRE_CLAUDE_BIN;
     else process.env.PUPITRE_CLAUDE_BIN = bin;
   }
-});
+}
+
+async function startedClaudeConversation(path: string): Promise<string> {
+  const project = await createProject(path);
+  const created = await postJson("/api/conversations", {
+    projectId: project.id, provider: "claude", model: "haiku", message: "salut",
+  });
+  const { id } = await created.json() as { id: string };
+  await waitForPersistedEvent(id, (event) => event.type === "status" && event.state === "done");
+  await waitForRunnerIdle(id);
+  return id;
+}
+
+async function eventsOf(id: string): Promise<StoredEvent[]> {
+  return await (await fetch(`${current!.baseUrl}/api/conversations/${id}/events`)).json() as StoredEvent[];
+}
+
+test("/btw garde la question et la réponse dans le fil, et refuse les conversations sans session Claude", () => withFakeClaude(async () => {
+  const id = await startedClaudeConversation(tmpdir());
+  const before = await eventsOf(id);
+  const controls = join(mkdtempSync(join(tmpdir(), "pupitre-btw-")), "controls");
+  process.env.FAKE_BTW_CONTROLS = controls;
+  claudeSessions.shutdown();
+  try {
+    for (let index = 1; index <= 7; index += 1) {
+      const answered = await postJson(`/api/conversations/${id}/side-question`, { questionId: `q${index}`, question: `question ${index}` });
+      expect(answered.status).toBe(200);
+      expect(await answered.json()).toEqual({ answer: "réponse à part" });
+    }
+  } finally {
+    delete process.env.FAKE_BTW_CONTROLS;
+  }
+
+  const after = await eventsOf(id);
+  expect(after.slice(0, before.length)).toEqual(before);
+  expect(after.slice(before.length).map(({ type, questionId, question, answer }: any) => ({ type, questionId, question, answer }))).toEqual(
+    Array.from({ length: 7 }, (_, index) => ({
+      type: "side-question", questionId: `q${index + 1}`, question: `question ${index + 1}`, answer: "réponse à part",
+    })),
+  );
+  const last = JSON.parse(readFileSync(controls, "utf8").trim().split("\n").at(-1)!) as { request: { history: unknown } };
+  expect(last.request.history).toEqual([2, 3, 4, 5, 6].map((index) => ({ question: `question ${index}`, response: "réponse à part" })));
+
+  expect((await postJson(`/api/conversations/${id}/side-question`, { questionId: "q", question: "  " })).status).toBe(400);
+  expect((await postJson(`/api/conversations/${id}/side-question`, { question: "q" })).status).toBe(400);
+  expect((await postJson("/api/conversations/inconnue/side-question", { questionId: "q", question: "q" })).status).toBe(404);
+}));
+
+test("une réponse /btw en échec ne laisse rien dans le fil", () => withFakeClaude(async () => {
+  const id = await startedClaudeConversation(tmpdir());
+  const before = await eventsOf(id);
+  process.env.FAKE_BTW_ERROR = "1";
+  claudeSessions.shutdown();
+  try {
+    expect((await postJson(`/api/conversations/${id}/side-question`, { questionId: "q", question: "q" })).status).toBe(502);
+  } finally {
+    delete process.env.FAKE_BTW_ERROR;
+  }
+  expect(await eventsOf(id)).toEqual(before);
+}));
+
+test("/fork lance une copie dans son propre worktree et laisse l'original tel quel", () => withFakeClaude(async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pupitre-fork-"));
+  const argsFile = join(dir, "args");
+  const repo = join(dir, "repo");
+  mkdirSync(repo);
+  runGit(repo, "init", "-q", "-b", "main");
+  runGit(repo, "config", "user.email", "git@example.test");
+  runGit(repo, "config", "user.name", "Git Fixture");
+  writeFileSync(join(repo, "README.md"), "base\n");
+  runGit(repo, "add", ".");
+  runGit(repo, "commit", "-qm", "socle");
+  writeFileSync(join(repo, "README.md"), "en cours\n");
+  const id = await startedClaudeConversation(repo);
+  const before = await eventsOf(id);
+
+  process.env.FAKE_PERSISTENT_ARGS = argsFile;
+  const messagesFile = join(dir, "messages");
+  process.env.FAKE_BTW_MESSAGES = messagesFile;
+  const copyPath = () => current!.deps.conversations.get(copyId)!.worktree_path!;
+  let copyId = "";
+  try {
+    const forked = await postJson(`/api/conversations/${id}/fork`, { message: "ajoute les tests" });
+    expect(forked.status).toBe(201);
+    const { conversation } = await forked.json() as { conversation: { id: string; title: string; worktree_path: string; worktree_paths: string[]; created_on_branch: string; continued_from: string | null } };
+    copyId = conversation.id;
+    expect(conversation).toMatchObject({ title: "ajoute les tests", created_on_branch: "main-fork", continued_from: null });
+    expect(conversation.worktree_path).not.toBe(repo);
+    expect(conversation.worktree_paths).toEqual([conversation.worktree_path]);
+    expect(readFileSync(join(conversation.worktree_path, "README.md"), "utf8")).toBe("en cours\n");
+    await waitForPersistedEvent(copyId, (event) => event.type === "status" && event.state === "done");
+    await waitForRunnerIdle(copyId);
+    expect((await postJson(`/api/conversations/${copyId}/messages`, { message: "suite" })).ok).toBe(true);
+    await waitForRunnerIdle(copyId);
+  } finally {
+    delete process.env.FAKE_PERSISTENT_ARGS;
+    delete process.env.FAKE_BTW_MESSAGES;
+  }
+  const [first, second] = readFileSync(messagesFile, "utf8").trim().split("\n")
+    .map((line) => (JSON.parse(line) as { message: { content: Array<{ text: string }> } }).message.content[0]!.text);
+  expect(first).toStartWith("ajoute les tests");
+  expect(first).toContain(`Tu es une copie de la conversation « Nouvelle tâche » (${id})`);
+  expect(first).toContain(`\`${copyPath()}\`, branche \`main-fork\`, copie de \`${repo}\`. Les modifications non commitées de l’original y ont été reprises`);
+  expect(second).toStartWith("suite");
+  expect(second).not.toContain("Tu es une copie");
+
+  const args = readFileSync(argsFile, "utf8").split("\n");
+  expect(args.slice(args.indexOf("-r"), args.indexOf("-r") + 3)).toEqual(["-r", "S-btw", "--fork-session"]);
+
+  const added = (await eventsOf(id)).slice(before.length);
+  expect(added).toHaveLength(1);
+  expect(added[0]).toMatchObject({ type: "fork-ref", role: "copy", conversationId: copyId, label: "ajoute les tests", branch: "main-fork" });
+  const copyEvents = await eventsOf(copyId);
+  expect(copyEvents[0]).toMatchObject({ type: "fork-ref", role: "source", conversationId: id, branch: "main-fork" });
+  expect(copyEvents.find((event) => event.type === "user-message")).toMatchObject({ text: "ajoute les tests" });
+  expect(current!.deps.conversations.get(copyId)).toMatchObject({ cli_session_id: "S-btw", fork_session_id: "S-btw", fork_preamble: null });
+  expect(current!.deps.conversations.get(id)).toMatchObject({ worktree_path: null, fork_session_id: null });
+}));
+
+test("/fork hors dépôt Git travaille dans le même dossier", () => withFakeClaude(async () => {
+  const folder = mkdtempSync(join(tmpdir(), "pupitre-fork-plain-"));
+  const id = await startedClaudeConversation(folder);
+  const forked = await postJson(`/api/conversations/${id}/fork`, { message: "continue ici" });
+  expect(forked.status).toBe(201);
+  const { conversation } = await forked.json() as { conversation: { id: string; worktree_path: string | null } };
+  expect(conversation.worktree_path).toBeNull();
+  expect(current!.deps.conversations.get(conversation.id)!.fork_session_id).toBe("S-btw");
+  await waitForRunnerIdle(conversation.id);
+}));
+
+test("/fork refuse une consigne vide, une conversation inconnue, neuve ou d'un autre agent", () => withFakeClaude(async () => {
+  const id = await startedClaudeConversation(mkdtempSync(join(tmpdir(), "pupitre-fork-refus-")));
+  expect((await postJson(`/api/conversations/${id}/fork`, { message: "  " })).status).toBe(400);
+  expect((await postJson("/api/conversations/inconnue/fork", { message: "x" })).status).toBe(404);
+  const source = current!.deps.conversations.get(id)!;
+  const neuve = current!.deps.conversations.create({ projectId: source.project_id, provider: "claude", model: "haiku", firstMessage: "neuve" });
+  expect((await postJson(`/api/conversations/${neuve.id}/fork`, { message: "x" })).status).toBe(400);
+  const codex = current!.deps.conversations.create({ projectId: source.project_id, provider: "codex", model: "gpt-5.6-luna", firstMessage: "codex" });
+  current!.deps.conversations.setCliSessionId(codex.id, "S-codex");
+  expect((await postJson(`/api/conversations/${codex.id}/fork`, { message: "x" })).status).toBe(400);
+}));
 
 test("le chemin des fichiers déposés est un réglage booléen", async () => {
   const saved = await putJson("/api/settings", { droppedFilePaths: true });

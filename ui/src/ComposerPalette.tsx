@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { listConversationReferences, listSkills } from './api'
 import type { ConversationReference, Provider, SkillProvenance, SkillSummary } from './types'
 import { COMPOSER_DIRECTIVES } from './composerDirectives'
+import type { SlashDirective } from './slashDirective'
 
 /**
  * Popover unique du composer, trois déclencheurs : `$` liste les skills,
@@ -23,7 +24,7 @@ export interface ComposerPaletteTrigger {
 
 export type ComposerAction = 'summary' | 'test' | 'switch-model' | 'handoff'
 
-export type ComposerSlashItem = ComposerAction | 'btw'
+export type ComposerSlashItem = ComposerAction | SlashDirective['kind']
 
 export interface ComposerActionItem {
   id: ComposerSlashItem
@@ -47,7 +48,8 @@ export const COMPOSER_ACTIONS: ComposerActionItem[] = [
   { id: 'switch-model', label: 'Changer de modèle', detail: 'Provider, modèle ou effort de la conversation' },
   { id: 'handoff', label: 'Continuer ailleurs', detail: 'Id et consigne dans une nouvelle conversation' },
   { id: 'test', label: 'Tester', detail: 'Proposer des vérifications ciblées' },
-  { id: 'btw', label: 'btw', detail: 'By the way : une question à part, sans interrompre l’agent ni entrer dans le fil' },
+  { id: 'btw', label: 'btw', detail: 'By the way : une question à part, que l’agent ne garde pas en mémoire' },
+  { id: 'fork', label: 'fork', detail: 'Lancer une copie qui a toute la mémoire, dans son propre worktree' },
 ]
 
 const PROVENANCE_LABELS: Record<SkillProvenance, string> = {
@@ -171,7 +173,7 @@ export function useComposerPaletteItems(
   )
   const actionItems = useMemo(
     () => trigger?.mode === 'actions' && hasConversation
-      ? COMPOSER_ACTIONS.filter((action) => (action.id !== 'btw' || provider === 'claude')
+      ? COMPOSER_ACTIONS.filter((action) => ((action.id !== 'btw' && action.id !== 'fork') || provider === 'claude')
         && matches(trigger.query, action.label, action.detail))
       : [],
     [trigger?.mode, trigger?.query, hasConversation, provider],

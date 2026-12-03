@@ -1134,11 +1134,11 @@ export function createConversation(
   return fetchJson('/api/conversations', jsonPost(input))
 }
 
-export function createSidequest(
+export function forkConversation(
   sourceConversationId: string,
-  input: { instruction: string; model?: string },
+  input: SendMessageInput,
 ): Promise<{ conversation: Conversation }> {
-  return fetchJson(`/api/conversations/${routeId(sourceConversationId)}/sidequests`, jsonPost(input))
+  return fetchJson(`/api/conversations/${routeId(sourceConversationId)}/fork`, jsonPost(input))
 }
 
 export function continueInNewConversation(
@@ -1232,7 +1232,7 @@ export function cancelConversation(conversationId: string): Promise<void> {
 
 export function askConversationSideQuestion(
   id: string,
-  input: { question: string; history: Array<{ question: string; response: string }> },
+  input: { questionId: string; question: string },
 ): Promise<{ answer: string }> {
   return fetchJson(`/api/conversations/${routeId(id)}/side-question`, jsonPost(input))
 }

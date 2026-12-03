@@ -15,7 +15,7 @@ import {
   cancelConversation,
   createConversation,
   continueInNewConversation,
-  createSidequest,
+  forkConversation,
   getSettings,
   importMediaPath,
   sendMessage,
@@ -38,11 +38,10 @@ import { LaunchConfirmModal } from './LaunchConfirmModal'
 import { mediaUrl } from './transport'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
-import { parseSidequestDirective } from './sidequestDirective'
 import { parseContinueDirective } from './continueDirective'
 import { insertPaths } from './droppedPaths'
-import { askSideQuestion, dismissSideQuestions, parseBtwDirective, useSideQuestions } from './sideQuestions'
-import { SideQuestionPanel } from './SideQuestionPanel'
+import { askSideQuestion } from './sideQuestions'
+import { parseSlashDirective } from './slashDirective'
 
 interface ComposerProps {
   /** Mode tâche d'une nouvelle conversation : le même formulaire alimente la
@@ -297,8 +296,7 @@ export function Composer({
   messageRef.current = message
   const canSteer = conversationId !== null && isRunning && providerCanSteer(provider)
   const continuesElsewhere = parseContinueDirective(message) !== null
-  const sideQuestion = isTodoMode ? null : parseBtwDirective(message)
-  const hasSideQuestions = useSideQuestions(conversationId).length > 0
+  const slash = isTodoMode ? null : parseSlashDirective(message)
   const canSubmit =
     (message.trim().length > 0 || attachments.length > 0) &&
     pendingUploads === 0 &&
@@ -391,8 +389,8 @@ export function Composer({
 
   function handlePaletteAction(action: ComposerSlashItem) {
     if (trigger === null) return
-    if (action === 'btw') {
-      insertMention('/btw ')
+    if (action === 'btw' || action === 'fork') {
+      insertMention(`/${action} `)
       return
     }
     const cursor = textareaRef.current?.selectionStart ?? message.length
@@ -548,20 +546,42 @@ export function Composer({
     })).finally(() => { settled = true })
   }
 
+  async function launchFork(sourceId: string, instruction: string) {
+    track('composer.fork')
+    setIsSubmitting(true)
+    setToast(null)
+    const attachmentInputs = attachments.map((item) => item.attachment)
+    try {
+      await forkConversation(sourceId, {
+        message: instruction,
+        images: attachmentInputs.filter(isImageAttachment).map((attachment) => attachment.name),
+        attachments: attachmentInputs,
+      })
+      onMessageChange('')
+      setAttachments([])
+    } catch (error: unknown) {
+      setToast(errorMessage(error))
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
   async function handleSubmit(event?: FormEvent<HTMLFormElement>, launchConfirmed = false) {
     event?.preventDefault()
     const trimmedMessage = message.trim()
     if ((!trimmedMessage && attachments.length === 0) || !canSubmit) return
-    if (sideQuestion !== null) {
+    if (slash !== null) {
       if (conversationId === null || provider !== 'claude') {
-        setToast('/btw demande une conversation Claude déjà commencée.')
-      } else if (sideQuestion.question === '') {
-        setToast('Ajoute ta question après /btw.')
-      } else {
+        setToast(`/${slash.kind} demande une conversation Claude déjà commencée.`)
+      } else if (slash.text === '') {
+        setToast(slash.kind === 'btw' ? 'Ajoute ta question après /btw.' : 'Ajoute ta consigne après /fork.')
+      } else if (slash.kind === 'btw') {
         track('composer.btw')
         setToast(null)
         onMessageChange('')
-        void askSideQuestion(conversationId, sideQuestion.question)
+        void askSideQuestion(conversationId, slash.text)
+      } else {
+        await launchFork(conversationId, slash.text)
       }
       return
     }
@@ -618,14 +638,6 @@ export function Composer({
           setQueuedContinueFor(delivery === 'queued' ? conversationId : null)
           onMessageChange('')
           setAttachments([])
-          return
-        }
-        const sidequest = parseSidequestDirective(trimmedMessage)
-        if (sidequest) {
-          const created = await createSidequest(conversationId, sidequest)
-          onMessageChange('')
-          setAttachments([])
-          onConversationCreated(created.conversation)
           return
         }
         await watchSidecar(sendMessage(conversationId, {
@@ -687,11 +699,6 @@ export function Composer({
         else handlePaletteAction(paletteItems.actions[index]!.id)
         return
       }
-    }
-    if (event.key === 'Escape' && hasSideQuestions && conversationId !== null) {
-      event.preventDefault()
-      dismissSideQuestions(conversationId)
-      return
     }
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) {
       return
@@ -763,8 +770,6 @@ export function Composer({
           </button>
         </div>
       ) : null}
-
-      {conversationId !== null ? <SideQuestionPanel key={conversationId} conversationId={conversationId} /> : null}
 
       <form
         className={`composer${isDragActive ? ' is-drag-active' : ''}${isTodoMode ? ' is-todo' : ''}`}
@@ -967,7 +972,7 @@ export function Composer({
             <button type="submit" className={`send-button${isRunning ? ' is-running' : ''}${isTodoMode ? ' is-todo' : ''}`} disabled={!canSubmit}>
               {isSubmitting
                 ? isTodoMode ? (editingTodoId ? 'Enregistrement…' : 'Ajout…') : isNewConversation ? 'Création…' : 'Envoi…'
-                : isTodoMode ? (editingTodoId ? 'Enregistrer' : 'Empiler') : sideQuestion !== null ? 'Demander' : canSteer ? (continuesElsewhere ? 'Mettre en file' : 'Orienter') : 'Envoyer'}
+                : isTodoMode ? (editingTodoId ? 'Enregistrer' : 'Empiler') : slash !== null ? (slash.kind === 'btw' ? 'Demander' : 'Copier') : canSteer ? (continuesElsewhere ? 'Mettre en file' : 'Orienter') : 'Envoyer'}
               {!isSubmitting ? <kbd aria-hidden="true">⏎</kbd> : null}
             </button>
           </div>

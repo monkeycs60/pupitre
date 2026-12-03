@@ -48,7 +48,7 @@ describe('directives du composer', () => {
   test('chaque directive enregistrée est proposée dans la palette arobase', () => {
     const suggestedIds = new Set(COMPOSER_TOOLS.map((tool) => tool.id))
     expect(COMPOSER_DIRECTIVES.every((directive) => suggestedIds.has(directive.id))).toBe(true)
-    expect(COMPOSER_TOOLS.some((tool) => tool.id === 'sidequest')).toBe(true)
+    expect(COMPOSER_TOOLS.some((tool) => tool.id === 'continue')).toBe(true)
   })
 })
 

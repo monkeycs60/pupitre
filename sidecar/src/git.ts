@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { dataDir } from "./db";
 import { discoverRepositories, listWorktreePaths, readHead, readRemoteRefs, repositoryOfWorktree, ticketKeyOf } from "./git-repositories";
+import { discardWorktreeFork, forkWorktree, type WorktreeFork } from "./git-fork";
 import type { ProjectStore } from "./stores/projects";
 
 const MAX_GIT_OUTPUT_BYTES = 2 * 1024 * 1024;
@@ -227,6 +228,25 @@ export class GitProjectService {
         if (item.preexisting) continue;
         try { this.removeWorktree(projectId, item.worktree.path); } catch { /* préserver l'erreur de création */ }
       }
+      throw error;
+    }
+  }
+
+  async forkWorktrees(projectId: string, sourcePaths: string[]): Promise<WorktreeFork[]> {
+    const forks: WorktreeFork[] = [];
+    try {
+      for (const sourcePath of sourcePaths) {
+        const fork = await forkWorktree({
+          worktreeRoot: this.worktreeRoot,
+          projectId,
+          projectPath: this.projectPath(projectId),
+          sourcePath,
+        });
+        if (fork) forks.push(fork);
+      }
+      return forks;
+    } catch (error) {
+      for (const fork of forks) await discardWorktreeFork(fork);
       throw error;
     }
   }

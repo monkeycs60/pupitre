@@ -40,6 +40,8 @@ export interface Conversation {
   origin_key?: string | null;
   /** Suivie depuis claude.ai et l'app mobile Claude (Remote Control). */
   remote_control: boolean;
+  fork_session_id: string | null;
+  fork_preamble: string | null;
   /** Session claude.ai de la conversation, connue après le premier enregistrement. */
   remote_control_url: string | null;
   created_at: string; updated_at: string;
@@ -139,6 +141,8 @@ export class ConversationStore {
     ticketInstruction?: string | null;
     originType?: "sentry" | "problem" | "promotion" | "documents" | null;
     originKey?: string | null;
+    forkSessionId?: string | null;
+    forkPreamble?: string | null;
     firstMessage: string;
   }): Conversation {
     const id = input.id ?? crypto.randomUUID();
@@ -148,8 +152,8 @@ export class ConversationStore {
     this.db.query(
       `INSERT INTO conversations
          (id, project_id, title, summary, provider, model, preset_id, effort, speed, permission_mode,
-          continued_from, handoff_pending, routine_id, worktree_path, worktree_paths, created_on_branch, ticket_id, ticket_instruction, origin_type, origin_key, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          continued_from, handoff_pending, routine_id, worktree_path, worktree_paths, created_on_branch, ticket_id, ticket_instruction, origin_type, origin_key, fork_session_id, fork_preamble, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       input.projectId,
@@ -171,6 +175,8 @@ export class ConversationStore {
       input.ticketInstruction?.trim() || null,
       input.originType ?? null,
       input.originKey ?? null,
+      input.forkSessionId ?? null,
+      input.forkPreamble ?? null,
       now,
       now,
     );
@@ -450,6 +456,16 @@ export class ConversationStore {
     return typeof text === "string" ? text : null;
   }
 
+  recentSideQuestions(id: string, limit: number): Array<{ question: string; answer: string }> {
+    const rows = this.db.query(
+      `SELECT payload FROM events
+       WHERE conversation_id = ? AND json_valid(payload) AND json_extract(payload, '$.type') = 'side-question'
+       ORDER BY id DESC
+       LIMIT ?`,
+    ).all(id, limit) as Array<{ payload: string }>;
+    return rows.reverse().map((row) => JSON.parse(row.payload) as { question: string; answer: string });
+  }
+
   latestMessageText(id: string): string | null {
     const row = this.db.query(`SELECT payload FROM events WHERE conversation_id = ?
       AND json_extract(payload, '$.type') IN ('user-message', 'text-final') ORDER BY id DESC LIMIT 1`).get(id) as { payload: string } | null;
@@ -577,7 +593,7 @@ export class ConversationStore {
   }
 
   setCliSessionId(id: string, cliSessionId: string): void {
-    this.db.query("UPDATE conversations SET cli_session_id = ?, updated_at = ? WHERE id = ?")
+    this.db.query("UPDATE conversations SET cli_session_id = ?, fork_preamble = NULL, updated_at = ? WHERE id = ?")
       .run(cliSessionId, new Date().toISOString(), id);
   }
 

@@ -36,6 +36,7 @@ const CATALOG = [
   { feature: 'thread.search', event: 'thread.search', label: 'Recherche dans le fil', area: 'Conversation' },
   { feature: 'thread.attachments', event: 'thread.attachments', label: 'Pièces jointes du fil', area: 'Conversation' },
   { feature: 'composer.send', event: 'composer.send', label: 'Envoyer un message', area: 'Conversation' },
+  { feature: 'composer.fork', event: 'composer.fork', label: 'Copie de conversation (/fork)', area: 'Conversation' },
   { feature: 'composer.btw', event: 'composer.btw', label: 'Question à part (/btw)', area: 'Conversation' },
   { feature: 'servers.expand', event: 'servers.expand', label: 'Déplier les serveurs', area: 'Serveurs' },
   { feature: 'servers.open', event: 'servers.open', label: 'Ouvrir un serveur', area: 'Serveurs' },

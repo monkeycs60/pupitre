@@ -26,7 +26,6 @@ import type { AppEvent, MediaAttachment, Provider, StoredEvent } from "./events"
 import { isProvider } from "./events";
 import { configuredByteLimit, DEFAULT_MEDIA_MAX_BYTES, type MediaStore } from "./media";
 import type { ConversationRunner } from "./runner";
-import type { SideExchange } from "./adapters/types";
 import type { Conversation, ConversationStore } from "./stores/conversations";
 import {
   PROJECT_LAUNCH_SLOTS,
@@ -57,6 +56,7 @@ import {
 } from "./debriefs";
 import { DESIGN_URL, isResumableDesignUrl, probeDesignReachability } from "./design";
 import { GitProjectError, type GitProjectService } from "./git";
+import { forkPreamble, forkWorktrees } from "./conversation-fork";
 import { CodeExplorerError, type CodeExplorerService } from "./code-explorer";
 import {
   TesterBusyError,
@@ -113,7 +113,6 @@ import type { ProblemMissionStore } from "./stores/problem-missions";
 import type { ProblemAxisRunStore } from "./stores/problem-axis-runs";
 import type { AttentionItemStore } from "./stores/attention-items";
 import type { ConversationNudgeService } from "./conversation-nudges";
-import type { ConversationLinkStore } from "./stores/conversation-links";
 import type { ReviewCommentInput, ReviewCommentStore } from "./stores/review-comments";
 import { reviewProgress, snapshotOf } from "./review-progress";
 import type { ProblemService } from "./problems";
@@ -209,7 +208,6 @@ export interface ServerDeps {
   problemAxisRuns?: ProblemAxisRunStore;
   attention?: AttentionItemStore;
   nudges?: ConversationNudgeService;
-  conversationLinks?: ConversationLinkStore;
   reviewComments?: ReviewCommentStore;
   problems?: ProblemService;
   integrationSecrets?: IntegrationSecretStore;
@@ -312,6 +310,7 @@ async function createContinuationFromHandoff(
 
 const DEFAULT_CONTINUE_INSTRUCTION = "Reprends là où la conversation s'est arrêtée.";
 const CONTINUE_IDLE_POLL_MS = 250;
+const SIDE_QUESTION_MEMORY = 5;
 
 interface ContinueRequest {
   instruction: string;
@@ -724,18 +723,6 @@ function publicSettings(deps: ServerDeps): Record<string, unknown> {
     [INTEGRATION_TOKENS_KEY]: integrationTokens,
     visualFeedbackPaired: deps.settings.get<string>("visual-feedback-token-hash") !== null,
   };
-}
-
-function sideExchanges(value: unknown): SideExchange[] {
-  if (value === undefined) return [];
-  if (!Array.isArray(value)) throw new HttpError(400, "champ history invalide");
-  return value.map((entry) => {
-    const { question, response } = (entry ?? {}) as Record<string, unknown>;
-    if (typeof question !== "string" || typeof response !== "string") {
-      throw new HttpError(400, "champ history invalide");
-    }
-    return { question, response };
-  });
 }
 
 function optionalBoolean(
@@ -3440,63 +3427,55 @@ export function createServer(deps: ServerDeps) {
           return json(conversation, 201);
         }
 
-        const conversationSidequestsId = routeId(pathname, /^\/api\/conversations\/([^/]+)\/sidequests$/);
-        if (conversationSidequestsId !== null && request.method === "POST") {
-          if (!deps.conversationLinks) throw new HttpError(501, "sidequests non câblées");
-          const source = deps.conversations.get(conversationSidequestsId);
-          if (!source) throw new HttpError(404, "conversation source inconnue");
-          const body = await readObject(request);
-          const instruction = requiredString(body, "instruction").trim();
-          if (!instruction) throw new HttpError(400, "consigne de sidequest requise");
-          const requestedModel = optionalTrimmed(body, "model");
-          const selectedPreset = requestedModel
-            ? deps.presets.list().find((preset) => preset.model === requestedModel || preset.id === requestedModel || preset.name.toLocaleLowerCase() === requestedModel.toLocaleLowerCase())
-            : null;
-          if (requestedModel && !selectedPreset) throw new HttpError(400, `modèle inconnu : ${requestedModel}`);
+        const forkConversationId = routeId(pathname, /^\/api\/conversations\/([^/]+)\/fork$/);
+        if (forkConversationId !== null && request.method === "POST") {
+          const source = deps.conversations.get(forkConversationId);
+          if (!source) throw new HttpError(404, "conversation inconnue");
+          if (source.provider !== "claude" || !source.cli_session_id) {
+            throw new HttpError(400, "/fork demande une conversation Claude déjà commencée");
+          }
           const project = deps.projects.get(source.project_id);
           if (!project) throw new HttpError(404, "projet inconnu");
-          const sourceContext = deps.conversations.digestSource(source.id, 2).latest.join("\n\n");
-          const prompt = [
-            instruction,
-            "[Contexte compact de la conversation source]",
-            sourceContext || `${source.title} — ${source.summary}`,
-            `Tu travailles dans le même worktree et sur la même branche que la conversation source : ${source.worktree_path ?? project.path} · ${source.created_on_branch ?? "branche courante"}.`,
-          ].join("\n\n");
+          const { message, images, attachments } = messageWithAttachments(await readObject(request), deps.media);
+          const instruction = message.trim();
+          if (instruction === "") throw new HttpError(400, "consigne requise après /fork");
+          server.timeout(request, 0);
+          const worktrees = await forkWorktrees(deps.git, project, source).catch((error: unknown) => {
+            if (error instanceof GitProjectError) throw new HttpError(409, `copie du dossier impossible : ${error.message}`);
+            throw error;
+          });
           const conversation = deps.conversations.create({
             projectId: source.project_id,
-            provider: selectedPreset?.provider ?? source.provider,
-            model: selectedPreset?.model ?? source.model,
-            presetId: selectedPreset?.id ?? source.preset_id,
-            effort: selectedPreset?.effort ?? source.effort,
-            speed: selectedPreset?.speed ?? source.speed,
+            provider: source.provider,
+            model: source.model,
+            presetId: source.preset_id,
+            effort: source.effort,
+            speed: source.speed,
             permissionMode: source.permission_mode,
-            worktreePath: source.worktree_path,
-            worktreePaths: source.worktree_paths,
-            createdOnBranch: source.created_on_branch,
+            worktreePath: worktrees[0]?.path ?? source.worktree_path,
+            worktreePaths: worktrees.length > 0 ? worktrees.map((item) => item.path) : source.worktree_paths,
+            createdOnBranch: worktrees[0]?.branch ?? source.created_on_branch,
             ticketId: source.ticket_id,
             ticketInstruction: source.ticket_instruction,
             originType: source.origin_type,
             originKey: source.origin_key,
+            forkSessionId: source.cli_session_id,
+            forkPreamble: forkPreamble(project, source, worktrees),
             firstMessage: instruction,
           });
-          const sourceEventId = typeof body.sourceEventId === "number" && Number.isInteger(body.sourceEventId)
-            ? body.sourceEventId
-            : null;
-          const link = deps.conversationLinks.createSidequest({
-            sourceConversationId: source.id,
-            sourceEventId,
-            targetConversationId: conversation.id,
-            label: instruction,
+          const record = (id: string, event: AppEvent) =>
+            deps.events.broadcast(id, deps.conversations.appendStoredEvent(id, event));
+          const branch = worktrees[0]?.branch ?? null;
+          const createdAt = new Date().toISOString();
+          record(conversation.id, {
+            type: "fork-ref", role: "source", conversationId: source.id, label: source.title, branch, createdAt,
           });
-          void deps.runner.runTurn(conversation.id, prompt, []).catch((error) => console.error("Échec sidequest", error));
-          return json({ conversation, link }, 201);
-        }
-        if (conversationSidequestsId !== null && request.method === "GET") {
-          if (!deps.conversationLinks) throw new HttpError(501, "sidequests non câblées");
-          return json({
-            origin: deps.conversationLinks.byTarget(conversationSidequestsId),
-            sidequests: deps.conversationLinks.fromSource(conversationSidequestsId),
+          record(source.id, {
+            type: "fork-ref", role: "copy", conversationId: conversation.id, label: instruction, branch, createdAt,
           });
+          void deps.runner.runTurn(conversation.id, message, images, attachments)
+            .catch((error) => console.error("Échec de la copie", error));
+          return json({ conversation }, 201);
         }
 
         const continueConversationId = routeId(pathname, /^\/api\/conversations\/([^/]+)\/continue$/);
@@ -3615,13 +3594,21 @@ export function createServer(deps: ServerDeps) {
           }
           const body = await readObject(request);
           const question = requiredString(body, "question").trim();
-          const history = sideExchanges(body.history);
+          const questionId = requiredString(body, "questionId");
+          const history = deps.conversations.recentSideQuestions(sideQuestionId, SIDE_QUESTION_MEMORY)
+            .map((item) => ({ question: item.question, response: item.answer }));
           server.timeout(request, 0);
+          let answer: string;
           try {
-            return json({ answer: await deps.runner.askSideQuestion(sideQuestionId, question, history) });
+            answer = await deps.runner.askSideQuestion(sideQuestionId, question, history);
           } catch (error) {
             throw new HttpError(502, error instanceof Error ? error.message : String(error));
           }
+          if (!deps.conversations.get(sideQuestionId)) throw new HttpError(404, "conversation inconnue");
+          deps.events.broadcast(sideQuestionId, deps.conversations.appendStoredEvent(sideQuestionId, {
+            type: "side-question", questionId, question, answer, createdAt: new Date().toISOString(),
+          }));
+          return json({ answer });
         }
 
         const conversationReadId = routeId(

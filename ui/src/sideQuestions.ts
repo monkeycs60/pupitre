@@ -25,14 +25,10 @@ function settle(conversationId: string, id: string, patch: Pick<SideQuestion, 's
 }
 
 export async function askSideQuestion(conversationId: string, question: string): Promise<void> {
-  const previous = byConversation.get(conversationId) ?? NONE
   const id = crypto.randomUUID()
-  publish(conversationId, [...previous, { id, question, state: 'pending', answer: '' }])
-  const history = previous
-    .filter((item) => item.state === 'answered')
-    .map((item) => ({ question: item.question, response: item.answer }))
+  publish(conversationId, [...byConversation.get(conversationId) ?? NONE, { id, question, state: 'pending', answer: '' }])
   try {
-    const { answer } = await askConversationSideQuestion(conversationId, { question, history })
+    const { answer } = await askConversationSideQuestion(conversationId, { questionId: id, question })
     settle(conversationId, id, { state: 'answered', answer })
   } catch (error: unknown) {
     settle(conversationId, id, {
@@ -42,8 +38,8 @@ export async function askSideQuestion(conversationId: string, question: string):
   }
 }
 
-export function dismissSideQuestions(conversationId: string) {
-  publish(conversationId, NONE)
+export function dismissSideQuestion(conversationId: string, id: string) {
+  publish(conversationId, (byConversation.get(conversationId) ?? NONE).filter((item) => item.id !== id))
 }
 
 function subscribe(listener: () => void) {
@@ -51,12 +47,7 @@ function subscribe(listener: () => void) {
   return () => { listeners.delete(listener) }
 }
 
-export function useSideQuestions(conversationId: string | null): SideQuestion[] {
-  const read = () => conversationId === null ? NONE : byConversation.get(conversationId) ?? NONE
+export function useSideQuestions(conversationId: string): SideQuestion[] {
+  const read = () => byConversation.get(conversationId) ?? NONE
   return useSyncExternalStore(subscribe, read, read)
-}
-
-export function parseBtwDirective(message: string): { question: string } | null {
-  const match = message.trim().match(/^\/btw(?:\s+([\s\S]*))?$/i)
-  return match ? { question: match[1]?.trim() ?? '' } : null
 }

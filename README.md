@@ -19,7 +19,7 @@ Linux and macOS · Tauri 2, Bun, React · interface in French
 </tr>
 <tr>
 <td width="33%" valign="top"><a href="docs/readme/jarvis-full.webp"><img src="docs/readme/jarvis.webp" width="100%" alt="Jarvis panel summarising the night's work across conversations"></a><br><sub><b>Jarvis.</b> One question across every project: what shipped tonight, what is left to review, with a link to each conversation.</sub></td>
-<td width="33%" valign="top"><a href="docs/readme/directives-full.webp"><img src="docs/readme/directives.webp" width="100%" alt="The @ menu of the composer: @browser, @code, @continue, @sidequest and conversations"></a><br><sub><b>Directives.</b> <code>@continue</code> in a fresh conversation, <code>@sidequest</code> on the same branch, <code>@code</code>, <code>@browser</code>, or mention another conversation.</sub></td>
+<td width="33%" valign="top"><a href="docs/readme/directives-full.webp"><img src="docs/readme/directives.webp" width="100%" alt="The @ menu of the composer: directives and conversations"></a><br><sub><b>Directives.</b> <code>@continue</code> in a fresh conversation, <code>/fork</code> a copy, <code>@code</code>, <code>@browser</code>, or mention another conversation.</sub></td>
 <td width="33%" valign="top"><a href="docs/readme/palette-full.webp"><img src="docs/readme/palette.webp" width="100%" alt="Command palette listing recently read conversations, actions and views"></a><br><sub><b>Keyboard first.</b> Ctrl K for conversations, actions and views; Ctrl Tab cycles through recently read conversations.</sub></td>
 </tr>
 </table>
@@ -48,8 +48,8 @@ Every capture comes from real turns on two public repositories, in a separate Pu
 ### Move work between conversations and models
 
 - **`@continue`** has the agent write a brief, then carries on in a new conversation, attachments included.
-- **`@sidequest`** starts an independent conversation on the same branch and worktree.
-- **`/btw`** asks a side question in a Claude conversation, even mid-turn. The answer opens above the message box and stays out of the thread.
+- **`/fork`** starts a copy of a Claude conversation, even mid-turn. The copy keeps the whole memory and works in its own Git worktree, with your uncommitted changes; the original carries on untouched.
+- **`/btw`** asks a side question in a Claude conversation, even mid-turn. The answer shows in a framed card in the thread, and the agent keeps no memory of it.
 - **Switch model.** On the same provider, the session continues; to another provider, Pupitre hands over a written debrief.
 - **Cross-references.** Mention a conversation with `@`; agents can read sibling conversations through MCP.
 

@@ -51,7 +51,7 @@ function attachmentPrompt(
     + "\nConsulte les fichiers joints avec les outils disponibles si nécessaire.";
 }
 
-const SIDE_QUESTION_FORMAT = "[Question à part : réponds en quelques phrases, sans bloc TODO ni FOLLOW-UP.]";
+const SIDE_QUESTION_FORMAT = "[Question à part : réponds seulement à cette question, en quelques phrases, sans bloc TODO ni FOLLOW-UP. La demande en cours est traitée ailleurs : n’y réponds pas ici.]";
 
 export const PREAMBLE_PHASE_DELAY_MS = 300;
 
@@ -373,7 +373,8 @@ export class ConversationRunner {
         emit({ type: "status", state: "error", error: "annulé" });
         return outcome;
       }
-      const preamble = [requestedPreamble, workspacePreamble].filter(Boolean).join("\n\n");
+      const fork = conv.cli_session_id === null ? conv.fork_session_id : null;
+      const preamble = [fork ? conv.fork_preamble : null, requestedPreamble, workspacePreamble].filter(Boolean).join("\n\n");
       // La demande ouvre le message : claude.ai et l'app mobile Claude, qui
       // l'affichent, replient tout ce qui dépasse ses premières lignes.
       const providerPrompt = (this.skills?.augmentPrompt(toolPrompt, project.id, {
@@ -386,6 +387,7 @@ export class ConversationRunner {
         ...this.sessionOptions(conversationId, conv, project),
         prompt: options.responseFormat === false ? providerPrompt : withActionFormat(providerPrompt, this.actionFormat()),
         cliSessionId: conv.cli_session_id,
+        ...(fork ? { forkFrom: fork } : {}),
         images: imageNames.map((name) => this.media.absolutePath(name)),
         attachments,
         signal: controller.signal,

@@ -7,6 +7,8 @@ import type { DebriefBlock, StreamBlock } from './groupEvents'
 import type { SubtaskStatus } from './types'
 import { TestInventoryCard } from './TestInventoryCard'
 import { CodeExcerptCard } from './CodeExcerptCard'
+import { ForkCard } from './ForkCard'
+import { SideQuestionCard } from './SideQuestionCard'
 import { HtmlDocumentCard } from './HtmlDocumentCard'
 import { TurnWorkGroup } from './TurnWorkGroup'
 import { foldTurns } from './turnWork'
@@ -24,6 +26,7 @@ interface EventStreamProps {
   conversationId?: string
   /** Présent quand l'agent accepte une consigne en cours de tour. */
   onSteer?: () => void
+  onAskAgain?: () => void
 }
 
 /**
@@ -42,16 +45,18 @@ function EventStreamImpl({
   turnFooterAction,
   conversationId,
   onSteer,
+  onAskAgain,
 }: EventStreamProps) {
   const rendered: ReactNode[] = []
   const blocks = foldTurns(streamBlocks)
   const newestHtmlDocumentId = blocks.findLast((item) => item.kind === 'html-document')?.id
   const newestTurnFooter = blocks.findLast((item) => item.kind === 'turn-footer')
+  const newestSideQuestionId = blocks.findLast((item) => item.kind === 'side-question')?.id
   const newestTurnFooterId = newestTurnFooter?.id
   const liveFrom = newestTurnFooter?.kind === 'turn-footer' && newestTurnFooter.status?.state === 'running'
     ? blocks.findLastIndex((item) => item.kind === 'user')
     : blocks.length
-  const lastBlock = blocks.findLast((item) => item.kind !== 'turn-footer')
+  const lastBlock = blocks.findLast((item) => item.kind !== 'turn-footer' && item.kind !== 'side-question' && item.kind !== 'fork')
   const liveReasoningId = liveFrom < blocks.length && lastBlock?.kind === 'reasoning' ? lastBlock.id : undefined
   let index = 0
   let turnFolded = false
@@ -96,6 +101,10 @@ function EventStreamImpl({
             onImageOpen={onImageOpen}
             onImageLoad={onImageLoad}
           />
+        ) : block.kind === 'side-question' ? (
+          <SideQuestionCard key={block.id} block={block} onAskAgain={block.id === newestSideQuestionId ? onAskAgain : undefined} />
+        ) : block.kind === 'fork' ? (
+          <ForkCard key={block.id} block={block} />
         ) : block.kind === 'code-excerpt' ? (
           <CodeExcerptCard key={block.id} block={block} />
         ) : block.kind === 'html-document' ? (

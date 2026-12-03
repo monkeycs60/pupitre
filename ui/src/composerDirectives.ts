@@ -15,9 +15,4 @@ export const COMPOSER_DIRECTIVES = [
     label: 'continue',
     detail: 'Faire rédiger un brief à l’agent, puis poursuivre dans une nouvelle conversation',
   },
-  {
-    id: 'sidequest',
-    label: 'sidequest',
-    detail: 'Lancer une conversation indépendante sur la même branche et le même worktree',
-  },
 ] as const satisfies readonly ComposerDirectiveDefinition[]

@@ -94,6 +94,39 @@ test("une session inconnue est reprise par `-r` sur un process neuf", async () =
   expect(args).toContain("S-deja-close");
 });
 
+test("une copie part de la session source, sans process préchauffé ni reprise ensuite", async () => {
+  prewarmClaudeTurn(options());
+  expect(etat(await tour({ forkFrom: "S-source" }))).toEqual({ type: "status", state: "done" });
+
+  const args = lignes(argsFile);
+  const at = args.indexOf("-r");
+  expect(args.slice(at, at + 3)).toEqual(["-r", "S-source", "--fork-session"]);
+  expect(lancements()).toBe(2);
+
+  await tour({ cliSessionId: "S-persistant" });
+  expect(lancements()).toBe(2);
+});
+
+test("une copie déjà née reprend sa propre session, pas celle de la source", async () => {
+  await tour({ cliSessionId: "S-copie", forkFrom: "S-source" });
+
+  const args = lignes(argsFile);
+  expect(args).toContain("S-copie");
+  expect(args).not.toContain("--fork-session");
+});
+
+test("sans process persistant, une copie part aussi de la session source", async () => {
+  process.env.PUPITRE_CLAUDE_PERSISTENT = "0";
+  process.env.PUPITRE_CLAUDE_BIN = join(import.meta.dir, "fake-bins/fake-claude-persistent");
+  const controller = new AbortController();
+  const running = runClaudeTurn(options({ forkFrom: "S-source", signal: controller.signal }), () => {});
+  const limite = performance.now() + 3_000;
+  while (!lignes(argsFile).includes("--fork-session") && performance.now() < limite) await Bun.sleep(20);
+  controller.abort();
+  await running.catch(() => {});
+  expect(lignes(argsFile)).toContain("--fork-session");
+});
+
 test("un changement de modèle relance le process, qui porte l'ancien", async () => {
   await tour();
   expect(lancements()).toBe(1);

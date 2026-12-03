@@ -299,17 +299,6 @@ export function openDb(dir: string = dataDir()): Database {
     );
     CREATE INDEX IF NOT EXISTS idx_attention_items_open
       ON attention_items(project_id, resolved_at, updated_at DESC);
-    CREATE TABLE IF NOT EXISTS conversation_links (
-      id TEXT PRIMARY KEY,
-      kind TEXT NOT NULL CHECK (kind IN ('sidequest')),
-      source_conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-      source_event_id INTEGER NULL,
-      target_conversation_id TEXT NOT NULL UNIQUE REFERENCES conversations(id) ON DELETE CASCADE,
-      label TEXT NOT NULL,
-      created_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_conversation_links_source
-      ON conversation_links(source_conversation_id, created_at DESC);
     CREATE TABLE IF NOT EXISTS voice_calls (
       conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
       created_at TEXT NOT NULL
@@ -676,6 +665,8 @@ export function openDb(dir: string = dataDir()): Database {
   addColumn(db, "conversations", "archived INTEGER NOT NULL DEFAULT 0");
   addColumn(db, "conversations", "deleted_at TEXT NULL");
   addColumn(db, "conversations", "continued_from TEXT NULL");
+  addColumn(db, "conversations", "fork_session_id TEXT NULL");
+  addColumn(db, "conversations", "fork_preamble TEXT NULL");
   addColumn(db, "conversations", "handoff_pending INTEGER NOT NULL DEFAULT 0");
   addColumn(db, "conversations", "routine_id TEXT NULL");
   // Worktree dédié à la conversation ; NULL = dossier principal du projet, donc

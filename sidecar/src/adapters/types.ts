@@ -10,6 +10,7 @@ export interface TurnOptions {
   speed?: string;
   prompt: string;
   cliSessionId: string | null; // null = premier tour
+  forkFrom?: string;
   permissionMode: string;
   filesystemScope?: FilesystemScope;
   /**

@@ -66,7 +66,6 @@ import { ProblemMissionStore } from "./stores/problem-missions";
 import { ProblemAxisRunStore } from "./stores/problem-axis-runs";
 import { AttentionItemStore } from "./stores/attention-items";
 import { ConversationNudgeService, nudgePrompt, parseNudgeVerdicts } from "./conversation-nudges";
-import { ConversationLinkStore } from "./stores/conversation-links";
 import { ReviewCommentStore } from "./stores/review-comments";
 import { ProblemService } from "./problems";
 import { backgroundJobsEnabled, readInstance } from "./instance";
@@ -143,7 +142,6 @@ if (process.argv.includes("--pupitre-mcp")) {
   const problemMissions = new ProblemMissionStore(db);
   const problemAxisRuns = new ProblemAxisRunStore(db);
   const attention = new AttentionItemStore(db);
-  const conversationLinks = new ConversationLinkStore(db);
   const voiceAgents = new VoiceAgentStore(db);
   const reviewComments = new ReviewCommentStore(db);
   const problems = new ProblemService(
@@ -480,7 +478,6 @@ if (process.argv.includes("--pupitre-mcp")) {
     problemAxisRuns,
     attention,
     nudges,
-    conversationLinks,
     reviewComments,
     problems,
     integrationSecrets,

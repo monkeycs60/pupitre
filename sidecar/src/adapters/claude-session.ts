@@ -52,6 +52,7 @@ export interface ClaudeTurnRequest {
   args: string[];
   cwd: string;
   cliSessionId: string | null;
+  forkFrom?: string;
   /** Ligne JSONL du message utilisateur. */
   line: string;
   /** Rend la ligne JSONL d'une précision envoyée en cours de tour. */
@@ -87,6 +88,11 @@ export interface RemoteControlRequest extends AttachRequest {
 
 function nameArgs(name: string | undefined): string[] {
   return name ? ["--name", name] : [];
+}
+
+export function resumeArgs({ cliSessionId, forkFrom }: Pick<ClaudeTurnRequest, "cliSessionId" | "forkFrom">): string[] {
+  if (cliSessionId) return ["-r", cliSessionId];
+  return forkFrom ? ["-r", forkFrom, "--fork-session"] : [];
 }
 
 function envOf({ env }: Pick<ClaudeTurnRequest, "env">): NodeJS.ProcessEnv {
@@ -492,13 +498,13 @@ class ClaudeSessionPool {
     // Modèle, mode de permission ou sélection MCP changés : le process en
     // place porte les anciens et ne peut pas les rejouer.
     if (reusable) reusable.destroy();
-    const spare = id === null ? this.takeSpare(shape) : null;
+    const spare = id === null && !request.forkFrom ? this.takeSpare(shape) : null;
     if (spare) {
       this.pendingId.add(spare);
       return spare;
     }
 
-    const args = [...request.args, ...(id === null ? [] : ["-r", id]), ...nameArgs(request.name)];
+    const args = [...request.args, ...resumeArgs(request), ...nameArgs(request.name)];
     const child = spawnGroup(request.bin, args, {
       cwd: request.cwd,
       env: envOf(request),

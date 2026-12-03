@@ -59,6 +59,15 @@ export type AppEvent =
   // lancement : l'UI s'en sert pour afficher la carte de sub-agent et pour
   // s'abonner au flux de la subtask (/ws?conversation=<subtaskId>).
   | { type: "subtask-ref"; subtaskId: string; provider: Provider; model: string; label?: string }
+  | { type: "side-question"; questionId: string; question: string; answer: string; createdAt: string }
+  | {
+      type: "fork-ref";
+      role: "source" | "copy";
+      conversationId: string;
+      label: string;
+      branch: string | null;
+      createdAt: string;
+    }
   // Snapshot du débrief dans l'event append-only : le replay UI ne dépend pas
   // d'une seconde requête et la table `debriefs` reste la source versionnée.
   | {

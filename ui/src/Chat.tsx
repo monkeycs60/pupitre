@@ -8,6 +8,7 @@ import {
   useState,
 } from 'react'
 import { EventStream } from './EventStream'
+import { PendingSideQuestions } from './SideQuestionCard'
 import { track } from './analytics'
 import { useGroupedEvents } from './useGroupedEvents'
 import { retryCountdownSeconds } from './backoff'
@@ -38,6 +39,7 @@ import type { DebriefBlock } from './groupEvents'
 import { ActionSendContext, TaskSelectionContext, TaskStashContext, TaskToggleContext, stashKey } from './taskToggle'
 import type { StashState, TaskAction, TaskStash } from './taskToggle'
 import { addConversationTodo } from './todos'
+import { parseSlashDirective } from './slashDirective'
 import { toggleAction, withTaskActions } from './taskDraft'
 import { newConversationDraftStorageKey } from './conversationDraft'
 import { ThreadSearch } from './ThreadSearch'
@@ -604,6 +606,11 @@ export function Chat({
     setFocusRequest((current) => current + 1)
   }, [])
 
+  const handleAskAgain = useCallback(() => {
+    setMessage((current) => parseSlashDirective(current)?.kind === 'btw' ? current : `/btw ${current}`)
+    setFocusRequest((current) => current + 1)
+  }, [])
+
   const handleSteer = useCallback(() => setFocusRequest((current) => current + 1), [])
 
   function jumpToBottom() {
@@ -757,7 +764,9 @@ export function Chat({
                       turnFooterAction={turnFooterAction}
                       conversationId={conversation?.id}
                       onSteer={providerCanSteer(conversation?.provider) ? handleSteer : undefined}
+                      onAskAgain={conversation?.provider === 'claude' ? handleAskAgain : undefined}
                     />
+                    {conversation ? <PendingSideQuestions key={conversation.id} conversationId={conversation.id} events={events} onAsked={jumpToBottom} /> : null}
                     {conversation ? <PushTimeline projectId={project.id} conversationId={conversation.id} /> : null}
                     {conversation ? <ConversationWorkspaceCard projectId={project.id} conversationId={conversation.id} onSendReview={addReviewToComposer} turnRunning={isRunning} /> : null}
                   </ActionSendContext.Provider>

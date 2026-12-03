@@ -19,6 +19,7 @@ while IFS= read -r ligne; do
       fi
       ;;
     *)
+      printf '%s\n' "$ligne" >> "${FAKE_BTW_MESSAGES:-/dev/null}"
       (
         sleep "${FAKE_BTW_TURN:-0}"
         printf '{"type":"assistant","message":{"content":[{"type":"text","text":"recu"}]}}\n'
