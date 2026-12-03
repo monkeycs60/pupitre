@@ -179,6 +179,7 @@ export interface Settings {
   activityReportHour?: string
   /** Minutes entre deux passes de la veille Haiku ; 0 la coupe. */
   nudgeIntervalMinutes?: number
+  droppedFilePaths?: boolean
 }
 
 export interface RunningApplication {
@@ -1227,6 +1228,13 @@ export function cancelConversation(conversationId: string): Promise<void> {
     `/api/conversations/${routeId(conversationId)}/cancel`,
     jsonPost({}),
   )
+}
+
+export function askConversationSideQuestion(
+  id: string,
+  input: { question: string; history: Array<{ question: string; response: string }> },
+): Promise<{ answer: string }> {
+  return fetchJson(`/api/conversations/${routeId(id)}/side-question`, jsonPost(input))
 }
 
 export interface RemoteControlStatus {

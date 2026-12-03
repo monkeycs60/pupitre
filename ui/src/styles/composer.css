@@ -1326,6 +1326,106 @@
   cursor: default;
 }
 
+/* --- Question à part (/btw) --------------------------------------------------- */
+
+.side-question {
+  position: absolute;
+  right: var(--space-6);
+  bottom: calc(100% + var(--space-5));
+  left: var(--space-6);
+  z-index: 38;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(100% - 2 * var(--space-6), calc(var(--reading-measure, 840px) * var(--reading-zoom, 1)));
+  max-height: min(52vh, 520px);
+  margin: 0 auto;
+  overflow: hidden;
+  background: var(--bg-overlay);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-overlay);
+  animation: pop-in var(--dur-fast) var(--ease);
+}
+
+.side-question-head {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.side-question-head strong {
+  color: var(--accent);
+  font-family: var(--font-mono);
+}
+
+.side-question-head button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+  padding: 0;
+  color: var(--text-muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+
+.side-question-head button:hover {
+  color: var(--text-strong);
+  background: var(--bg-hover);
+}
+
+.side-question-body {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  overflow-y: auto;
+}
+
+.side-question-asked {
+  margin: 0 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.side-question-pending {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.side-question-failed {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--text-sm);
+}
+
+.side-question-input {
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  color: var(--text);
+  font-size: var(--text-base);
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  outline: none;
+}
+
+.side-question-input::placeholder {
+  color: var(--text-faint);
+}
+
 /* --- Toast d'erreur ----------------------------------------------------------- */
 
 .composer-toast {

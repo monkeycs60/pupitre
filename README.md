@@ -49,6 +49,7 @@ Every capture comes from real turns on two public repositories, in a separate Pu
 
 - **`@continue`** has the agent write a brief, then carries on in a new conversation, attachments included.
 - **`@sidequest`** starts an independent conversation on the same branch and worktree.
+- **`/btw`** asks a side question in a Claude conversation, even mid-turn. The answer opens above the message box and stays out of the thread.
 - **Switch model.** On the same provider, the session continues; to another provider, Pupitre hands over a written debrief.
 - **Cross-references.** Mention a conversation with `@`; agents can read sibling conversations through MCP.
 

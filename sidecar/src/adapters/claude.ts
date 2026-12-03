@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { createClaudeLineParser } from "./claude-parser";
-import { claudeSessions, persistenceEnabled } from "./claude-session";
+import { claudeSessions, persistenceEnabled, type AttachRequest } from "./claude-session";
 import { spawnJsonl } from "./spawn-jsonl";
-import type { TurnOptions, EmitFn, RemoteControlHooks, RemoteControlState } from "./types";
+import type { TurnOptions, EmitFn, RemoteControlHooks, RemoteControlState, SideExchange } from "./types";
 import { claudeMcpConfigArg } from "../pupitre";
 import { aiRoots } from "../access";
 import { mcpHub } from "../mcp-hub";
@@ -142,26 +142,39 @@ function claudeTurnArgs(opts: TurnOptions): string[] {
   return args;
 }
 
+type StartedSessionOptions = Omit<TurnOptions, "prompt" | "images" | "cliSessionId"> & { cliSessionId: string };
+
 /**
- * Inscrit une conversation déjà commencée sur claude.ai, sans attendre de tour.
  * `opts` doit produire les mêmes arguments que le prochain tour, sinon ce tour
  * relance le process.
  */
-export function enableClaudeRemoteControl(
-  opts: Omit<TurnOptions, "prompt" | "images" | "cliSessionId"> & { cliSessionId: string },
-  hooks: RemoteControlHooks,
-): Promise<RemoteControlState> {
-  const bin = process.env.PUPITRE_CLAUDE_BIN ?? "claude";
-  return claudeSessions.enableRemoteControl({
-    bin,
+function attachRequest(opts: StartedSessionOptions): AttachRequest {
+  return {
+    bin: process.env.PUPITRE_CLAUDE_BIN ?? "claude",
     args: claudeTurnArgs({ ...opts, prompt: "", images: [] }),
     cwd: opts.cwd,
     cliSessionId: opts.cliSessionId,
-    hooks,
+    env: mcpHub.claudeEnv(opts.pupitre?.conversationId),
     ...(opts.sessionName ? { name: opts.sessionName } : {}),
     openAutonomousTurn: opts.openAutonomousTurn,
     steerLine: (prompt, images) => JSON.stringify(claudeUserMessage(prompt, images)),
-  });
+  };
+}
+
+/** Inscrit une conversation déjà commencée sur claude.ai, sans attendre de tour. */
+export function enableClaudeRemoteControl(
+  opts: StartedSessionOptions,
+  hooks: RemoteControlHooks,
+): Promise<RemoteControlState> {
+  return claudeSessions.enableRemoteControl({ ...attachRequest(opts), hooks });
+}
+
+export function askClaudeSideQuestion(
+  opts: StartedSessionOptions,
+  question: string,
+  history: SideExchange[],
+): Promise<string> {
+  return claudeSessions.askSideQuestion(attachRequest(opts), question, history);
 }
 
 export function disableClaudeRemoteControl(cliSessionId: string): void {

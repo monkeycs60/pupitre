@@ -13,8 +13,8 @@ import { DEFAULT_ACTION_FORMAT, withActionFormat } from "./response-format";
 import { claudeServerDefinitions } from "./mcp-inventory";
 import type { ActionFormat } from "./response-format";
 import { conversationCwd, conversationWorktrees } from "./workspace";
-import type { AutonomousTurnControls, EmitFn, RemoteControlHooks, RemoteControlState, SteerFn } from "./adapters/types";
-import { disableClaudeRemoteControl, enableClaudeRemoteControl, prewarmClaudeTurn, retireClaudeSession } from "./adapters/claude";
+import type { AutonomousTurnControls, EmitFn, RemoteControlHooks, RemoteControlState, SideExchange, SteerFn } from "./adapters/types";
+import { askClaudeSideQuestion, disableClaudeRemoteControl, enableClaudeRemoteControl, prewarmClaudeTurn, retireClaudeSession } from "./adapters/claude";
 import { remoteIdleMs } from "./adapters/claude-session";
 import { withToolMentions } from "./tool-mentions";
 import { withConversationMentions } from "./conversation-references";
@@ -50,6 +50,8 @@ function attachmentPrompt(
   return "\n\n[Pièces jointes disponibles]\n" + lines.join("\n")
     + "\nConsulte les fichiers joints avec les outils disponibles si nécessaire.";
 }
+
+const SIDE_QUESTION_FORMAT = "[Question à part : réponds en quelques phrases, sans bloc TODO ni FOLLOW-UP.]";
 
 export const PREAMBLE_PHASE_DELAY_MS = 300;
 
@@ -539,6 +541,20 @@ export class ConversationRunner {
       this.remoteControlHooks(conversationId),
     );
     return this.remoteControlStatus(conversationId);
+  }
+
+  async askSideQuestion(conversationId: string, question: string, history: SideExchange[]): Promise<string> {
+    const conv = this.convs.get(conversationId);
+    const project = conv ? this.projects.get(conv.project_id) : undefined;
+    if (!conv || !project) throw new Error("conversation inconnue");
+    if (conv.provider !== "claude" || !conv.cli_session_id) {
+      throw new Error("/btw demande une conversation Claude déjà commencée");
+    }
+    return askClaudeSideQuestion(
+      { ...this.sessionOptions(conversationId, conv, project), cliSessionId: conv.cli_session_id },
+      `${question}\n\n${SIDE_QUESTION_FORMAT}`,
+      history,
+    );
   }
 
   /**

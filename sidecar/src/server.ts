@@ -26,6 +26,7 @@ import type { AppEvent, MediaAttachment, Provider, StoredEvent } from "./events"
 import { isProvider } from "./events";
 import { configuredByteLimit, DEFAULT_MEDIA_MAX_BYTES, type MediaStore } from "./media";
 import type { ConversationRunner } from "./runner";
+import type { SideExchange } from "./adapters/types";
 import type { Conversation, ConversationStore } from "./stores/conversations";
 import {
   PROJECT_LAUNCH_SLOTS,
@@ -723,6 +724,18 @@ function publicSettings(deps: ServerDeps): Record<string, unknown> {
     [INTEGRATION_TOKENS_KEY]: integrationTokens,
     visualFeedbackPaired: deps.settings.get<string>("visual-feedback-token-hash") !== null,
   };
+}
+
+function sideExchanges(value: unknown): SideExchange[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new HttpError(400, "champ history invalide");
+  return value.map((entry) => {
+    const { question, response } = (entry ?? {}) as Record<string, unknown>;
+    if (typeof question !== "string" || typeof response !== "string") {
+      throw new HttpError(400, "champ history invalide");
+    }
+    return { question, response };
+  });
 }
 
 function optionalBoolean(
@@ -3019,6 +3032,11 @@ export function createServer(deps: ServerDeps) {
             deps.settings.set("nudgeIntervalMinutes", interval);
             updated = true;
           }
+          if ("droppedFilePaths" in body) {
+            if (typeof body.droppedFilePaths !== "boolean") throw new HttpError(400, "champ droppedFilePaths invalide");
+            deps.settings.set("droppedFilePaths", body.droppedFilePaths);
+            updated = true;
+          }
           if ("activityReportHour" in body) {
             if (typeof body.activityReportHour !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(body.activityReportHour)) {
               throw new HttpError(400, "heure du rapport invalide");
@@ -3586,6 +3604,24 @@ export function createServer(deps: ServerDeps) {
           const body = await readObject(request);
           if (typeof body.enabled !== "boolean") throw new HttpError(400, "champ enabled invalide");
           return json(await deps.runner.setRemoteControl(conversationRemoteId, body.enabled));
+        }
+
+        const sideQuestionId = routeId(pathname, /^\/api\/conversations\/([^/]+)\/side-question$/);
+        if (sideQuestionId !== null && request.method === "POST") {
+          const conversation = deps.conversations.get(sideQuestionId);
+          if (!conversation) throw new HttpError(404, "conversation inconnue");
+          if (conversation.provider !== "claude" || !conversation.cli_session_id) {
+            throw new HttpError(400, "/btw demande une conversation Claude déjà commencée");
+          }
+          const body = await readObject(request);
+          const question = requiredString(body, "question").trim();
+          const history = sideExchanges(body.history);
+          server.timeout(request, 0);
+          try {
+            return json({ answer: await deps.runner.askSideQuestion(sideQuestionId, question, history) });
+          } catch (error) {
+            throw new HttpError(502, error instanceof Error ? error.message : String(error));
+          }
         }
 
         const conversationReadId = routeId(

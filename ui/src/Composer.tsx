@@ -16,6 +16,7 @@ import {
   createConversation,
   continueInNewConversation,
   createSidequest,
+  getSettings,
   importMediaPath,
   sendMessage,
   uploadMedia,
@@ -30,7 +31,7 @@ import { TodoFinishMenu } from './TodoFinishMenu'
 import { ConfigPanel, type ConversationConfig } from './ConfigPanel'
 import { ProviderMark } from './ProviderMark'
 import { ComposerPalette, conversationMention, paletteTrigger, useComposerPaletteItems } from './ComposerPalette'
-import type { ComposerAction, ComposerPaletteTrigger, ComposerToolItem } from './ComposerPalette'
+import type { ComposerAction, ComposerPaletteTrigger, ComposerSlashItem, ComposerToolItem } from './ComposerPalette'
 import type { Attachment, Conversation, ConversationContinuation, ConversationReference, Project, Provider, QuotaSnapshot, SkillSummary } from './types'
 import { PROVIDER_DEFAULTS, requiresLaunchConfirmation } from './modelOptions'
 import { LaunchConfirmModal } from './LaunchConfirmModal'
@@ -39,6 +40,9 @@ import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { parseSidequestDirective } from './sidequestDirective'
 import { parseContinueDirective } from './continueDirective'
+import { insertPaths } from './droppedPaths'
+import { askSideQuestion, dismissSideQuestions, parseBtwDirective, useSideQuestions } from './sideQuestions'
+import { SideQuestionPanel } from './SideQuestionPanel'
 
 interface ComposerProps {
   /** Mode tâche d'une nouvelle conversation : le même formulaire alimente la
@@ -289,15 +293,19 @@ export function Composer({
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const importPathsRef = useRef<(paths: string[]) => void>(() => {})
+  const messageRef = useRef(message)
+  messageRef.current = message
   const canSteer = conversationId !== null && isRunning && providerCanSteer(provider)
   const continuesElsewhere = parseContinueDirective(message) !== null
+  const sideQuestion = isTodoMode ? null : parseBtwDirective(message)
+  const hasSideQuestions = useSideQuestions(conversationId).length > 0
   const canSubmit =
     (message.trim().length > 0 || attachments.length > 0) &&
     pendingUploads === 0 &&
     !isSubmitting &&
     (!isRunning || canSteer) &&
     configReady
-  const paletteItems = useComposerPaletteItems(trigger, project.id, conversationId)
+  const paletteItems = useComposerPaletteItems(trigger, project.id, conversationId, provider)
 
   useLayoutEffect(() => {
     const area = textareaRef.current
@@ -368,7 +376,10 @@ export function Composer({
     onMessageChange(`${message.slice(0, trigger.anchor)}${inserted}${message.slice(cursor)}`)
     setTrigger(null)
     dismissedAnchorRef.current = null
-    const caret = trigger.anchor + inserted.length
+    focusAt(trigger.anchor + inserted.length)
+  }
+
+  function focusAt(caret: number) {
     requestAnimationFrame(() => {
       const area = textareaRef.current
       if (area !== null) {
@@ -378,8 +389,12 @@ export function Composer({
     })
   }
 
-  function handlePaletteAction(action: ComposerAction) {
+  function handlePaletteAction(action: ComposerSlashItem) {
     if (trigger === null) return
+    if (action === 'btw') {
+      insertMention('/btw ')
+      return
+    }
     const cursor = textareaRef.current?.selectionStart ?? message.length
     onMessageChange(`${message.slice(0, trigger.anchor)}${message.slice(cursor)}`)
     setTrigger(null)
@@ -411,9 +426,21 @@ export function Composer({
     setPendingUploads((current) => current - files.length)
   }
 
+  async function addDroppedPaths(paths: string[]) {
+    const settings = await getSettings().catch(() => null)
+    if (settings?.droppedFilePaths !== true) return
+    const area = textareaRef.current
+    const current = messageRef.current
+    const caret = area !== null && document.activeElement === area ? area.selectionStart : current.length
+    const next = insertPaths(current, caret, paths)
+    onMessageChange(next.message)
+    focusAt(next.caret)
+  }
+
   async function importPaths(paths: string[]) {
     if (paths.length === 0 || (isRunning && !canSteer)) return
 
+    void addDroppedPaths(paths)
     setToast(null)
     setPendingUploads((current) => current + paths.length)
     const results = await Promise.allSettled(paths.map(importMediaPath))
@@ -525,6 +552,19 @@ export function Composer({
     event?.preventDefault()
     const trimmedMessage = message.trim()
     if ((!trimmedMessage && attachments.length === 0) || !canSubmit) return
+    if (sideQuestion !== null) {
+      if (conversationId === null || provider !== 'claude') {
+        setToast('/btw demande une conversation Claude déjà commencée.')
+      } else if (sideQuestion.question === '') {
+        setToast('Ajoute ta question après /btw.')
+      } else {
+        track('composer.btw')
+        setToast(null)
+        onMessageChange('')
+        void askSideQuestion(conversationId, sideQuestion.question)
+      }
+      return
+    }
     track('composer.send', { nouvelle: isNewConversation })
     if (isNewConversation && !launchConfirmed && requiresLaunchConfirmation(config.model)) {
       setConfirmingLaunch(true)
@@ -648,6 +688,11 @@ export function Composer({
         return
       }
     }
+    if (event.key === 'Escape' && hasSideQuestions && conversationId !== null) {
+      event.preventDefault()
+      dismissSideQuestions(conversationId)
+      return
+    }
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) {
       return
     }
@@ -718,6 +763,8 @@ export function Composer({
           </button>
         </div>
       ) : null}
+
+      {conversationId !== null ? <SideQuestionPanel key={conversationId} conversationId={conversationId} /> : null}
 
       <form
         className={`composer${isDragActive ? ' is-drag-active' : ''}${isTodoMode ? ' is-todo' : ''}`}
@@ -920,7 +967,7 @@ export function Composer({
             <button type="submit" className={`send-button${isRunning ? ' is-running' : ''}${isTodoMode ? ' is-todo' : ''}`} disabled={!canSubmit}>
               {isSubmitting
                 ? isTodoMode ? (editingTodoId ? 'Enregistrement…' : 'Ajout…') : isNewConversation ? 'Création…' : 'Envoi…'
-                : isTodoMode ? (editingTodoId ? 'Enregistrer' : 'Empiler') : canSteer ? (continuesElsewhere ? 'Mettre en file' : 'Orienter') : 'Envoyer'}
+                : isTodoMode ? (editingTodoId ? 'Enregistrer' : 'Empiler') : sideQuestion !== null ? 'Demander' : canSteer ? (continuesElsewhere ? 'Mettre en file' : 'Orienter') : 'Envoyer'}
               {!isSubmitting ? <kbd aria-hidden="true">⏎</kbd> : null}
             </button>
           </div>

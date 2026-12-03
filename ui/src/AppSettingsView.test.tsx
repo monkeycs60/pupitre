@@ -286,3 +286,24 @@ test('active le rappel de longueur puis enregistre la cible normalisée', async 
   await waitFor(() => expect(writes.at(-1)?.actionFormat?.lengthTargetWords).toBe(9000))
   await waitFor(() => expect(target.value).toBe('600'))
 })
+
+test('le chemin des fichiers déposés est décoché par défaut et s’enregistre', async () => {
+  const bodies: unknown[] = []
+  globalThis.fetch = mock(async (_input: string | URL | Request, init?: RequestInit) => {
+    if (init?.method === 'PUT') {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>
+      bodies.push(body)
+      return json(body)
+    }
+    return json({})
+  }) as typeof fetch
+
+  render(createElement(AppSettingsView))
+  const box = await screen.findByRole('checkbox', { name: 'Ajouter aussi le chemin du fichier dans le message' }) as HTMLInputElement
+  await waitFor(() => expect(box.disabled).toBe(false))
+  expect(box.checked).toBe(false)
+
+  fireEvent.click(box)
+  await waitFor(() => expect(bodies).toEqual([{ droppedFilePaths: true }]))
+  expect(box.checked).toBe(true)
+})

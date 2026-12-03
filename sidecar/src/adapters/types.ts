@@ -69,6 +69,11 @@ export interface TurnOptions {
   sessionName?: string;
 }
 
+export interface SideExchange {
+  question: string;
+  response: string;
+}
+
 export type RemoteControlState =
   | { state: "connected"; url: string }
   | { state: "offline" }

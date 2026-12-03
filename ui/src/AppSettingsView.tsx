@@ -104,6 +104,7 @@ export function AppSettingsView({ instance = null, quotas = EMPTY_QUOTAS }: {
   const [longTaskThreshold, setLongTaskThreshold] = useState(120)
   const [activityReportHour, setActivityReportHour] = useState('18:00')
   const [nudgeInterval, setNudgeInterval] = useState(10)
+  const [droppedFilePaths, setDroppedFilePaths] = useState(false)
   const [visualFeedbackPaired, setVisualFeedbackPaired] = useState(false)
   const [quotaProviders, setQuotaProviders] = useState<Provider[]>(() => [...QUOTA_PROVIDERS])
   const [quotaOrder, setQuotaOrder] = useState<Provider[]>(() => [...QUOTA_PROVIDERS])
@@ -120,6 +121,7 @@ export function AppSettingsView({ instance = null, quotas = EMPTY_QUOTAS }: {
         setLongTaskThreshold(settings.longTaskThresholdSeconds ?? 120)
         setActivityReportHour(settings.activityReportHour ?? '18:00')
         setNudgeInterval(settings.nudgeIntervalMinutes ?? 10)
+        setDroppedFilePaths(settings.droppedFilePaths === true)
         setVisualFeedbackPaired(settings.visualFeedbackPaired === true)
         setQuotaProviders(visibleQuotaProviders(settings.quotaVisibleProviders))
         setQuotaOrder(quotaProviderOrder(settings.quotaProviderOrder))
@@ -284,6 +286,18 @@ export function AppSettingsView({ instance = null, quotas = EMPTY_QUOTAS }: {
     } catch (saveError: unknown) { setError(errorMessage(saveError)) } finally { setSaving(false) }
   }
 
+  async function handleDroppedFilePaths(next: boolean) {
+    setDroppedFilePaths(next)
+    setError(null)
+    try {
+      const settings = await updateSettings({ droppedFilePaths: next })
+      setDroppedFilePaths(settings.droppedFilePaths === true)
+    } catch (saveError: unknown) {
+      setDroppedFilePaths(!next)
+      setError(errorMessage(saveError))
+    }
+  }
+
   async function saveQuotaDisplay(order: Provider[], visible: Provider[]) {
     const previousOrder = quotaOrder
     const previousVisible = quotaProviders
@@ -400,6 +414,25 @@ export function AppSettingsView({ instance = null, quotas = EMPTY_QUOTAS }: {
           ) : null}
         </div>
       ) : null}
+
+      <div className="settings-card" id="settings-dropped-files">
+        <div>
+          <h2>Fichiers déposés</h2>
+          <p>
+            Un fichier glissé dans la fenêtre est joint au message avec son aperçu. L’agent reçoit alors une copie.
+            Avec son chemin dans le message, il sait aussi où se trouve l’original.
+          </p>
+        </div>
+        <label className="settings-checkbox-label">
+          <input
+            type="checkbox"
+            checked={droppedFilePaths}
+            disabled={loading}
+            onChange={(event) => void handleDroppedFilePaths(event.target.checked)}
+          />
+          Ajouter aussi le chemin du fichier dans le message
+        </label>
+      </div>
 
       <SidecarJournalCard />
 

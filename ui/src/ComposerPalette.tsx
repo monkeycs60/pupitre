@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { listConversationReferences, listSkills } from './api'
-import type { ConversationReference, SkillProvenance, SkillSummary } from './types'
+import type { ConversationReference, Provider, SkillProvenance, SkillSummary } from './types'
 import { COMPOSER_DIRECTIVES } from './composerDirectives'
 
 /**
@@ -23,8 +23,10 @@ export interface ComposerPaletteTrigger {
 
 export type ComposerAction = 'summary' | 'test' | 'switch-model' | 'handoff'
 
+export type ComposerSlashItem = ComposerAction | 'btw'
+
 export interface ComposerActionItem {
-  id: ComposerAction
+  id: ComposerSlashItem
   label: string
   detail: string
 }
@@ -45,6 +47,7 @@ export const COMPOSER_ACTIONS: ComposerActionItem[] = [
   { id: 'switch-model', label: 'Changer de modèle', detail: 'Provider, modèle ou effort de la conversation' },
   { id: 'handoff', label: 'Continuer ailleurs', detail: 'Id et consigne dans une nouvelle conversation' },
   { id: 'test', label: 'Tester', detail: 'Proposer des vérifications ciblées' },
+  { id: 'btw', label: 'btw', detail: 'By the way : une question à part, sans interrompre l’agent ni entrer dans le fil' },
 ]
 
 const PROVENANCE_LABELS: Record<SkillProvenance, string> = {
@@ -123,6 +126,7 @@ export function useComposerPaletteItems(
   trigger: ComposerPaletteTrigger | null,
   projectId: string,
   conversationId: string | null,
+  provider: Provider | null = null,
 ): ComposerPaletteItems {
   const hasConversation = conversationId !== null
   const [skills, setSkills] = useState<SkillSummary[]>([])
@@ -167,9 +171,10 @@ export function useComposerPaletteItems(
   )
   const actionItems = useMemo(
     () => trigger?.mode === 'actions' && hasConversation
-      ? COMPOSER_ACTIONS.filter((action) => matches(trigger.query, action.label, action.detail))
+      ? COMPOSER_ACTIONS.filter((action) => (action.id !== 'btw' || provider === 'claude')
+        && matches(trigger.query, action.label, action.detail))
       : [],
-    [trigger?.mode, trigger?.query, hasConversation],
+    [trigger?.mode, trigger?.query, hasConversation, provider],
   )
   const toolItems = useMemo(
     () => trigger?.mode === 'tools'
@@ -205,7 +210,7 @@ interface ComposerPaletteProps {
   onSkillPick: (skill: SkillSummary) => void
   onToolPick: (tool: ComposerToolItem) => void
   onConversationPick: (conversation: ConversationReference) => void
-  onAction: (action: ComposerAction) => void
+  onAction: (action: ComposerSlashItem) => void
   hasConversation: boolean
 }
 

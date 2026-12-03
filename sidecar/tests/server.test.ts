@@ -2726,3 +2726,40 @@ test("voix : onze secondes sans texte n’interrompent pas le flux ni sa répons
   expect(result.at(-2).text).toContain("réessayer");
   expect(result.at(-1)).toEqual({ type: "done", error: "outil annulé", cancelled: false });
 }, 15_000);
+
+test("/btw répond sans écrire dans la conversation et refuse celles qui n'ont pas de session Claude", async () => {
+  if (!current) throw new Error("serveur de test non démarré");
+  const bin = process.env.PUPITRE_CLAUDE_BIN;
+  process.env.PUPITRE_CLAUDE_BIN = join(import.meta.dir, "fake-bins/fake-claude-btw");
+  try {
+    const project = await createProject(tmpdir());
+    const created = await postJson("/api/conversations", {
+      projectId: project.id, provider: "claude", model: "haiku", message: "salut",
+    });
+    const { id } = await created.json() as { id: string };
+    const events = async () => await (await fetch(`${current!.baseUrl}/api/conversations/${id}/events`)).json() as StoredEvent[];
+    const limite = performance.now() + 3_000;
+    while (!(await events()).some((event) => event.type === "status" && event.state === "done") && performance.now() < limite) {
+      await Bun.sleep(20);
+    }
+    const before = await events();
+
+    const answered = await postJson(`/api/conversations/${id}/side-question`, { question: "et ça ?", history: [] });
+    expect(answered.status).toBe(200);
+    expect(await answered.json()).toEqual({ answer: "réponse à part" });
+    expect(await events()).toEqual(before);
+
+    expect((await postJson(`/api/conversations/${id}/side-question`, { question: "  " })).status).toBe(400);
+    expect((await postJson(`/api/conversations/${id}/side-question`, { question: "q", history: [{ question: 1 }] })).status).toBe(400);
+    expect((await postJson("/api/conversations/inconnue/side-question", { question: "q" })).status).toBe(404);
+  } finally {
+    if (bin === undefined) delete process.env.PUPITRE_CLAUDE_BIN;
+    else process.env.PUPITRE_CLAUDE_BIN = bin;
+  }
+});
+
+test("le chemin des fichiers déposés est un réglage booléen", async () => {
+  const saved = await putJson("/api/settings", { droppedFilePaths: true });
+  expect(await saved.json()).toMatchObject({ droppedFilePaths: true });
+  expect((await putJson("/api/settings", { droppedFilePaths: "oui" })).status).toBe(400);
+});
