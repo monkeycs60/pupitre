@@ -161,6 +161,45 @@ function rehypeActionPanel(sections: SectionRange[]) {
   }
 }
 
+const CALLOUTS: Record<string, { tone: string; label: string }> = {
+  NOTE: { tone: 'accent', label: 'Note' },
+  TIP: { tone: 'good', label: 'Conseil' },
+  IMPORTANT: { tone: 'accent', label: 'Important' },
+  WARNING: { tone: 'warn', label: 'Attention' },
+  CAUTION: { tone: 'bad', label: 'Danger' },
+}
+const CALLOUT_MARK = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*([^\n]*)\n?/iu
+
+function toCallout(quote: any): void {
+  const paragraph = quote.children?.find((child: any) => child.type === 'element')
+  const first = paragraph?.tagName === 'p' ? paragraph.children?.[0] : null
+  const mark = first?.type === 'text' ? CALLOUT_MARK.exec(first.value) : null
+  if (!mark) return
+  const callout = CALLOUTS[mark[1].toUpperCase()]
+  first.value = first.value.slice(mark[0].length)
+  if (!first.value) paragraph.children.shift()
+  if (paragraph.children.length === 0) quote.children.splice(quote.children.indexOf(paragraph), 1)
+  quote.properties = { ...quote.properties, className: ['markdown-callout', `is-${callout.tone}`] }
+  quote.children.unshift({
+    type: 'element',
+    tagName: 'p',
+    properties: { className: ['markdown-callout-title'] },
+    children: [{ type: 'text', value: mark[2].trim() || callout.label }],
+  })
+}
+
+function rehypeCallouts() {
+  const visit = (node: any) => {
+    if (!Array.isArray(node?.children)) return
+    for (const child of node.children) {
+      if (child.type !== 'element') continue
+      if (child.tagName === 'blockquote') toCallout(child)
+      visit(child)
+    }
+  }
+  return visit
+}
+
 /** Section d'appartenance d'un élément, d'après sa ligne dans la source. */
 function sectionAt(sections: SectionRange[], line: number): SectionKind {
   return sections.find((section) => line >= section.from && line <= section.to)?.kind
@@ -601,7 +640,7 @@ function MarkdownImpl({
   const format = useContext(ActionFormatContext)
   const { source, sections, scores, rehypePlugins } = useMemo(() => {
     const normalized = normalizeActionChecklists(children, format)
-    return { ...normalized, rehypePlugins: [[rehypeActionPanel, normalized.sections]] as any }
+    return { ...normalized, rehypePlugins: [rehypeCallouts, [rehypeActionPanel, normalized.sections]] as any }
   }, [children, format])
   return (
     // `scope` identifie le message : l'état des cases survit alors à une

@@ -37,6 +37,28 @@ describe('Markdown commit block', () => {
   })
 })
 
+describe('Markdown callouts', () => {
+  test('transforme > [!TIP] Titre en encadré titré, sans le marqueur', () => {
+    const { container } = render(<Markdown>{'> [!TIP] Verdict\n> **La chaîne tient.** Huit sur dix.\n>\n> Second paragraphe.'}</Markdown>)
+    const callout = container.querySelector('blockquote')!
+    expect(callout.className).toBe('markdown-callout is-good')
+    expect(callout.querySelector('.markdown-callout-title')?.textContent).toBe('Verdict')
+    expect(callout.textContent).not.toContain('[!TIP]')
+    expect(callout.querySelectorAll('p')).toHaveLength(3)
+    expect(callout.querySelector('strong')?.textContent).toBe('La chaîne tient.')
+  })
+
+  test('prend le libellé du type sans titre et laisse une citation ordinaire intacte', () => {
+    const { container } = render(<Markdown>{'> [!caution]\n> Crédit épuisé.\n\n> Une citation.'}</Markdown>)
+    const [callout, quote] = Array.from(container.querySelectorAll('blockquote'))
+    expect(callout.className).toBe('markdown-callout is-bad')
+    expect(callout.querySelector('.markdown-callout-title')?.textContent).toBe('Danger')
+    expect(callout.querySelectorAll('p')[1]?.textContent).toBe('Crédit épuisé.')
+    expect(quote.className).toBe('')
+    expect(quote.textContent?.trim()).toBe('Une citation.')
+  })
+})
+
 describe('Markdown images', () => {
   test('sert les images importées par la route média du sidecar', () => {
     render(<Markdown>{'![Capture](/media/capture.png)'}</Markdown>)

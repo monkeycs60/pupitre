@@ -83,7 +83,11 @@ export async function commitPaths(args: {
 const DESCRIPTION =
   "Publie dans le fil Pupitre un document que tu as créé. Formats : HTML, PDF, CSV, TSV, XLSX, DOCX, Markdown, TXT et JSON. "
   + "Utilise cet outil pour livrer un plan, un audit, un brainstorming, une approche "
-  + "ou tout contenu visuel riche qui serait pénible en long Markdown. Le fichier doit "
+  + "ou tout contenu visuel riche qui serait pénible en long Markdown. "
+  + "Un rapport sans captures ni vidéos se publie en Markdown (.md), rendu nativement par Pupitre au thème de l'app : "
+  + "titre `#` qui dit le résultat, une phrase de contexte, le verdict en encadré `> [!TIP] Verdict` "
+  + "(TIP bon, WARNING mitigé, CAUTION mauvais, NOTE neutre), puis les preuves en blocs ```pupitre-ui "
+  + "(stats, chart, compare, list), tableaux et schémas Mermaid, une section `##` par idée. Le fichier doit "
   + "respecter une limite de 2 Mio pour les formats texte et 10 Mio pour PDF/Office, et être situé dans le projet courant ou dans le dossier "
   + "temporaire de l’OS. Pupitre l’affiche dans un aperçu "
   + "sandboxé, l’indexe, génère sa miniature et le conserve jusqu’à suppression explicite. "

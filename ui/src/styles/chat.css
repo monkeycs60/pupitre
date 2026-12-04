@@ -2390,3 +2390,37 @@ button.tool-activity.is-done.is-open .tool-activity-state::before { transform: r
   align-items: center;
   gap: 5px;
 }
+
+blockquote.markdown-callout {
+  --callout: var(--accent);
+  --callout-soft: var(--accent-soft);
+  margin: var(--space-3) 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  color: var(--text);
+  background: var(--callout-soft);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-lg);
+}
+blockquote.markdown-callout.is-good { --callout: var(--ok); --callout-soft: var(--ok-soft); }
+blockquote.markdown-callout.is-warn { --callout: var(--warn); --callout-soft: var(--warn-soft); }
+blockquote.markdown-callout.is-bad { --callout: var(--danger); --callout-soft: var(--danger-soft); }
+blockquote.markdown-callout > :last-child { margin-bottom: 0; }
+.markdown-callout-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-1);
+  color: var(--callout);
+  font-size: var(--text-xs);
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.markdown-callout-title::before {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  background: currentColor;
+  border-radius: 50%;
+  content: "";
+}

@@ -83,6 +83,25 @@ montre les valeurs exactes ; le survol et les flèches du clavier aussi.
 {"type":"stats","title":"Exemple : ce mois-ci","items":[{"label":"Conversations","value":"184","delta":"+12 %","tone":"good","hint":"contre 164 en octobre"},{"label":"Coût moyen d'un tour","value":"0,08 $","delta":"-0,02 $","tone":"good"},{"label":"Tours en échec","value":"7","delta":"+3","tone":"bad"}]}
 ```
 
+## Encadrés
+
+Une citation qui commence par `[!TIP]`, `[!NOTE]`, `[!IMPORTANT]`,
+`[!WARNING]` ou `[!CAUTION]` devient un encadré coloré. Le texte qui suit sur
+la même ligne lui sert de titre.
+
+> [!TIP] Verdict
+> La chaîne tient de bout en bout : huit accès sur dix répondent.
+
+> [!WARNING]
+> L'API payante est à court de crédit.
+
+## Rapports
+
+Un rapport, un audit ou une étude que l'agent publie en Markdown s'affiche
+dans le fil avec ces mêmes composants, au thème de Pupitre. Il se range dans
+les pièces jointes, s'ouvre en plein écran et se corrige avec « Modifier ».
+Un rapport qui embarque des captures ou des vidéos reste un document HTML.
+
 ## Panneau de fin de réponse
 
 Les blocs *TODO* et *FOLLOW-UP* d'une réponse se rangent dans un même panneau :

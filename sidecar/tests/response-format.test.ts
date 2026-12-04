@@ -31,9 +31,11 @@ test("le premier intitulé est celui demandé à l'agent", () => {
   expect(preamble).toContain("*IDÉES*");
 });
 
-test("les livrables de réflexion longs privilégient un HTML éphémère", () => {
+test("les rapports longs deviennent un Markdown publié, rendu nativement", () => {
   const preamble = actionFormatPreamble(DEFAULT_ACTION_FORMAT);
-  expect(preamble).toContain("document HTML autonome et éphémère");
+  expect(preamble).toContain("fichier Markdown écrit dans /tmp");
+  expect(preamble).toContain("> [!TIP] Verdict");
+  expect(preamble).toContain("HTML autonome à un rapport qui");
   expect(preamble).toContain("dans /tmp");
   expect(preamble).toContain("publish_document");
   expect(preamble).toContain("chemin depuis la racine de son dépôt");

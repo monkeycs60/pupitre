@@ -15,6 +15,7 @@ import type { HtmlDocument, HtmlDocumentState } from './types'
 import { documentDownloadUrl, htmlDocumentContentUrl, htmlDocumentExternalUrl, hasTauriRuntime } from './transport'
 import { useNow } from './useNow'
 import { DelimitedTable } from './DelimitedTable'
+import { MarkdownDocument } from './MarkdownDocument'
 import { embeddedPreviewUrl, MediaLightbox, useDocumentMediaZoom } from './DocumentMediaZoom'
 
 function formatBytes(value: number): string {
@@ -406,7 +407,7 @@ export function HtmlDocumentCard({
             : 'Le contenu de ce document a été supprimé.'}
         </p>
       ) : isOpen ? (
-        <div className="html-document-preview">
+        <div className={`html-document-preview${documentKind === 'markdown' ? ' is-native' : ''}`}>
           {editable && isEditing && source !== null ? (
             <div className="html-document-editor">
               <textarea aria-label={`Modifier ${document.title}`} value={source} onChange={(event) => { setSource(event.target.value); setSaveState('idle') }} spellCheck={false} />
@@ -415,6 +416,8 @@ export function HtmlDocumentCard({
           ) : null}
           {isDelimited && delimitedSource !== null ? (
             <DelimitedTable content={delimitedSource} kind={documentKind} />
+          ) : previewUrl && documentKind === 'markdown' ? (
+            <MarkdownDocument url={previewUrl} scope={block.documentId} />
           ) : previewUrl && !isDelimited ? (
             <iframe
               ref={previewFrameRef}
