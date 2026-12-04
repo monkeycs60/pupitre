@@ -168,7 +168,7 @@ const defaultDeps: DiffereDeps = {
   capture: (stream, onChunk) => startPcm16Capture(stream, RATE, (buffer) => onChunk(new Int16Array(buffer))),
   transcribe: transcribeVoice,
   turn: voiceTurn,
-  agents: listVoiceAgents,
+  agents: (callId) => listVoiceAgents(callId, true),
   cancel: cancelConversation,
   speak: speakVoice,
   player: () => new WebAudioPlayer(),

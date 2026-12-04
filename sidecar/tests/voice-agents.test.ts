@@ -443,3 +443,27 @@ test.each([
 ])("le surnom d’un agent tient en deux ou trois mots de sa tâche, jamais son projet : %s", (title, nickname) => {
   expect(agentNickname(title)).toBe(nickname);
 });
+
+test("un agent lancé à la main pendant l’appel rejoint son suivi au relevé suivant, et seule sa fin est annoncée", async () => {
+  const call = newCall();
+  const told = await (async () => {
+    h.agents.heard(call.id);
+    return h.agents.launch({ callId: call.id, ...demand });
+  })();
+  const manual = h.conversations.create({ projectId: h.affilae.id, provider: "claude", model: "sonnet-5.5", firstMessage: "Relance" });
+  h.finish(manual.id, "Première réponse lue avant l’appel ?");
+  h.start(manual.id);
+  const otherCall = newCall();
+  h.start(otherCall.id);
+
+  h.agents.followRunning(manual.id);
+  h.agents.followRunning(call.id);
+  h.agents.followRunning(call.id);
+
+  const views = h.agents.byCall(call.id);
+  expect(views.map((view) => [view.conversationId, view.origin])).toEqual([[told.conversationId, "created"], [manual.id, "followed"]]);
+  expect(views[1]).toMatchObject({ state: "running", news: null });
+  expect(h.agents.byCall(manual.id)).toEqual([]);
+  h.finish(manual.id, "Relancé et vérifié.");
+  expect(h.agents.news(call.id, manual.id).preamble).toContain("Relancé et vérifié.");
+});

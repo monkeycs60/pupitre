@@ -76,6 +76,7 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
       reserveCall: () => reserved ??= "conv-reservee",
       takeReservedCall: () => { const id = reserved; reserved = null; return id; },
       registerCall: (id) => { agentLog.push(`call ${id}`); },
+      followRunning: (id) => { agentLog.push(`follow ${id}`); },
       heard: (id) => { agentLog.push(`heard ${id}`); },
       unprompted: (id) => { agentLog.push(`unprompted ${id}`); },
       projectNames: () => ["Affilae", "Recall People"],
@@ -332,6 +333,17 @@ test("une réplique dite ou écrite compte comme une réponse de Clément, pas l
   service.written("conv-1");
 
   expect(agentLog).toEqual(["call conv-1", "heard conv-1", "heard conv-1"]);
+});
+
+test("seul le relevé du moteur d’appel rattache les agents lancés à la main, pas l’affichage des cartes", async () => {
+  const h = harness();
+
+  await h.service.handle(new Request("http://localhost/api/voice/agents?call=conv-1"), "/api/voice/agents");
+  expect(h.agentLog).toEqual([]);
+  const polled = await h.service.handle(new Request("http://localhost/api/voice/agents?call=conv-1&follow=1"), "/api/voice/agents");
+
+  expect(h.agentLog).toEqual(["follow conv-1"]);
+  expect(await polled!.json()).toEqual([{ conversationId: "agent-de-conv-1" }]);
 });
 
 test("agents : cartes de l'appel, lancement, refus rendu avec sa raison", async () => {

@@ -1652,8 +1652,9 @@ export interface VoiceAgent {
   news: number | null
 }
 
-export function listVoiceAgents(callId: string): Promise<VoiceAgent[]> {
-  return fetchJson(`/api/voice/agents?call=${encodeURIComponent(callId)}`)
+/** follow : l'appel en cours rattache à son suivi les agents qui travaillent, même lancés à la main. */
+export function listVoiceAgents(callId: string, follow = false): Promise<VoiceAgent[]> {
+  return fetchJson(`/api/voice/agents?call=${encodeURIComponent(callId)}${follow ? '&follow=1' : ''}`)
 }
 
 export function askJarvis(input: JarvisAskInput): Promise<{ jobId: string }> {

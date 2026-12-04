@@ -126,28 +126,36 @@ export class VoiceAgents {
 
   registerCall(callId: string) {
     this.deps.store.registerCall(callId);
-    this.followOngoing(callId);
+    this.followRunning(callId);
+    this.followUnreadQuestions(callId);
   }
 
-  /**
-   * Un agent au travail sera annoncé à sa fin ; une question non lue des dernières 48 h l'est tout de suite,
-   * sauf si un appel précédent l'a déjà dite.
-   */
-  private followOngoing(callId: string) {
+  /** Un agent au travail rejoint l'appel sans nouvelle : seule sa fin sera annoncée. */
+  followRunning(callId: string) {
     const { store, conversations, runner } = this.deps;
-    const followable = (id: string) => {
-      const conversation = conversations.get(id);
-      return id !== callId && !store.isCall(id) && conversation !== null && !conversation.archived && !conversation.deleted_at;
-    };
+    if (!store.isCall(callId)) return;
+    const tracked = new Set(store.byCall(callId).map((row) => row.conversation_id));
     for (const { conversationId } of runner.activeTurns()) {
-      if (followable(conversationId)) store.add(callId, conversationId, "followed", conversations.latestStatus(conversationId)?.id ?? 0);
+      if (!tracked.has(conversationId) && this.followable(callId, conversationId)) {
+        store.add(callId, conversationId, "followed", conversations.latestStatus(conversationId)?.id ?? 0);
+      }
     }
+  }
+
+  /** Une question non lue des dernières 48 h est annoncée tout de suite, sauf si un appel précédent l'a déjà dite. */
+  private followUnreadQuestions(callId: string) {
+    const { store, conversations, runner } = this.deps;
     const since = new Date((this.deps.now?.() ?? Date.now()) - RECENT_MS).toISOString();
     for (const unread of conversations.listUnread()) {
-      if (unread.updated_at < since || runner.isRunning(unread.id) || !followable(unread.id)) continue;
+      if (unread.updated_at < since || runner.isRunning(unread.id) || !this.followable(callId, unread.id)) continue;
       const answer = conversations.latestTurnAnswer(unread.id)?.trim() || null;
       if (agentState(false, conversations.latestStatus(unread.id), answer) === "question") store.add(callId, unread.id, "followed", store.lastReported(unread.id));
     }
+  }
+
+  private followable(callId: string, conversationId: string): boolean {
+    const conversation = this.deps.conversations.get(conversationId);
+    return conversationId !== callId && !this.deps.store.isCall(conversationId) && conversation !== null && !conversation.archived && !conversation.deleted_at;
   }
 
   reserveCall(): string {

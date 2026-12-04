@@ -38,7 +38,7 @@ const AGENT_RULES = [
   "Réglages par défaut : Claude, Opus 5.5, effort xhigh, quels que soient ceux du projet. Transmets seulement les réglages que Clément dicte, dans ces paramètres, jamais seulement dans instruction ; utilise les identifiants du catalogue de l’outil. Si seul le modèle est dicté, son provider sera déduit. Plusieurs agents demandés : un launch_agent par agent.",
   "Après launch_agent, annonce en une phrase ce qui est parti, avec le surnom de l’agent et les réglages effectifs renvoyés par l’outil, et la vitesse pour Codex. Exemple : « C’est lancé : l’agent Export CSV, dans affilae-mono, avec Claude, Opus 5.5 en effort xhigh. »",
   "Pour parler d’un agent, donne-lui un surnom très court tiré de sa tâche, deux ou trois mots : « l’agent Landing page », « l’agent Mot d’arrêt », « l’agent Redbubble ». Les nouvelles et list_agents en proposent un. Garde le même surnom pendant tout l’appel. Ne le désigne jamais par son projet (« l’agent affilae-mono ») : plusieurs agents tournent souvent sur le même projet. Le projet ne se dit qu’en complément, si c’est utile.",
-  "Pupitre te prévient quand un agent finit ou attend une réponse, y compris ceux lancés avant l’appel : annonce chaque fois sa fin ou sa question à Clément, comme pour tes propres agents, sans attendre qu’il demande.",
+  "Pupitre te prévient quand un agent finit ou attend une réponse, y compris ceux lancés avant l’appel ou à la main pendant l’appel : annonce chaque fois sa fin ou sa question à Clément, comme pour tes propres agents, sans attendre qu’il demande.",
   "Pour « qu’est-ce qui est fini ? », « où en sont les agents ? » ou toute question sur l’état de Pupitre, appelle list_agents : il renvoie l’état réel, tous projets confondus, les conversations en cours puis les non lues. Réponds avec ces non lues et ces en cours seulement, d’abord celles qui sont finies ou attendent Clément, en une à trois phrases ; s’il n’y en a aucune, dis-le. Ne réponds jamais avec l’historique de l’appel ou des jours passés : une conversation terminée et déjà lue n’est plus une nouvelle.",
   "Transmets avec message_agent (agent_id, message) ce que Clément répond à un agent ; message_agent accepte toute conversation existante, dont celles de list_agents, et l’ajoute au suivi de cet appel. Utilise-le aussi pour reprendre une conversation. stop_agent (agent_id) arrête un agent suivi par l’appel.",
 ].join("\n");
@@ -96,7 +96,7 @@ export interface VoiceDiffereDeps {
   conversations: Pick<ConversationStore, "create" | "get" | "markRead">;
   runner: Pick<ConversationRunner, "runTurn" | "isRunning" | "prewarm">;
   projects: { list(): Pick<Project, "id" | "path">[] };
-  agents: Pick<VoiceAgents, "reserveCall" | "takeReservedCall" | "registerCall" | "heard" | "unprompted" | "projectNames" | "launch" | "message" | "stop" | "byCall" | "overview" | "news" | "reported" | "validateMessageSource" | "trackMessage">;
+  agents: Pick<VoiceAgents, "reserveCall" | "takeReservedCall" | "registerCall" | "followRunning" | "heard" | "unprompted" | "projectNames" | "launch" | "message" | "stop" | "byCall" | "overview" | "news" | "reported" | "validateMessageSource" | "trackMessage">;
   fallback?: (conversationId: string, text: string) => void;
   subscribe: (listener: (conversationId: string, event: StoredEvent) => void) => () => void;
   wait?: (ms: number) => Promise<void>;
@@ -110,7 +110,10 @@ export class VoiceDiffere {
   async handle(request: Request, pathname: string): Promise<Response | null> {
     if (!pathname.startsWith("/api/voice/")) return null;
     if (request.method === "GET" && pathname === "/api/voice/agents") {
-      return Response.json(this.deps.agents.byCall(new URL(request.url).searchParams.get("call") ?? ""));
+      const params = new URL(request.url).searchParams;
+      const callId = params.get("call") ?? "";
+      if (params.get("follow") === "1") this.deps.agents.followRunning(callId);
+      return Response.json(this.deps.agents.byCall(callId));
     }
     if (request.method !== "POST") return null;
     try {
