@@ -437,7 +437,12 @@ test.each([
   ["Données géo de la démo Match AI (preprod + testing, TECH-25267)", "Données géo"],
   ["Taux d'impôt 2027 (ponctuel)", "Taux d'impôt 2027"],
   ["Mise à jour TECH-25408 sur develop", "Mise à jour"],
-  ["Refonte du bilan annuel Tediber pour Myriam", "Refonte du bilan"],
+  ["Refonte du bilan annuel Tediber pour Myriam", "Bilan annuel Tediber"],
+  ["Classement de la facture EDF", "Facture EDF"],
+  ["Réinitialisation du mot de passe préprod", "Mot de passe"],
+  ["Changement d'horaire", "Changement d'horaire"],
+  ["Ton plus humain, moins de tirets", "Ton plus humain"],
+  ["Passage à opus-5.5 par défaut", "Passage à opus-5.5"],
   ["Revue quotidienne des conversations", "Revue quotidienne"],
   ["?", "?"],
 ])("le surnom d’un agent tient en deux ou trois mots de sa tâche, jamais son projet : %s", (title, nickname) => {

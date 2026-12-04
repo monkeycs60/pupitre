@@ -376,15 +376,19 @@ function asksSomething(answer: string): boolean {
   return /\?\s*$/.test(answer) || /^\s*\*{0,2}TODO\*{0,2}\s*$/m.test(answer);
 }
 
+const NICKNAME_COMPLEMENTS = new Set(["de", "du", "des"]);
 const NICKNAME_BREAKS = new Set(["de", "des", "du", "d", "la", "le", "les", "l", "et", "ou", "a", "au", "aux", "en", "pour", "pendant", "avec", "sur", "dans", "par", "sans", "vers", "depuis", "qui", "que", "un", "une"]);
 
-/** Autour de « : », un côté d'un seul mot nomme le sujet (« Redbubble : vérifier la réponse ») ; sinon la seconde partie porte la tâche. */
+/**
+ * Autour de « : », un côté d'un seul mot nomme le sujet (« Redbubble : vérifier la réponse ») ; sinon la seconde partie porte la tâche.
+ * Un mot suivi de « de » cède la place à son complément : « Classement de la facture EDF » donne « Facture EDF ».
+ */
 export function agentNickname(title: string): string {
   const words = (segment: string) => segment.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word));
   const segments = title
     .replace(/\([^)]*\)|«[^»]*»|"[^"]*"/g, " ")
     .replace(/\b[A-Z][A-Z0-9]*-\d+\b/g, " ")
-    .replace(/[?!.…]+/g, " ")
+    .replace(/[?!.…,;]+(?=\s|$)/g, " ")
     .split(/\s:\s|:\s/)
     .map(words)
     .filter((segment) => segment.length > 0);
@@ -392,7 +396,10 @@ export function agentNickname(title: string): string {
   const tail = segments.at(-1) ?? [];
   const chosen = segments.length < 2 || head.length === 1 || tail.length === 1 ? head : tail;
   const linking = (word: string | undefined) => word !== undefined && NICKNAME_BREAKS.has(plain(word));
-  const kept = chosen.slice(chosen.findIndex((word) => !linking(word))).slice(0, 3);
+  const fromContent = (list: string[]) => list.slice(list.findIndex((word) => !linking(word)));
+  let content = fromContent(chosen);
+  if (content.length > 2 && NICKNAME_COMPLEMENTS.has(plain(content[1]!))) content = fromContent(content.slice(1));
+  const kept = content.slice(0, 3);
   while (linking(kept.at(-1))) kept.pop();
   const nickname = kept.join(" ") || title.trim();
   return nickname.charAt(0).toLocaleUpperCase("fr") + nickname.slice(1);
