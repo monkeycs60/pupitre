@@ -144,7 +144,6 @@ export function createVoiceController(options: {
 /** Ce que fait l'agent, dit en quelques mots à partir du nom de son outil. */
 export function toolActivity(tool: string, place = 'la Maison'): string {
   const name = tool.replace(/^mcp__/, '').toLowerCase()
-  if (name.includes('prepare_agent')) return 'prépare un agent'
   if (name.includes('launch_agent')) return 'lance un agent'
   if (name.includes('list_agents')) return 'regarde où en sont les agents'
   if (name.includes('message_agent')) return 'répond à un agent'

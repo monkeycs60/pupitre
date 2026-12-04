@@ -20,7 +20,7 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
   let runningChecks = 0;
   let warmed = 0;
   const agentLog: string[] = [];
-  const preparations: unknown[] = [];
+  const launches: unknown[] = [];
   const prewarms: unknown[] = [];
   let reserved: string | null = null;
   const deps: VoiceDiffereDeps = {
@@ -78,13 +78,12 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
       registerCall: (id) => { agentLog.push(`call ${id}`); },
       heard: (id) => { agentLog.push(`heard ${id}`); },
       unprompted: (id) => { agentLog.push(`unprompted ${id}`); },
-      dropDrafts: (id) => { agentLog.push(`drop ${id}`); },
       projectNames: () => ["Affilae", "Recall People"],
-      prepare: (input) => {
-        preparations.push(input);
-        return { draftId: "d1", project: input.project, title: input.title, provider: "claude", model: "opus-5.5", effort: "xhigh", speed: "standard" };
+      launch: async (input) => {
+        launches.push(input);
+        if (input.project === "Facebook") throw new VoiceAgentError(404, "projet « Facebook » inconnu");
+        return { conversationId: "agent-1", title: input.title, provider: "claude", model: "opus-5.5", effort: "xhigh", speed: "standard" } as never;
       },
-      launch: async () => { throw new VoiceAgentError(409, "attends son oui"); },
       message: async () => null,
       stop: async () => null,
       byCall: (id) => [{ conversationId: `agent-de-${id}` }] as never,
@@ -98,7 +97,7 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
     },
     wait: async () => undefined,
   };
-  return { service: new VoiceDiffere(deps), hold: () => { let release!: () => void; waiting = new Promise<void>((resolve) => { release = resolve; }); return release; }, fallbacks, setEvents: (events: typeof responseEvents) => { responseEvents = events; }, fail: (error: Error) => { thrown = error; }, turns, created, reads, agentLog, preparations, prewarms, warmed: () => warmed, setRunning: (value: boolean) => { running = value; } };
+  return { service: new VoiceDiffere(deps), hold: () => { let release!: () => void; waiting = new Promise<void>((resolve) => { release = resolve; }); return release; }, fallbacks, setEvents: (events: typeof responseEvents) => { responseEvents = events; }, fail: (error: Error) => { thrown = error; }, turns, created, reads, agentLog, launches, prewarms, warmed: () => warmed, setRunning: (value: boolean) => { running = value; } };
 }
 
 function post(path: string, body: unknown): [Request, string] {
@@ -196,7 +195,7 @@ test("fin d'appel : le rangement part sans attendre la réponse, consignes hors 
   await (await service.handle(...post("/api/voice/turn", { conversationId: null, text: "" })))!.text();
 
   const response = await service.handle(...post("/api/voice/turn", { conversationId: "conv-1", text: "", closing: true }));
-  expect(agentLog).toEqual(["call conv-1", "unprompted conv-1", "drop conv-1"]);
+  expect(agentLog).toEqual(["call conv-1", "unprompted conv-1"]);
 
   expect(await lines(response)).toEqual([
     { type: "conversation", projectId: "p-maison", conversationId: "conv-1" },
@@ -335,42 +334,45 @@ test("une réplique dite ou écrite compte comme une réponse de Clément, pas l
   expect(agentLog).toEqual(["call conv-1", "heard conv-1", "heard conv-1"]);
 });
 
-test("agents : cartes de l'appel, préparation, refus rendu avec sa raison", async () => {
+test("agents : cartes de l'appel, lancement, refus rendu avec sa raison", async () => {
   const { service } = harness();
 
   const cards = await service.handle(new Request("http://localhost/api/voice/agents?call=conv-1"), "/api/voice/agents");
-  const prepared = await service.handle(...post("/api/voice/agents/prepare", { callId: "conv-1", project: "Affilae", title: "T", instruction: "I" }));
-  const refused = await service.handle(...post("/api/voice/agents/launch", { callId: "conv-1", draftId: "d1" }));
+  const launched = await service.handle(...post("/api/voice/agents/launch", { callId: "conv-1", project: "Affilae", title: "T", instruction: "I" }));
+  const refused = await service.handle(...post("/api/voice/agents/launch", { callId: "conv-1", project: "Facebook", title: "T", instruction: "I" }));
   const unknown = await service.handle(...post("/api/voice/agents/autre", { callId: "conv-1" }));
+  const prepare = await service.handle(...post("/api/voice/agents/prepare", { callId: "conv-1" }));
 
   expect(await cards!.json()).toEqual([{ conversationId: "agent-de-conv-1" }]);
-  expect(await prepared!.json()).toMatchObject({ draftId: "d1", project: "Affilae", title: "T", provider: "claude", model: "opus-5.5", effort: "xhigh", speed: "standard" });
-  expect(refused!.status).toBe(409);
-  expect(await refused!.json()).toEqual({ error: "attends son oui" });
+  expect(await launched!.json()).toMatchObject({ conversationId: "agent-1", title: "T", provider: "claude", model: "opus-5.5", effort: "xhigh", speed: "standard" });
+  expect(refused!.status).toBe(404);
+  expect(await refused!.json()).toEqual({ error: "projet « Facebook » inconnu" });
   expect(unknown!.status).toBe(404);
+  expect(prepare!.status).toBe(404);
 });
 
-test("les réglages préparés traversent la route HTTP sans être perdus ni convertis", async () => {
-  const { service, preparations } = harness();
+test("les réglages dictés traversent la route HTTP sans être perdus ni convertis", async () => {
+  const { service, launches } = harness();
   const input = { callId: "conv-1", project: "Maison", title: "T", instruction: "I", provider: "codex", model: "gpt-6-luna", effort: "xhigh", speed: "fast" };
-  expect((await service.handle(...post("/api/voice/agents/prepare", input)))!.status).toBe(200);
-  expect(preparations).toEqual([input]);
-  await service.handle(...post("/api/voice/agents/prepare", { ...input, effort: 42 }));
-  expect(preparations[1]).toEqual({ ...input, effort: 42 });
+  expect((await service.handle(...post("/api/voice/agents/launch", input)))!.status).toBe(200);
+  expect(launches).toEqual([input]);
+  await service.handle(...post("/api/voice/agents/launch", { ...input, effort: 42 }));
+  expect(launches[1]).toEqual({ ...input, effort: 42 });
 });
 
-test("les consignes vocales imposent les réglages effectifs dans la confirmation, y compris les défauts et les tâches Maison", async () => {
+test("les consignes vocales lancent sans confirmation, avec Opus 5.5 xhigh par défaut, y compris pour les tâches Maison", async () => {
   const { service, turns } = harness();
-  await (await service.handle(...post("/api/voice/turn", { conversationId: null, text: "Prépare une tâche avec Opus" })))!.text();
+  await (await service.handle(...post("/api/voice/turn", { conversationId: null, text: "Lance un agent sur l'export" })))!.text();
   const preamble = turns[0]!.options.preamble!;
-  expect(preamble).toContain("provider?, model?, effort?, speed?");
+  expect(preamble).toContain("appelle tout de suite launch_agent (project, title, instruction, provider?, model?, effort?, speed?)");
+  expect(preamble).toContain("ne demande jamais « je lance ? »");
+  expect(preamble).toContain("pose une seule question, puis lance dès sa réponse");
+  expect(preamble).toContain("Réglages par défaut : Claude, Opus 5.5, effort xhigh, quels que soient ceux du projet");
   expect(preamble).toContain("jamais seulement dans instruction");
-  expect(preamble).toContain("réglages par défaut du projet");
-  expect(preamble).toContain("effectifs renvoyés par l’outil");
-  expect(preamble).toContain("même si Clément n’a précisé aucun réglage");
-  expect(preamble).toContain("Opus 5.5 en effort xhigh, je lance ?");
-  expect(preamble).toContain("seulement s'il dit oui");
-  expect(preamble).toContain("dans la Maison suit aussi le parcours prepare_agent puis launch_agent");
+  expect(preamble).toContain("un launch_agent par agent");
+  expect(preamble).toContain("avec le surnom de l’agent et les réglages effectifs renvoyés par l’outil");
+  expect(preamble).toContain("dans la Maison se confie aussi à un agent avec launch_agent");
+  expect(preamble).not.toContain("prepare_agent");
 });
 
 

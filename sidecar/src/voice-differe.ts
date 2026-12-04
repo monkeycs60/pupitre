@@ -28,15 +28,15 @@ const CALL_LABEL = "Appel vocal";
 const BRIEF = [
   "Clément te parle comme à son bras droit, de n'importe quel sujet. Réponds avec ce que sait la Maison (wiki, Vrac, agenda) et fais ce qu'il demande.",
   "Avant de parler d'un proche, lis sa fiche dans `wiki/gens/` ; avant de parler de films, lis `wiki/films.md`. Ne redemande pas ce qui y est déjà. S'il veut que tu l'interroges, pose une question à la fois et relance sur sa réponse.",
-  "Une tâche de plus d'une minute dans la Maison suit aussi le parcours prepare_agent puis launch_agent décrit ci-dessous, avec les réglages dictés ou les défauts du projet : elle part dans une conversation en arrière-plan après confirmation.",
+  "Une tâche de plus d'une minute dans la Maison se confie aussi à un agent avec launch_agent, comme décrit ci-dessous : elle part dans une conversation en arrière-plan.",
   "Recherche web : l'outil WebSearch, jamais Tavily, Exa, Parallel ni Firecrawl Cloud, dont les crédits sont limités. Pour lire une page connue : `FIRECRAWL_CLOUD=off firecrawl-local scrape <url> --public-only --markdown`, gratuit et local.",
   "Ne range rien de toi-même pendant l'appel : un dernier message te le demandera.",
 ].join("\n");
 
 const AGENT_RULES = [
-  "Un travail dans un autre projet se confie à un agent de ce projet : n'y touche pas toi-même. Appelle prepare_agent (project, title, instruction, provider?, model?, effort?, speed?). Transmets les réglages dictés dans ces paramètres, jamais seulement dans instruction ; utilise les identifiants du catalogue de l’outil. Si seul le modèle est dicté, son provider sera déduit. Sans précision, omets les paramètres correspondants : Pupitre propose les réglages par défaut du projet.",
-  "Après prepare_agent, redis la tâche et le projet en une phrase avec le provider, le modèle et l’effort effectifs renvoyés par l’outil, et la vitesse pour Codex, même si Clément n’a précisé aucun réglage. Exemple : « Pour cette tâche dans Maison, avec Claude, Opus 5.5 en effort xhigh, je lance ? » Ne confirme jamais des réglages avant le résultat de prepare_agent.",
-  "Appelle launch_agent (draft_id) au tour suivant, seulement s'il dit oui. S'il corrige, prépare à nouveau ; s'il refuse, n'en parle plus.",
+  "Un travail dans un autre projet se confie à un agent de ce projet : n'y touche pas toi-même. Quand Clément demande de lancer un agent ou de confier une tâche, appelle tout de suite launch_agent (project, title, instruction, provider?, model?, effort?, speed?) : ne redis pas la demande pour la faire confirmer et ne demande jamais « je lance ? ». Seule exception, une vraie ambiguïté (demande pas comprise, projet ou tâche pas clairs, projet refusé par l’outil) : pose une seule question, puis lance dès sa réponse.",
+  "Réglages par défaut : Claude, Opus 5.5, effort xhigh, quels que soient ceux du projet. Transmets seulement les réglages que Clément dicte, dans ces paramètres, jamais seulement dans instruction ; utilise les identifiants du catalogue de l’outil. Si seul le modèle est dicté, son provider sera déduit. Plusieurs agents demandés : un launch_agent par agent.",
+  "Après launch_agent, annonce en une phrase ce qui est parti, avec le surnom de l’agent et les réglages effectifs renvoyés par l’outil, et la vitesse pour Codex. Exemple : « C’est lancé : l’agent Export CSV, dans affilae-mono, avec Claude, Opus 5.5 en effort xhigh. »",
   "Pour parler d’un agent, donne-lui un surnom très court tiré de sa tâche, deux ou trois mots : « l’agent Landing page », « l’agent Mot d’arrêt », « l’agent Redbubble ». Les nouvelles et list_agents en proposent un. Garde le même surnom pendant tout l’appel. Ne le désigne jamais par son projet (« l’agent affilae-mono ») : plusieurs agents tournent souvent sur le même projet. Le projet ne se dit qu’en complément, si c’est utile.",
   "Pupitre te prévient quand un agent finit ou attend une réponse, y compris ceux lancés avant l’appel : annonce chaque fois sa fin ou sa question à Clément, comme pour tes propres agents, sans attendre qu’il demande.",
   "Pour « qu’est-ce qui est fini ? », « où en sont les agents ? » ou toute question sur l’état de Pupitre, appelle list_agents : il renvoie l’état réel, tous projets confondus, les conversations en cours puis les non lues. Réponds avec ces non lues et ces en cours seulement, d’abord celles qui sont finies ou attendent Clément, en une à trois phrases ; s’il n’y en a aucune, dis-le. Ne réponds jamais avec l’historique de l’appel ou des jours passés : une conversation terminée et déjà lue n’est plus une nouvelle.",
@@ -96,7 +96,7 @@ export interface VoiceDiffereDeps {
   conversations: Pick<ConversationStore, "create" | "get" | "markRead">;
   runner: Pick<ConversationRunner, "runTurn" | "isRunning" | "prewarm">;
   projects: { list(): Pick<Project, "id" | "path">[] };
-  agents: Pick<VoiceAgents, "reserveCall" | "takeReservedCall" | "registerCall" | "heard" | "unprompted" | "dropDrafts" | "projectNames" | "prepare" | "launch" | "message" | "stop" | "byCall" | "overview" | "news" | "reported" | "validateMessageSource" | "trackMessage">;
+  agents: Pick<VoiceAgents, "reserveCall" | "takeReservedCall" | "registerCall" | "heard" | "unprompted" | "projectNames" | "launch" | "message" | "stop" | "byCall" | "overview" | "news" | "reported" | "validateMessageSource" | "trackMessage">;
   fallback?: (conversationId: string, text: string) => void;
   subscribe: (listener: (conversationId: string, event: StoredEvent) => void) => () => void;
   wait?: (ms: number) => Promise<void>;
@@ -177,8 +177,7 @@ export class VoiceDiffere {
     const text = (key: string) => typeof body[key] === "string" ? body[key] : "";
     const callId = text("callId");
     switch (action) {
-      case "prepare": return this.deps.agents.prepare({ callId, project: text("project"), title: text("title"), instruction: text("instruction"), provider: body.provider, model: body.model, effort: body.effort, speed: body.speed });
-      case "launch": return this.deps.agents.launch({ callId, draftId: text("draftId") });
+      case "launch": return this.deps.agents.launch({ callId, project: text("project"), title: text("title"), instruction: text("instruction"), provider: body.provider, model: body.model, effort: body.effort, speed: body.speed });
       case "message": return this.deps.agents.message({ callId, agentId: text("agentId"), message: text("message") });
       case "stop": return this.deps.agents.stop({ callId, agentId: text("agentId") });
       case "list": return this.deps.agents.overview(callId);
@@ -244,7 +243,6 @@ export class VoiceDiffere {
     return this.queued(conversationId, (settled) => {
       if (body.closing === true) {
         agents.unprompted(conversationId);
-        agents.dropDrafts(conversationId);
         const prompt = closingPrompt();
         void this.deps.runner.runTurn(conversationId, prompt.visible, [], [], { responseFormat: false, preamble: prompt.preamble })
           .then((outcome) => {

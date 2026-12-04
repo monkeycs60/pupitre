@@ -2598,7 +2598,7 @@ test("Jarvis répond par le sidecar, avec les en-têtes de Tauri", async () => {
   expect((await postJson("/api/jarvis/ask", { question: "" })).status).toBe(400);
 });
 
-test("voix de bout en bout : MCP prépare, attend une réponse, lance et persiste les réglages jusqu'au CLI", async () => {
+test("voix de bout en bout : MCP lance sans confirmation, Opus 5.5 xhigh par défaut jusqu'au CLI", async () => {
   const { deps, db, server, baseUrl } = current!;
   const root = mkdtempSync(join(tmpdir(), "voice-launch-e2e-"));
   mkdirSync(join(root, "maison"));
@@ -2616,7 +2616,7 @@ test("voix de bout en bout : MCP prépare, attend une réponse, lance et persist
       request: (path, body) => fetch(`${baseUrl}${path}`, { method: "POST", headers: jsonHeaders(), body: JSON.stringify(body) }),
     }),
   });
-  const opened = await postJson("/api/voice/turn", { text: "Prépare une tâche avec Opus 5.5 en effort xhigh" });
+  const opened = await postJson("/api/voice/turn", { text: "Lance un agent qui vérifie la voix dans Maison" });
   const opening = (await opened.text()).trim().split("\n").map((line) => JSON.parse(line));
   const callId = opening[0].conversationId;
   const mcp = createPupitreServer({ conversationId: callId, port: server.port!, voiceCall: true });
@@ -2625,28 +2625,20 @@ test("voix de bout en bout : MCP prépare, attend une réponse, lance et persist
   await Promise.all([mcp.connect(left), client.connect(right)]);
   try {
     const tools = await client.listTools();
-    const schema = tools.tools.find((tool) => tool.name === "prepare_agent")!.inputSchema;
+    expect(tools.tools.map((tool) => tool.name)).not.toContain("prepare_agent");
+    const schema = tools.tools.find((tool) => tool.name === "launch_agent")!.inputSchema;
     expect(Object.keys(schema.properties!)).toEqual(expect.arrayContaining(["provider", "model", "effort", "speed"]));
     expect(schema.required).toEqual(["project", "title", "instruction"]);
     const textOf = (result: Awaited<ReturnType<typeof client.callTool>>) => (result.content as Array<{ text: string }>)[0]!.text;
     const args = { project: "Maison", title: "Vérification voix", instruction: "Réponds uniquement OK." };
-    const proposed = textOf(await client.callTool({ name: "prepare_agent", arguments: args }));
-    expect(proposed).toContain("provider claude, modèle sonnet-5.5, effort low, vitesse standard");
-    const chosen = textOf(await client.callTool({ name: "prepare_agent", arguments: { ...args, model: "opus-5.5", effort: "xhigh" } }));
-    expect(chosen).toContain("provider claude, modèle opus-5.5, effort xhigh, vitesse standard");
-    expect(chosen).toContain("je lance ?");
-    const draftId = chosen.match(/draft_id ([a-f0-9]+)/)![1]!;
-    const refused = await client.callTool({ name: "launch_agent", arguments: { draft_id: draftId } });
-    expect(refused.isError).toBe(true);
-    expect(textOf(refused)).toContain("pas encore répondu");
-    expect(deps.conversations.listByProject(project.id)).toHaveLength(1);
-    const confirmed = await postJson("/api/voice/turn", { conversationId: callId, text: "Oui, lance avec ces réglages" });
-    await confirmed.text();
     const argsFile = join(root, "claude-args");
     process.env.FAKE_CLAUDE_ARGS_FILE = argsFile;
     try {
-      const launched = await client.callTool({ name: "launch_agent", arguments: { draft_id: draftId } });
+      const launched = await client.callTool({ name: "launch_agent", arguments: args });
       expect(launched.isError).not.toBe(true);
+      expect(textOf(launched)).toContain("l’agent Vérification voix (Maison)");
+      expect(textOf(launched)).toContain("Réglages : provider claude, modèle opus-5.5, effort xhigh.");
+      expect(textOf(launched)).toContain("sans demander de confirmation");
       const agentId = textOf(launched).match(/agent_id ([a-f0-9-]+)/)![1]!;
       await waitForRunnerIdle(agentId);
       const listed = await (await fetch(`${baseUrl}/api/projects/${project.id}/conversations`)).json() as Array<{ id: string }>;
@@ -2654,8 +2646,6 @@ test("voix de bout en bout : MCP prépare, attend une réponse, lance et persist
       expect(stored).toMatchObject({ project_id: project.id, title: args.title, provider: "claude", model: "opus-5.5", effort: "xhigh", speed: "standard" });
       expect(readFileSync(argsFile, "utf8")).toContain("--model claude-opus-5-5");
       expect(readFileSync(argsFile, "utf8")).toContain("--effort xhigh");
-      const replay = await client.callTool({ name: "launch_agent", arguments: { draft_id: draftId } });
-      expect(replay.isError).toBe(true);
       expect(deps.conversations.listByProject(project.id)).toHaveLength(2);
       const unread = textOf(await client.callTool({ name: "list_agents", arguments: {} }));
       expect(unread).toStartWith("Non lue, ");

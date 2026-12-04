@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import type { ConversationRunner } from "./runner";
 import type { ConversationStore } from "./stores/conversations";
-import { FALLBACK_PROJECT_LAUNCH_CONFIG, type Project, type ProjectLaunchConfig } from "./stores/projects";
+import type { Project, ProjectLaunchConfig } from "./stores/projects";
 import { isProvider } from "./events";
 import { DEFAULTS_BY_PROVIDER, EFFORTS_BY_PROVIDER, MODELS_BY_PROVIDER, SPEEDS } from "./provider-options";
 
@@ -9,6 +9,7 @@ const MAX_INSTRUCTION = 8000;
 const MAX_ANSWER_CARD = 400;
 const MAX_ANSWER_NEWS = 4000;
 const RECENT_MS = 48 * 3_600_000;
+const VOICE_LAUNCH_CONFIG = { provider: "claude", model: "opus-5.5", effort: "xhigh", speed: "standard" } as const satisfies ProjectLaunchConfig;
 
 export class VoiceAgentError extends Error {
   constructor(readonly status: number, message: string) {
@@ -107,33 +108,18 @@ export interface VoiceAgentSettingsInput {
   speed?: unknown;
 }
 
-export interface VoiceAgentDraft extends ProjectLaunchConfig {
-  draftId: string;
-  project: string;
-  title: string;
-}
-
-interface Draft {
-  callId: string;
-  project: Pick<Project, "id" | "name">;
-  title: string;
-  instruction: string;
-  heard: number;
-  launchConfig: ProjectLaunchConfig;
-}
+export type VoiceAgentLaunch = VoiceAgentView & ProjectLaunchConfig;
 
 export interface VoiceAgentsDeps {
   store: VoiceAgentStore;
-  conversations: Pick<ConversationStore, "get" | "listByProject" | "listUnread" | "rename" | "latestStatus" | "latestToolStartSince" | "latestTurnAnswer" | "latestMessageText">;
+  conversations: Pick<ConversationStore, "get" | "listUnread" | "rename" | "latestStatus" | "latestToolStartSince" | "latestTurnAnswer" | "latestMessageText">;
   runner: Pick<ConversationRunner, "isRunning" | "activeTurns">;
-  projects: { list(): Array<Pick<Project, "id" | "name" | "path" | "default_launch_config" | "archived_at">> };
+  projects: { list(): Array<Pick<Project, "id" | "name" | "path" | "archived_at">> };
   request: (path: string, body: unknown) => Promise<Response>;
   now?: () => number;
 }
 
 export class VoiceAgents {
-  private drafts = new Map<string, Draft>();
-  private heardTurns = new Map<string, number>();
   private attended = new Set<string>();
 
   constructor(private deps: VoiceAgentsDeps) {}
@@ -173,54 +159,34 @@ export class VoiceAgents {
   }
 
   heard(callId: string) {
-    if (!this.deps.store.isCall(callId)) return;
-    this.heardTurns.set(callId, this.heardCount(callId) + 1);
-    this.attended.add(callId);
+    if (this.deps.store.isCall(callId)) this.attended.add(callId);
   }
 
   unprompted(callId: string) {
     this.attended.delete(callId);
   }
 
-  dropDrafts(callId: string) {
-    for (const [id, draft] of this.drafts) if (draft.callId === callId) this.drafts.delete(id);
-  }
-
   projectNames(): string[] {
     return this.openProjects().map((project) => project.name);
   }
 
-  prepare(input: { callId: string; project: string; title: string; instruction: string } & VoiceAgentSettingsInput): VoiceAgentDraft {
-    this.requireCall(input.callId);
+  async launch(input: { callId: string; project: string; title: string; instruction: string } & VoiceAgentSettingsInput): Promise<VoiceAgentLaunch> {
+    this.requireAttended(input.callId);
     const project = this.resolveProject(input.project);
     const title = input.title.trim().slice(0, 80);
     const instruction = input.instruction.trim().slice(0, MAX_INSTRUCTION);
     if (!title || !instruction) throw new VoiceAgentError(400, "titre et consigne requis");
-    const launchConfig = this.resolveLaunchConfig(project.id, input);
-    this.dropDrafts(input.callId);
-    const draftId = crypto.randomUUID().slice(0, 8);
-    this.drafts.set(draftId, { callId: input.callId, project, title, instruction, launchConfig, heard: this.heardCount(input.callId) });
-    return { draftId, project: project.name, title, ...launchConfig };
-  }
-
-  async launch(input: { callId: string; draftId: string }): Promise<VoiceAgentView> {
-    this.requireAttended(input.callId);
-    const draft = this.drafts.get(input.draftId);
-    if (!draft || draft.callId !== input.callId) throw new VoiceAgentError(404, "préparation inconnue ou abandonnée : recommence avec prepare_agent");
-    if (this.heardCount(input.callId) <= draft.heard) {
-      throw new VoiceAgentError(409, "Clément n'a pas encore répondu : redis sa demande en une phrase et attends son oui");
-    }
-    this.drafts.delete(input.draftId);
+    const launchConfig = resolveLaunchConfig(input);
     const response = await this.deps.request("/api/conversations", {
-      projectId: draft.project.id,
-      ...draft.launchConfig,
-      message: `${draft.instruction}\n\nDemande dictée par Clément pendant un appel vocal : un nom propre peut être mal transcrit.`,
+      projectId: project.id,
+      ...launchConfig,
+      message: `${instruction}\n\nDemande dictée par Clément pendant un appel vocal : un nom propre peut être mal transcrit.`,
     });
     if (!response.ok) throw new VoiceAgentError(502, `lancement refusé : ${await errorOf(response)}`);
     const { id } = await response.json() as { id: string };
-    this.deps.conversations.rename(id, draft.title);
+    this.deps.conversations.rename(id, title);
     this.deps.store.add(input.callId, id);
-    return this.view(this.deps.store.get(id, input.callId)!)!;
+    return { ...this.view(this.deps.store.get(id, input.callId)!)!, ...launchConfig };
   }
 
   async message(input: { callId: string; agentId: string; message: string }) {
@@ -332,10 +298,6 @@ export class VoiceAgents {
     };
   }
 
-  private heardCount(callId: string): number {
-    return this.heardTurns.get(callId) ?? 0;
-  }
-
   private requireCall(callId: string) {
     if (!this.deps.store.isCall(callId)) throw new VoiceAgentError(403, "réservé aux appels vocaux");
   }
@@ -367,37 +329,25 @@ export class VoiceAgents {
     }
     return found[0]!;
   }
+}
 
-  private resolveLaunchConfig(projectId: string, input: VoiceAgentSettingsInput): ProjectLaunchConfig {
-    const defaults = this.launchConfig(projectId);
-    if (input.provider !== undefined && !isProvider(input.provider)) throw new VoiceAgentError(400, "provider invalide");
-    const modelProvider = input.model === undefined ? undefined : Object.entries(MODELS_BY_PROVIDER)
-      .find(([, models]) => (models as readonly unknown[]).includes(input.model))?.[0];
-    if (input.model !== undefined && !modelProvider) throw new VoiceAgentError(400, "modèle inconnu : utilise un identifiant du catalogue de prepare_agent");
-    const provider = isProvider(input.provider) ? input.provider : isProvider(modelProvider) ? modelProvider : defaults.provider;
-    if (modelProvider && modelProvider !== provider) throw new VoiceAgentError(400, `modèle incompatible avec ${provider}`);
-    const changedProvider = provider !== defaults.provider;
-    const model = typeof input.model === "string" ? input.model : changedProvider ? DEFAULTS_BY_PROVIDER[provider].model : defaults.model;
-    const efforts: readonly unknown[] = EFFORTS_BY_PROVIDER[provider];
-    const effort = input.effort === undefined
-      ? efforts.includes(defaults.effort) ? defaults.effort : DEFAULTS_BY_PROVIDER[provider].effort
-      : input.effort;
-    if (typeof effort !== "string" || !efforts.includes(effort)) throw new VoiceAgentError(400, `effort invalide pour ${provider}`);
-    const speed = input.speed === undefined ? provider === "codex" ? defaults.speed : "standard" : input.speed;
-    if (typeof speed !== "string" || !(SPEEDS as readonly string[]).includes(speed)) throw new VoiceAgentError(400, "vitesse invalide");
-    if (provider !== "codex" && speed === "fast") throw new VoiceAgentError(400, `vitesse fast indisponible pour ${provider}`);
-    return { provider, model, effort, speed: speed as ProjectLaunchConfig["speed"] };
-  }
-
-  private launchConfig(projectId: string) {
-    const configured = this.openProjects().find((project) => project.id === projectId)?.default_launch_config;
-    if (configured) return configured;
-    const latest = this.deps.conversations.listByProject(projectId)
-      .filter((conversation) => !conversation.routine_id && !this.deps.store.isCall(conversation.id))
-      .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
-    if (!latest) return FALLBACK_PROJECT_LAUNCH_CONFIG;
-    return { provider: latest.provider, model: latest.model, effort: latest.effort ?? "medium", speed: latest.speed ?? "standard" };
-  }
+function resolveLaunchConfig(input: VoiceAgentSettingsInput): ProjectLaunchConfig {
+  if (input.provider !== undefined && !isProvider(input.provider)) throw new VoiceAgentError(400, "provider invalide");
+  const modelProvider = input.model === undefined ? undefined : Object.entries(MODELS_BY_PROVIDER)
+    .find(([, models]) => (models as readonly unknown[]).includes(input.model))?.[0];
+  if (input.model !== undefined && !modelProvider) throw new VoiceAgentError(400, "modèle inconnu : utilise un identifiant du catalogue de launch_agent");
+  const provider = isProvider(input.provider) ? input.provider : isProvider(modelProvider) ? modelProvider : VOICE_LAUNCH_CONFIG.provider;
+  if (modelProvider && modelProvider !== provider) throw new VoiceAgentError(400, `modèle incompatible avec ${provider}`);
+  const model = typeof input.model === "string" ? input.model : provider === VOICE_LAUNCH_CONFIG.provider ? VOICE_LAUNCH_CONFIG.model : DEFAULTS_BY_PROVIDER[provider].model;
+  const efforts: readonly unknown[] = EFFORTS_BY_PROVIDER[provider];
+  const effort = input.effort === undefined
+    ? efforts.includes(VOICE_LAUNCH_CONFIG.effort) ? VOICE_LAUNCH_CONFIG.effort : DEFAULTS_BY_PROVIDER[provider].effort
+    : input.effort;
+  if (typeof effort !== "string" || !efforts.includes(effort)) throw new VoiceAgentError(400, `effort invalide pour ${provider}`);
+  const speed = input.speed === undefined ? VOICE_LAUNCH_CONFIG.speed : input.speed;
+  if (typeof speed !== "string" || !(SPEEDS as readonly string[]).includes(speed)) throw new VoiceAgentError(400, "vitesse invalide");
+  if (provider !== "codex" && speed === "fast") throw new VoiceAgentError(400, `vitesse fast indisponible pour ${provider}`);
+  return { provider, model, effort, speed: speed as ProjectLaunchConfig["speed"] };
 }
 
 const NEWS_LABELS: Record<VoiceAgentState, string> = {

@@ -87,7 +87,7 @@ test('les outils courants se disent en mots simples', () => {
   expect(toolActivity('mcp__pupitre__find_image')).toBe('cherche des images')
   expect(toolActivity('WebSearch')).toBe('cherche sur le web')
   expect(toolActivity('mcp__clickup__get_task')).toBe('utilise get_task')
-  expect(toolActivity('mcp__pupitre__prepare_agent')).toBe('prépare un agent')
+  expect(toolActivity('mcp__pupitre__launch_agent')).toBe('lance un agent')
   expect(toolActivity('mcp__pupitre__message_agent')).toBe('répond à un agent')
 })
 

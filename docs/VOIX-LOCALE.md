@@ -35,8 +35,8 @@ pkill -f "[p]upitre-speech/runtime/server.py"
 
 ## Piloter d'autres projets pendant un appel
 
-L'appel est une conversation du projet Maison, inscrite dans la table `voice_calls`. Elle seule reçoit les outils MCP `prepare_agent`, `launch_agent`, `list_agents`, `message_agent` et `stop_agent`.
+L'appel est une conversation du projet Maison, inscrite dans la table `voice_calls`. Elle seule reçoit les outils MCP `launch_agent`, `list_agents`, `message_agent` et `stop_agent`.
 
-- `launch_agent` est refusé tant que Clément n'a rien répondu depuis `prepare_agent`.
+- `launch_agent` lance l'agent sans confirmation, mais seulement dans un tour où Clément a parlé : jamais pendant l'annonce d'une nouvelle. Ses réglages par défaut sont Claude, Opus 5.5 en effort xhigh, quels que soient ceux du projet ; seuls les réglages dictés s'en écartent.
 - Un agent lancé est une conversation normale de son projet, reliée à l'appel dans `voice_agents`. Les cartes de l'appel lisent `GET /api/voice/agents?call=<id>`.
 - Quand un agent finit, l'interface attend un silence et demande un tour `news` : l'agent vocal résume le message reçu comme une donnée, sans pouvoir rien envoyer pendant ce tour.

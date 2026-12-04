@@ -1,10 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { agentNickname, type VoiceAgentDraft, type VoiceAgentStatus, type VoiceAgentView } from "./voice-agents";
+import { agentNickname, type VoiceAgentLaunch, type VoiceAgentStatus, type VoiceAgentView } from "./voice-agents";
 import { PROVIDERS } from "./events";
 import { EFFORTS_BY_PROVIDER, MODELS_BY_PROVIDER, SPEEDS } from "./provider-options";
 
-export const VOICE_TOOLS = ["prepare_agent", "launch_agent", "list_agents", "message_agent", "stop_agent"] as const;
+export const VOICE_TOOLS = ["launch_agent", "list_agents", "message_agent", "stop_agent"] as const;
 
 const ALWAYS_LOADED = { "anthropic/alwaysLoad": true };
 
@@ -65,29 +65,24 @@ export function registerVoiceTools(server: McpServer, context: VoiceToolContext)
     }
   };
 
-  server.registerTool("prepare_agent", {
-    title: "Préparer un agent dans un projet",
+  server.registerTool("launch_agent", {
+    title: "Lancer un agent dans un projet",
     _meta: ALWAYS_LOADED,
-    description: "Prépare un agent dans un autre projet Pupitre, sans le lancer. Transmets les réglages dictés via provider, model, effort et speed. Les paramètres omis suivent les réglages du projet ; un modèle seul détermine son provider. Annonce la tâche, le projet et les réglages effectifs renvoyés, puis demande « je lance ? » avant launch_agent.",
+    description: "Lance tout de suite un agent dans un projet Pupitre, dès que Clément demande de lancer un agent ou de confier une tâche, sans lui faire confirmer. Une seule question avant, et seulement en cas de vraie ambiguïté : demande pas comprise, projet ou tâche pas clairs. Réglages par défaut : Claude, Opus 5.5, effort xhigh, quels que soient ceux du projet ; ne transmets provider, model, effort ou speed que si Clément les dicte. Un modèle seul détermine son provider. Plusieurs agents demandés : un appel par agent.",
     inputSchema: {
       project: z.string().min(1).describe("Nom du projet, même approximatif."),
-      title: z.string().min(1).max(80).describe("Titre court de la conversation."),
+      title: z.string().min(1).max(80).describe("Titre court de la conversation, d'où vient le surnom de l'agent."),
       instruction: z.string().min(1).describe("Consigne complète, compréhensible sans l'appel : but, faits utiles, critère de fin."),
-      provider: z.enum(PROVIDERS).optional().describe("Provider dicté ; sinon déduit du modèle ou hérité du projet."),
-      model: z.enum(Object.values(MODELS_BY_PROVIDER).flat()).optional().describe(`Modèle dicté, identifiant exact. Catalogue par provider : ${JSON.stringify(MODELS_BY_PROVIDER)}. Omettre pour suivre le défaut.`),
-      effort: z.enum([...new Set(Object.values(EFFORTS_BY_PROVIDER).flat())]).optional().describe(`Effort dicté. Efforts par provider : ${JSON.stringify(EFFORTS_BY_PROVIDER)}. Omettre pour suivre le défaut compatible.`),
-      speed: z.enum(SPEEDS).optional().describe("Vitesse dictée : standard ou fast ; fast est réservé à Codex. Omettre pour suivre le défaut compatible."),
+      provider: z.enum(PROVIDERS).optional().describe("Provider dicté ; sinon déduit du modèle, ou Claude."),
+      model: z.enum(Object.values(MODELS_BY_PROVIDER).flat()).optional().describe(`Modèle dicté, identifiant exact. Catalogue par provider : ${JSON.stringify(MODELS_BY_PROVIDER)}. Omettre pour Opus 5.5.`),
+      effort: z.enum([...new Set(Object.values(EFFORTS_BY_PROVIDER).flat())]).optional().describe(`Effort dicté. Efforts par provider : ${JSON.stringify(EFFORTS_BY_PROVIDER)}. Omettre pour xhigh.`),
+      speed: z.enum(SPEEDS).optional().describe("Vitesse dictée : standard ou fast ; fast est réservé à Codex. Omettre pour standard."),
     },
   }, (args) => guarded(async () => {
-    const draft = await call<VoiceAgentDraft>("prepare", args);
-    return `Prêt, pas lancé : « ${draft.title} » dans ${draft.project}, draft_id ${draft.draftId}. Réglages effectifs : provider ${draft.provider}, modèle ${draft.model}, effort ${draft.effort}, vitesse ${draft.speed}. Annonce la tâche, le projet, le provider, le modèle et l’effort, ainsi que la vitesse pour Codex, puis demande « je lance ? » et attends le oui de Clément.`;
+    const agent = await call<VoiceAgentLaunch>("launch", args);
+    const speed = agent.provider === "codex" ? `, vitesse ${agent.speed}` : "";
+    return `Lancé : ${describe(agent)}. Réglages : provider ${agent.provider}, modèle ${agent.model}, effort ${agent.effort}${speed}. Annonce en une phrase ce qui est parti, avec le surnom de l'agent et ces réglages, sans demander de confirmation.`;
   }));
-  server.registerTool("launch_agent", {
-    title: "Lancer l'agent préparé",
-    _meta: ALWAYS_LOADED,
-    description: "Lance un agent préparé, seulement après le oui parlé de Clément. Refusé tant qu'il n'a pas répondu.",
-    inputSchema: { draft_id: z.string().min(1) },
-  }, (args) => guarded(async () => `Lancé : ${describe(await call<VoiceAgentView>("launch", { draftId: args.draft_id }))}`));
   server.registerTool("list_agents", {
     title: "Où en sont les agents",
     _meta: ALWAYS_LOADED,
