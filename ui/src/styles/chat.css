@@ -500,6 +500,59 @@
   margin: 0;
 }
 
+.message-row-user .user-message {
+  position: relative;
+}
+
+.message-time {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+
+.message-row-user:hover .message-time {
+  opacity: 1;
+}
+
+.user-avatar {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-self: flex-end;
+  align-items: center;
+  justify-content: center;
+  margin-left: var(--space-2);
+  overflow: hidden;
+  background: var(--neutral-soft);
+  border-radius: 50%;
+}
+
+.user-avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.user-avatar img[hidden] {
+  display: none;
+}
+
+.user-avatar-default {
+  width: 78%;
+  height: 78%;
+  margin-top: 22%;
+  fill: var(--text-faint);
+}
+
 .conversation-mention {
   display: inline;
   padding: 0 4px;
@@ -2515,3 +2568,9 @@ details.markdown-details > :not(summary) {
   margin-left: var(--space-3);
 }
 details.markdown-details > :last-child:not(summary) { margin-bottom: var(--space-3); }
+
+.markdown-report-missing {
+  margin: 0 0 var(--space-6);
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+}

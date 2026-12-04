@@ -123,48 +123,6 @@ test('affiche un document CSV sous forme de tableau', async () => {
   expect(screen.queryByTitle('Aperçu de Contacts')).toBeNull()
 })
 
-test('rend un rapport Markdown avec les composants de Pupitre, sans iframe', async () => {
-  const report = [
-    '# La chaîne tient',
-    '',
-    '> [!WARNING] Verdict',
-    '> Deux accès sur dix tombent.',
-    '',
-    '```pupitre-ui',
-    '{"type":"stats","items":[{"label":"Accès testés","value":"10"},{"label":"En panne","value":"2","tone":"bad"}]}',
-    '```',
-    '',
-    '| Accès | État |',
-    '|---|---|',
-    '| Reddit | En panne |',
-  ].join('\n')
-  globalThis.fetch = mock((input: string | URL | Request) => {
-    const url = String(input)
-    if (url.includes('/view-token')) {
-      return Promise.resolve(Response.json({ token: 'token-1', expiresAt: '2099-08-11T10:01:00.000Z' }, { status: 201 }))
-    }
-    if (url.includes('/content?token=')) return Promise.resolve(new Response(report))
-    return Promise.resolve(Response.json({
-      id: 'document-1', conversationId: 'conversation-1', title: 'Étude test', summary: null,
-      kind: 'markdown', mimeType: 'text/markdown', originalName: 'etude.md', sizeBytes: report.length, sha256: 'hash',
-      createdAt: block.createdAt, expiresAt: null, retainedAt: block.createdAt, expiredAt: null,
-      deletedAt: null, state: 'retained',
-    }))
-  }) as typeof fetch
-
-  const { container } = render(createElement(HtmlDocumentCard, { block: { ...block, documentKind: 'markdown' }, defaultOpen: true }))
-
-  expect(await screen.findByRole('heading', { level: 1, name: 'La chaîne tient' })).toBeTruthy()
-  expect(container.querySelector('.html-document-preview.is-native')).toBeTruthy()
-  expect(container.querySelector('blockquote.markdown-callout.is-warn .markdown-callout-title')?.textContent).toBe('Verdict')
-  expect(screen.getByText('Accès testés')).toBeTruthy()
-  expect(screen.getByRole('cell', { name: 'Reddit' })).toBeTruthy()
-  expect(container.querySelector('iframe')).toBeNull()
-  expect(container.querySelector('pre')).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Ouvrir ↗' })).toBeNull()
-  expect(screen.getByRole('button', { name: 'Plein écran' })).toBeTruthy()
-})
-
 test('agrandit une image envoyée par l’aperçu et se ferme avec Échap', async () => {
   globalThis.fetch = mock((input: string | URL | Request) => {
     const url = String(input)

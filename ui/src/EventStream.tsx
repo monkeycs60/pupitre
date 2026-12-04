@@ -10,6 +10,7 @@ import { CodeExcerptCard } from './CodeExcerptCard'
 import { ForkCard } from './ForkCard'
 import { SideQuestionCard } from './SideQuestionCard'
 import { HtmlDocumentCard } from './HtmlDocumentCard'
+import { MarkdownReport } from './MarkdownDocument'
 import { TurnWorkGroup } from './TurnWorkGroup'
 import { foldTurns } from './turnWork'
 import { memo } from 'react'
@@ -49,7 +50,7 @@ function EventStreamImpl({
 }: EventStreamProps) {
   const rendered: ReactNode[] = []
   const blocks = foldTurns(streamBlocks)
-  const newestHtmlDocumentId = blocks.findLast((item) => item.kind === 'html-document')?.id
+  const newestHtmlDocumentId = blocks.findLast((item) => item.kind === 'html-document' && item.documentKind !== 'markdown')?.id
   const newestTurnFooter = blocks.findLast((item) => item.kind === 'turn-footer')
   const newestSideQuestionId = blocks.findLast((item) => item.kind === 'side-question')?.id
   const newestTurnFooterId = newestTurnFooter?.id
@@ -107,6 +108,8 @@ function EventStreamImpl({
           <ForkCard key={block.id} block={block} />
         ) : block.kind === 'code-excerpt' ? (
           <CodeExcerptCard key={block.id} block={block} />
+        ) : block.kind === 'html-document' && block.documentKind === 'markdown' ? (
+          <MarkdownReport key={block.id} block={block} />
         ) : block.kind === 'html-document' ? (
           <HtmlDocumentCard
             key={block.id}

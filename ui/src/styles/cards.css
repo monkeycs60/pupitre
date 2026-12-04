@@ -476,8 +476,6 @@
   min-height: 0;
   background: var(--bg-raised);
 }
-.html-document-preview.is-native:has(.html-document-editor) { height: min(680px, 72vh); }
-.html-document-card.is-expanded .html-document-preview.is-native,
 .asset-document-preview .html-document-preview.is-native { max-height: none; }
 .html-document-preview.is-native > p { color: var(--text-muted); }
 .markdown-document-scroll { flex: 1; min-height: 0; overflow: auto; }

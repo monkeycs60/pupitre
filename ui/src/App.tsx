@@ -41,6 +41,7 @@ import {
   setAppVisibility,
 } from './api'
 import { ActionFormatContext } from './actionHeadings'
+import { UserAvatarContext, useUserAvatarSetting } from './UserAvatar'
 import { useActionFormat } from './useActionFormat'
 import { useAppNotifications } from './useAppNotifications'
 import type { ReportTab } from './ActivityReportView'
@@ -221,6 +222,7 @@ function App() {
   // Intitulés reconnus pour les blocs d'actions : chargés une fois, diffusés à
   // tout le rendu Markdown.
   const actionFormat = useActionFormat()
+  const userAvatar = useUserAvatarSetting()
   /** Configuration du projet ouverte depuis le diagnostic de contexte. */
   const [projectSettingsOpen, setProjectSettingsOpen] = useState(false)
   const [restartStatus, setRestartStatus] = useState<'idle' | 'running' | 'error'>('idle')
@@ -1162,6 +1164,7 @@ function App() {
 
   return (
     <ActionFormatContext.Provider value={actionFormat}>
+    <UserAvatarContext.Provider value={userAvatar}>
     {/* Le rail se déplie normalement par-dessus la zone de contenu, sans la
         refluer. Impossible dans la vue Design : le panneau est une webview, une
         surface de l'OS, et elle se dessine au-dessus du DOM, donc le rail déplié
@@ -1462,6 +1465,7 @@ function App() {
         </div>
       ) : null}
     </main>
+    </UserAvatarContext.Provider>
     </ActionFormatContext.Provider>
   )
 }

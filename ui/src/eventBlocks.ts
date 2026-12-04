@@ -6,6 +6,7 @@ interface UserBlock {
   text: string
   images: string[]
   attachments: Attachment[]
+  createdAt?: string
   steering?: boolean
   queued?: boolean
   remote?: boolean

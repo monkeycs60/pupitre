@@ -264,3 +264,57 @@ test('signale un message tapé depuis l’app Claude', () => {
   expect(container.querySelector('.turn-origin')).toBeNull()
   cleanup()
 })
+
+test('un message de l’utilisateur porte son avatar et son jour et heure, révélés au survol', async () => {
+  const { UserAvatarContext } = await import('./UserAvatar')
+  const blocks = groupEvents([
+    { id: 1, type: 'user-message', text: 'premier', images: [], createdAt: '2026-12-03T22:16:00.000Z' },
+    { id: 2, type: 'user-message', text: 'second', images: [], createdAt: '2025-03-01T08:05:00.000Z' },
+  ] as Parameters<typeof groupEvents>[0])
+  const { container, rerender } = render(<EventStream {...callbacks} blocks={blocks} />)
+
+  const times = [...container.querySelectorAll('.message-row-user time.message-time')]
+  expect(times.map((time) => time.getAttribute('datetime'))).toEqual(['2026-12-03T22:16:00.000Z', '2025-03-01T08:05:00.000Z'])
+  expect(times[0]?.textContent).toMatch(/^(jeudi 3|vendredi 4) décembre à \d\d:16$/)
+  expect(times[1]?.textContent).toContain('2025')
+  expect(container.querySelectorAll('.message-row-user .user-avatar svg.user-avatar-default')).toHaveLength(2)
+  expect(container.querySelector('.message-row-user .user-avatar img')).toBeNull()
+
+  rerender(
+    <UserAvatarContext.Provider value={{ avatar: 'clement.jpg', setAvatar: () => {} }}>
+      <EventStream {...callbacks} blocks={blocks} />
+    </UserAvatarContext.Provider>,
+  )
+  const photos = [...container.querySelectorAll<HTMLImageElement>('.message-row-user .user-avatar img')]
+  expect(photos).toHaveLength(2)
+  expect(photos[0]?.getAttribute('src')).toBe('/media/clement.jpg')
+  expect(container.querySelector('.message-row-assistant .user-avatar')).toBeNull()
+  cleanup()
+})
+
+test('un rapport Markdown se lit dans le fil comme une réponse, sans cadre de document', async () => {
+  const defaultFetch = globalThis.fetch
+  const report = '# La chaîne tient\n\n> [!WARNING] Verdict\n> Deux accès sur dix tombent.\n\n| Accès | État |\n|---|---|\n| Reddit | En panne |'
+  globalThis.fetch = ((input: string | URL | Request) => {
+    const url = String(input)
+    if (url.includes('/view-token')) return Promise.resolve(Response.json({ token: 't', expiresAt: '2099-01-01T00:00:00.000Z' }, { status: 201 }))
+    if (url.includes('/documents/rapport/content')) return Promise.resolve(new Response(report))
+    return Promise.resolve(new Response('absent', { status: 404 }))
+  }) as typeof fetch
+  const ref = (id: number, documentId: string, title: string) => ({
+    id, type: 'document-ref', documentId, title, kind: 'markdown', mimeType: 'text/markdown',
+    originalName: `${documentId}.md`, sizeBytes: 120, createdAt: '2026-12-04T10:00:00.000Z', expiresAt: null,
+  })
+  const blocks = groupEvents([ref(1, 'rapport', 'Étude'), ref(2, 'efface', 'Ancien audit')] as Parameters<typeof groupEvents>[0])
+  const { container } = render(<EventStream {...callbacks} blocks={blocks} />)
+
+  const heading = await screen.findByRole('heading', { level: 1, name: 'La chaîne tient' })
+  expect(heading.closest('.message-row-assistant .assistant-message.markdown-report')).toBeTruthy()
+  expect(container.querySelector('blockquote.markdown-callout.is-warn')).toBeTruthy()
+  expect(screen.getByRole('cell', { name: 'Reddit' })).toBeTruthy()
+  expect(container.querySelector('.html-document-card')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Télécharger' })).toBeNull()
+  expect(await screen.findByText('Rapport « Ancien audit » indisponible')).toBeTruthy()
+  globalThis.fetch = defaultFetch
+  cleanup()
+})

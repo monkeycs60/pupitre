@@ -1,5 +1,6 @@
 import { ThemePicker } from './ThemePicker'
 import { ReadingSettings } from './ReadingSettings'
+import { AvatarSettings } from './UserAvatar'
 import { SidecarJournalCard } from './SidecarJournalCard'
 import { useEffect, useState } from 'react'
 import {
@@ -364,10 +365,11 @@ export function AppSettingsView({ instance = null, quotas = EMPTY_QUOTAS }: {
       <div className="settings-card" id="settings-appearance">
         <div>
           <h2>Apparence</h2>
-          <p>Thème, taille du texte et largeur du fil, appliqués tout de suite sur cet ordinateur.</p>
+          <p>Thème, taille du texte, largeur du fil et photo de profil, appliqués tout de suite sur cet ordinateur.</p>
         </div>
         <ThemePicker />
         <ReadingSettings />
+        <AvatarSettings />
       </div>
 
       {instance?.instance === 'stable' ? (

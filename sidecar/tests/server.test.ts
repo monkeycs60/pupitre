@@ -2883,6 +2883,16 @@ test("/fork refuse une consigne vide, une conversation inconnue, neuve ou d'un a
   expect((await postJson(`/api/conversations/${codex.id}/fork`, { message: "x" })).status).toBe(400);
 }));
 
+test("la photo de profil est une image du dossier media, effaçable", async () => {
+  const name = current!.deps.media.importBytes(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), "jpg");
+  const saved = await putJson("/api/settings", { userAvatar: name });
+  expect(await saved.json()).toMatchObject({ userAvatar: name });
+  expect((await putJson("/api/settings", { userAvatar: "absente.jpg" })).status).toBe(400);
+  expect((await putJson("/api/settings", { userAvatar: "../pupitre.db" })).status).toBe(400);
+  expect((await putJson("/api/settings", { userAvatar: current!.deps.media.importBytes(new Uint8Array([1]), "pdf") })).status).toBe(400);
+  expect(await (await putJson("/api/settings", { userAvatar: null })).json()).toMatchObject({ userAvatar: null });
+});
+
 test("le chemin des fichiers déposés est un réglage booléen", async () => {
   const saved = await putJson("/api/settings", { droppedFilePaths: true });
   expect(await saved.json()).toMatchObject({ droppedFilePaths: true });

@@ -3053,6 +3053,17 @@ export function createServer(deps: ServerDeps) {
             deps.settings.set("droppedFilePaths", body.droppedFilePaths);
             updated = true;
           }
+          if ("userAvatar" in body) {
+            const avatar = body.userAvatar;
+            if (avatar !== null && (typeof avatar !== "string" || !/^[\w-]+\.(png|jpe?g|webp|gif|avif)$/iu.test(avatar))) {
+              throw new HttpError(400, "photo de profil invalide : png, jpg, webp, gif ou avif");
+            }
+            if (avatar !== null && !existsSync(deps.media.absolutePath(avatar))) {
+              throw new HttpError(400, "photo de profil introuvable");
+            }
+            deps.settings.set("userAvatar", avatar);
+            updated = true;
+          }
           if ("activityReportHour" in body) {
             if (typeof body.activityReportHour !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(body.activityReportHour)) {
               throw new HttpError(400, "heure du rapport invalide");
@@ -3636,6 +3647,7 @@ export function createServer(deps: ServerDeps) {
           if (!deps.conversations.get(sideQuestionId)) throw new HttpError(404, "conversation inconnue");
           deps.events.broadcast(sideQuestionId, deps.conversations.appendStoredEvent(sideQuestionId, {
             type: "side-question", questionId, question, answer, createdAt: new Date().toISOString(),
+            ...(body.duringTurn === true ? { duringTurn: true } : {}),
           }));
           return json({ answer });
         }

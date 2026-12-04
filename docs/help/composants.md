@@ -97,9 +97,10 @@ la même ligne lui sert de titre.
 
 ## Rapports
 
-Un rapport, un audit ou une étude que l'agent publie en Markdown s'affiche
-dans le fil avec ces mêmes composants, au thème de Pupitre. Il se range dans
-les pièces jointes, s'ouvre en plein écran et se corrige avec « Modifier ».
+Un rapport, un audit ou une étude que l'agent publie en Markdown se lit dans
+le fil comme une réponse, sans cadre de document, avec ces mêmes composants.
+Il se range aussi dans les pièces jointes de la conversation. Pour une page HTML
+sur mesure, demande-la à l'agent : elle garde sa carte avec aperçu et plein écran.
 
 Les captures et les vidéos citées par leur chemin local sont copiées dans
 Pupitre au moment de la publication. Deux médias seuls sur une ligne se placent

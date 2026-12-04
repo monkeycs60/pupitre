@@ -226,7 +226,7 @@ function shellApplyPatchEdits(
 
 /** Regroupe les événements bruts d'une conversation en blocs affichables. */
 export function groupEvents(
-  events: ReadonlyArray<AppEvent & { id?: number }>,
+  events: ReadonlyArray<AppEvent & { id?: number; createdAt?: string }>,
   initialTurnNumber = 0,
 ): StreamBlock[] {
   const blocks: StreamBlock[] = []
@@ -276,6 +276,7 @@ export function groupEvents(
           text: event.text,
           images: event.images,
           attachments: event.attachments ?? [],
+          ...(event.createdAt ? { createdAt: event.createdAt } : {}),
           ...(event.steering ? { steering: true } : {}),
           ...(event.queued ? { queued: true } : {}),
           ...(event.remote ? { remote: true } : {}),

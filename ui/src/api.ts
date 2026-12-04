@@ -181,6 +181,7 @@ export interface Settings {
   /** Minutes entre deux passes de la veille Haiku ; 0 la coupe. */
   nudgeIntervalMinutes?: number
   droppedFilePaths?: boolean
+  userAvatar?: string | null
 }
 
 export interface RunningApplication {

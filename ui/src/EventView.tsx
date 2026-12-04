@@ -14,6 +14,7 @@ import { sendMessage } from './api'
 import { toolPresentation } from './toolPresentation'
 import { toolDiff } from './toolDiff'
 import { ToolDiffView } from './ToolDiffView'
+import { UserAvatar, messageDayTime } from './UserAvatar'
 
 interface EventViewProps {
   block: EventBlock
@@ -25,6 +26,12 @@ interface EventViewProps {
   resendConversationId?: string
   /** Le tour a sa ligne repliée, qui porte déjà l'état et la durée. */
   turnFolded?: boolean
+}
+
+function MessageTime({ iso }: { iso: string }) {
+  const label = messageDayTime(iso)
+  if (label === null) return null
+  return <time className="message-time" dateTime={iso}>{label}</time>
 }
 
 export function ImageGallery({
@@ -415,6 +422,7 @@ function EventViewImpl({ block, live = false, onImageOpen, onImageLoad, turnFoot
       return (
         <article className="message-row message-row-user" data-event-id={eventIdOfBlock(block.id)}>
           <div className="message-bubble user-message">
+            {block.createdAt ? <MessageTime iso={block.createdAt} /> : null}
             {block.remote ? (
               <span className="message-steering-label message-remote-label" title="Envoyé depuis claude.ai ou l’app mobile Claude">
                 <Icon name="phone" size={12} />
@@ -434,6 +442,7 @@ function EventViewImpl({ block, live = false, onImageOpen, onImageLoad, turnFoot
             />
             <AttachmentList attachments={block.attachments} />
           </div>
+          <UserAvatar />
         </article>
       )
 

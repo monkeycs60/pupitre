@@ -1588,3 +1588,13 @@ a.remote-control-chip:hover {
 .remote-control-dot-error {
   background: var(--danger);
 }
+
+.avatar-settings-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.avatar-settings-actions .user-avatar {
+  margin-left: 0;
+}

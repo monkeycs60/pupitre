@@ -15,7 +15,6 @@ import type { HtmlDocument, HtmlDocumentState } from './types'
 import { documentDownloadUrl, htmlDocumentContentUrl, htmlDocumentExternalUrl, hasTauriRuntime } from './transport'
 import { useNow } from './useNow'
 import { DelimitedTable } from './DelimitedTable'
-import { MarkdownDocument } from './MarkdownDocument'
 import { embeddedPreviewUrl, MediaLightbox, useDocumentMediaZoom } from './DocumentMediaZoom'
 
 function formatBytes(value: number): string {
@@ -371,11 +370,9 @@ export function HtmlDocumentCard({
                   {isEditing ? 'Masquer le code' : 'Modifier'}
                 </button>
               ) : null}
-              {documentKind === 'markdown' ? null : (
-                <button type="button" onClick={() => void openExternally()} disabled={busyAction !== null}>
-                  {busyAction === 'open' ? 'Ouverture…' : documentKind === 'docx' || documentKind === 'xlsx' ? 'Modifier dans LibreOffice' : 'Ouvrir ↗'}
-                </button>
-              )}
+              <button type="button" onClick={() => void openExternally()} disabled={busyAction !== null}>
+                {busyAction === 'open' ? 'Ouverture…' : documentKind === 'docx' || documentKind === 'xlsx' ? 'Modifier dans LibreOffice' : 'Ouvrir ↗'}
+              </button>
               <button type="button" onClick={() => void download()} disabled={busyAction !== null}>
                 Télécharger
               </button>
@@ -409,7 +406,7 @@ export function HtmlDocumentCard({
             : 'Le contenu de ce document a été supprimé.'}
         </p>
       ) : isOpen ? (
-        <div className={`html-document-preview${documentKind === 'markdown' ? ' is-native' : ''}`}>
+        <div className="html-document-preview">
           {editable && isEditing && source !== null ? (
             <div className="html-document-editor">
               <textarea aria-label={`Modifier ${document.title}`} value={source} onChange={(event) => { setSource(event.target.value); setSaveState('idle') }} spellCheck={false} />
@@ -418,8 +415,6 @@ export function HtmlDocumentCard({
           ) : null}
           {isDelimited && delimitedSource !== null ? (
             <DelimitedTable content={delimitedSource} kind={documentKind} />
-          ) : previewUrl && documentKind === 'markdown' ? (
-            <MarkdownDocument url={previewUrl} scope={block.documentId} />
           ) : previewUrl && !isDelimited ? (
             <iframe
               ref={previewFrameRef}
