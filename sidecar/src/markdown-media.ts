@@ -37,6 +37,7 @@ export interface MediaImporter {
 
 const IMAGE_REFERENCE = /(!\[[^\]\n]*\]\()[ \t]*(<[^>\n]+>|[^)\s]+)((?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?[ \t]*\))/gu;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/u;
+const INLINE_CODE = /(`+)[\s\S]*?[^`]\1(?!`)/gu;
 const PUPITRE_MEDIA = /^\/media\/[^/]+$/u;
 
 function isInside(root: string, target: string): boolean {
@@ -108,11 +109,18 @@ export function embedLocalMedia(markdown: string, options: EmbedOptions): { mark
       return line;
     }
     if (fence !== null) return line;
-    return line.replace(IMAGE_REFERENCE, (whole, opening: string, rawTarget: string, closing: string) => {
+    const rewrite = (text: string) => text.replace(IMAGE_REFERENCE, (whole, opening: string, rawTarget: string, closing: string) => {
       const target = rawTarget.startsWith("<") ? rawTarget.slice(1, -1).trim() : rawTarget;
       const name = importedName(target, options, imported);
       return name === null ? whole : `${opening}/media/${encodeURIComponent(name)}${closing}`;
     });
+    let rewritten = "";
+    let last = 0;
+    for (const code of line.matchAll(INLINE_CODE)) {
+      rewritten += rewrite(line.slice(last, code.index)) + code[0];
+      last = code.index + code[0].length;
+    }
+    return rewritten + rewrite(line.slice(last));
   });
   return { markdown: lines.join("\n"), imported: imported.size };
 }

@@ -281,6 +281,7 @@ test("importe les captures et vidéos locales d'un rapport Markdown dans la méd
     "```md",
     "![exemple](absent.png)",
     "```",
+    "| Captures | `![légende](media/x.png \"légende\")` | ``![a](b.png)`` |",
   ].join("\n"));
 
   const document = await env.service.publish(env.conversation.id, { path: source, title: "Rapport" });
@@ -291,6 +292,7 @@ test("importe les captures et vidéos locales d'un rapport Markdown dans la méd
   expect(stored).toContain("![la même](/media/m1.png)");
   expect(stored).toContain("![distante](https://example.com/a.png)");
   expect(stored).toContain("![exemple](absent.png)");
+  expect(stored).toContain("| Captures | `![légende](media/x.png \"légende\")` | ``![a](b.png)`` |");
   expect(document.sizeBytes).toBe(Buffer.byteLength(stored));
 });
 
