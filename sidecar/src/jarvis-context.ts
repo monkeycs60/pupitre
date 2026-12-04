@@ -10,7 +10,7 @@ import type { ConversationStore } from "./stores/conversations";
 import type { ProjectStore } from "./stores/projects";
 import { projectCwd } from "./workspace";
 
-export type JarvisConversationStatus = "waiting" | "running" | "unread" | "idle" | "archived";
+export type JarvisConversationStatus = "waiting" | "running" | "unread" | "idle";
 
 export interface JarvisHistoryEntry {
   role: "user" | "jarvis";
@@ -53,6 +53,7 @@ export interface JarvisConversationEntry {
   title: string;
   summary: string;
   status: JarvisConversationStatus;
+  archived: boolean;
   pinned: boolean;
   ticketKey: string | null;
   ticketUrl: string | null;
@@ -475,7 +476,6 @@ export class JarvisContextBuilder {
       const unread = row.answered_turn > row.last_read_turn;
       const status = running ? "running"
         : waiting ? "waiting"
-        : row.archived ? "archived"
         : unread ? "unread"
         : "idle";
       const lastCount = values.has("current") ? 4 : values.has("match") ? 2 : 1;
@@ -494,6 +494,7 @@ export class JarvisContextBuilder {
         title: row.title,
         summary: row.summary && row.summary !== row.title ? row.summary : "",
         status,
+        archived: !!row.archived,
         pinned: !!row.pinned,
         ticketKey: row.ticket_key,
         ticketUrl: row.ticket_url,

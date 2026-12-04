@@ -795,3 +795,36 @@ test('l’icône Archiver au survol range la ligne sans confirmation et « Annul
   await waitFor(() => expect(document.querySelector(`[data-conversation-id="${conversation.id}"]`)).not.toBeNull())
   expect(archiveBodies).toEqual([{ archived: true }, { archived: false }])
 })
+
+test('un filtre sans résultat actif propose les archives qui correspondent et les ouvre', async () => {
+  const now = new Date().toISOString()
+  const active = { ...startedConversation, id: 'active', title: 'Refonte du composer', updated_at: now }
+  const frozen = { ...startedConversation, id: 'frozen', title: 'Gel du sidecar en fin de tour', archived: true, updated_at: now }
+  const other = { ...startedConversation, id: 'other', title: 'Autre sujet archivé', archived: true, updated_at: now }
+  const paths: string[] = []
+  globalThis.fetch = mock((input: RequestInfo | URL): Promise<Response> => {
+    const path = String(input)
+    paths.push(path)
+    if (path === `/api/projects/${project.id}/conversations?scope=active`) return Promise.resolve(jsonResponse([active]))
+    if (path === `/api/projects/${project.id}/conversations?scope=archived`) return Promise.resolve(jsonResponse([frozen, other]))
+    if (path === `/api/conversations/${frozen.id}/read`) return Promise.resolve(jsonResponse(frozen))
+    return Promise.reject(new Error(`Requête inattendue : ${path}`))
+  }) as unknown as typeof fetch
+  const onConversationSelect = renderSidebar()
+  await waitFor(() => expect(document.querySelectorAll('.navigation-row').length).toBe(1))
+  const filter = screen.getByRole('textbox', { name: /Filtrer les conversations/ })
+
+  fireEvent.change(filter, { target: { value: 'composer' } })
+  expect(document.querySelectorAll('.navigation-row').length).toBe(1)
+  expect(paths.some((path) => path.endsWith('scope=archived'))).toBe(false)
+
+  fireEvent.change(filter, { target: { value: 'gel sidecar' } })
+  const result = await screen.findByRole('button', { name: /Gel du sidecar en fin de tour/ })
+  expect(screen.getByText('Dans les archives · 1')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /Autre sujet archivé/ })).toBeNull()
+  fireEvent.click(result)
+  expect(onConversationSelect).toHaveBeenCalledWith(expect.objectContaining({ id: frozen.id, archived: true }))
+
+  fireEvent.change(filter, { target: { value: 'introuvable' } })
+  await screen.findByText('Aucune conversation ne correspond, archives comprises')
+})

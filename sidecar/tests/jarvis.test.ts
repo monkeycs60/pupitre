@@ -281,6 +281,27 @@ test("la recherche retrouve la conversation par ses messages, sans la corbeille 
   expect(entry.excerpts[1]).toMatchObject({ role: "agent" });
 });
 
+test("une conversation archivée se cherche comme une active, garde son vrai statut et porte la mention « archivée »", () => {
+  const f = fixture();
+  f.conversations.setArchived(f.pagination.id, true);
+  const context = buildContext(f, "le bug de pagination des affiliés");
+  const entry = context.conversations.find((item) => item.id === f.pagination.id)!;
+
+  expect(context.conversations.filter((item) => item.tags.includes("match"))[0]!.id).toBe(f.pagination.id);
+  expect(entry).toMatchObject({ status: "unread", archived: true });
+  const prompt = jarvisPrompt(context, { orchestrate: false });
+  expect(prompt).toContain("Une conversation archivée compte autant qu'une active");
+  expect(prompt.split("\n").find((line) => line.startsWith(`[${entry.alias}]`))).toContain("statut : non lue · archivée");
+
+  const draft = sanitizeDraft({
+    text: "C'est dans la conversation archivée.",
+    results: [{ conversation: entry.alias, reason: "Le curseur y est corrigé." }],
+    actions: [{ kind: "archive", label: "Archiver", why: "", conversations: [entry.alias] }],
+  }, context);
+  expect(draft.actions).toEqual([]);
+  expect(finalizeAnswer(draft, context, 1).results[0]).toMatchObject({ conversationId: f.pagination.id, status: "unread", archived: true });
+});
+
 test("le contexte relie un serveur au worktree de sa conversation et donne à chaque conversation son statut", () => {
   const f = fixture();
   const context = buildContext(f, "qu'est-ce qui tourne sur 8090 ?");

@@ -12,6 +12,7 @@ export interface JarvisResult {
   projectName: string;
   title: string;
   status: JarvisConversationStatus;
+  archived: boolean;
   ticketKey: string | null;
   branch: string | null;
   updatedAt: string;
@@ -75,7 +76,6 @@ const STATUS_LABELS: Record<JarvisConversationStatus, string> = {
   waiting: "t'attend",
   unread: "non lue",
   idle: "terminée",
-  archived: "archivée",
 };
 
 const DAYS = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
@@ -110,7 +110,7 @@ RÈGLES
 6. Si les données ne permettent pas de répondre, dis-le franchement en une phrase.
 
 SELON LA QUESTION
-- Retrouver une discussion, une décision, un bug : "results" contient les conversations qui y répondent vraiment (pas celles qui partagent seulement un mot), avec les numéros des messages qui le montrent ; propose "open" vers la meilleure avec ces numéros.
+- Retrouver une discussion, une décision, un bug : "results" contient les conversations qui y répondent vraiment (pas celles qui partagent seulement un mot), avec les numéros des messages qui le montrent ; propose "open" vers la meilleure avec ces numéros. Une conversation archivée compte autant qu'une active : retiens la plus pertinente, archivée ou non.
 - « Qui m'attend ? » et ses variantes : "results" liste toutes les conversations au statut « t'attend », la question posée en "reason". Quand l'agent propose des réponses toutes faites, un "send-message" peut porter la plus probable ; sinon "open".
 - Ce qui tourne (agents en cours, serveurs, « qu'est-ce qui tourne sur 8090 ? ») : appuie-toi sur l'ÉTAT et les SERVEURS ; propose "open-url" vers le serveur et "open" vers la conversation liée.
 - Agir sur une conversation : "send-message" porte le message exact, rédigé comme la personne l'écrirait elle-même à l'agent (première personne, direct, sans formule de politesse). "stop" seulement pour une conversation en cours, "archive" seulement pour des conversations terminées qui ne t'attendent pas, "pin" pour épingler ou désépingler.
@@ -150,6 +150,7 @@ function conversationBlock(entry: JarvisConversationEntry, context: JarvisContex
     `[${entry.alias}] « ${entry.title} »`,
     `projet ${project ? `${project.alias} ` : ""}${entry.projectName}`,
     `statut : ${STATUS_LABELS[entry.status]}`,
+    entry.archived ? "archivée" : null,
     entry.ticketKey ? `ticket ${entry.ticketKey}${entry.ticketUrl ? ` (${entry.ticketUrl})` : ""}` : null,
     entry.branch ? `branche ${entry.branch}` : null,
     `mise à jour ${localStamp(entry.updatedAt, context.now)}`,
@@ -416,7 +417,7 @@ function sanitizeAction(
       const conversations = [...new Set(requested
         .map((value) => resolver.conversation(value))
         .filter((entry): entry is JarvisConversationEntry => entry !== null)
-        .filter((entry) => entry.status !== "archived" && entry.status !== "running" && entry.status !== "waiting")
+        .filter((entry) => !entry.archived && entry.status !== "running" && entry.status !== "waiting")
         .map((entry) => entry.alias))];
       if (conversations.length === 0) return `${name} : aucune conversation archivable`;
       if (conversations.length < requested.length) {
@@ -564,6 +565,7 @@ export function finalizeAnswer(draft: JarvisDraft, context: JarvisContext, durat
       projectName: conversation.projectName,
       title: conversation.title,
       status: conversation.status,
+      archived: conversation.archived,
       ticketKey: conversation.ticketKey,
       branch: conversation.branch,
       updatedAt: conversation.updatedAt,

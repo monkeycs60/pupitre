@@ -354,7 +354,7 @@ export class SemanticSearch {
     const listing = candidates.map(({ conversation, excerpts }, index) => [
       `### c${index + 1}`,
       `Titre : ${conversation.title}`,
-      `Créée le ${conversation.created_at.slice(0, 10)}, dernière activité le ${conversation.updated_at.slice(0, 10)}${conversation.archived ? " (archivée)" : ""}`,
+      `Créée le ${conversation.created_at.slice(0, 10)}, dernière activité le ${conversation.updated_at.slice(0, 10)}`,
       ...excerpts.map((excerpt) => `Extrait :\n${excerpt.slice(0, 1_200)}`),
     ].join("\n")).join("\n\n");
     const response = await this.fetchImpl(CEREBRAS_CHAT_URL, {

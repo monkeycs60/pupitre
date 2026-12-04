@@ -14,7 +14,7 @@ import {
 } from './api'
 import type { Conversation, ConversationNudge, FleetItem, Project, Provider, QuotaSnapshot, WorkspaceView } from './types'
 import { QuotaStatus } from './QuotaBar'
-import { ConversationAiResults, type AiSearchState } from './ConversationAiResults'
+import { ArchivedFilterResults, ConversationAiResults, type AiSearchState } from './ConversationAiResults'
 import { ConversationTriageBar } from './ConversationTriage'
 import { ProjectSettingsDialog } from './ProjectSettingsDialog'
 import { ProviderMark } from './ProviderMark'
@@ -27,7 +27,7 @@ import { applicationsForConversation, PortChip } from './PortChip'
 import { ProjectSectionSwitch } from './ProjectSectionSwitch'
 import type { ProjectSection } from './projectSections'
 import { useRunningApplications } from './runningApplicationsStore'
-import { pushToast } from './toasts'
+import { pushArchiveToast } from './archiveToast'
 import { toolPresentation } from './toolPresentation'
 import { SentryLinkIcon, TicketLinkIcons } from './TicketLinkIcons'
 import type { TicketLinks } from './ticketLinks'
@@ -67,6 +67,15 @@ interface SidebarProps {
   ticketLinks?: Map<string, TicketLinks>
   /** Permalinks Sentry par shortId d'issue, pour les groupes scout. */
   sentryLinks?: Map<string, string>
+}
+
+function normalizeFilterText(text: string): string {
+  return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+}
+
+export function matchesConversationFilter(item: Conversation, terms: string[]): boolean {
+  const haystack = normalizeFilterText([item.title, item.summary, item.ticket_key, item.ticket_title, item.created_on_branch, ...(item.worktree_paths ?? [])].filter(Boolean).join(' '))
+  return terms.every((term) => haystack.includes(term))
 }
 
 function pinnedFirst<T extends { pinned: boolean }>(items: T[]): T[] {
@@ -688,12 +697,7 @@ export const Sidebar = memo(function Sidebar({
       const wasOpen = selectedConversation?.id === updated.id
       if (updated.archived && wasOpen) onConversationClosed?.()
       closeConversationMenu()
-      pushToast({
-        tone: 'ok',
-        title: updated.archived ? 'Conversation archivée' : 'Conversation désarchivée',
-        detail: updated.title,
-        action: { label: 'Annuler', run: () => void undoArchiveToggle(updated, wasOpen) },
-      })
+      pushArchiveToast(updated, () => void undoArchiveToggle(updated, wasOpen))
     } catch (archiveError: unknown) {
       setError(errorMessage(archiveError))
     }
@@ -771,16 +775,35 @@ export const Sidebar = memo(function Sidebar({
     setAiSearch({ status: 'idle' })
   }, [selectedProject?.id])
 
+  const filterTerms = useMemo(
+    () => aiMode ? [] : normalizeFilterText(filterText).trim().split(/\s+/).filter(Boolean),
+    [filterText, aiMode],
+  )
   const conversationGroups = useMemo(() => {
-    const normalize = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-    const terms = aiMode ? [] : normalize(filterText).trim().split(/\s+/).filter(Boolean)
-    const filtered = conversations.filter((item) => (
-      terms.every((term) => normalize([item.title, item.summary, item.ticket_key, item.ticket_title, item.created_on_branch, ...(item.worktree_paths ?? [])].filter(Boolean).join(' ')).includes(term))
-    ))
+    const filtered = conversations.filter((item) => matchesConversationFilter(item, filterTerms))
     return conversationSortMode === 'recent'
       ? groupConversationsByLatest(filtered)
       : groupConversationsByStatus(filtered, waitingSince, liveSince, askingConversationIds)
-  }, [conversations, filterText, conversationSortMode, aiMode, waitingSince, liveSince, askingConversationIds])
+  }, [conversations, filterTerms, conversationSortMode, waitingSince, liveSince, askingConversationIds])
+
+  const archiveLookupKey = selectedProject !== null && conversationScope === 'active' && filterTerms.length > 0 && conversationGroups.length === 0
+    ? `${selectedProject.id}:${conversationListVersion}:${localListVersion}`
+    : null
+  const [archivedForFilter, setArchivedForFilter] = useState<{ key: string; items: Conversation[] } | null>(null)
+  useEffect(() => {
+    if (archiveLookupKey === null || projectId === null) return
+    let ignore = false
+    listProjectConversations(projectId, 'archived')
+      .then((items) => { if (!ignore) setArchivedForFilter({ key: archiveLookupKey, items }) })
+      .catch(() => { if (!ignore) setArchivedForFilter({ key: archiveLookupKey, items: [] }) })
+    return () => { ignore = true }
+  }, [archiveLookupKey, projectId])
+  const archivedMatches = useMemo(
+    () => archiveLookupKey !== null && archivedForFilter?.key === archiveLookupKey
+      ? archivedForFilter.items.filter((item) => matchesConversationFilter(item, filterTerms))
+      : null,
+    [archiveLookupKey, archivedForFilter, filterTerms],
+  )
 
   function selectConversationSortMode(mode: ConversationSortMode) {
     if (projectId === null) return
@@ -971,6 +994,12 @@ export const Sidebar = memo(function Sidebar({
             />
           ) : selectedProject === null ? (
             <p className="list-empty">Sélectionnez un projet</p>
+          ) : archiveLookupKey !== null ? (
+            <ArchivedFilterResults
+              items={archivedMatches}
+              selectedConversationId={selectedConversation?.id ?? null}
+              onSelect={handleConversationSelect}
+            />
           ) : conversations.length === 0 ? (
             <p className="list-empty">Aucune conversation</p>
           ) : conversationGroups.length === 0 ? (

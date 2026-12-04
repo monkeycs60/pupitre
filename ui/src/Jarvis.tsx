@@ -43,7 +43,6 @@ const STATUS_LABELS: Record<JarvisResult['status'], string> = {
   running: 'en cours',
   unread: 'à lire',
   idle: 'au repos',
-  archived: 'archivée',
 }
 
 type ActionState = { status: 'idle' | 'confirm' | 'running' | 'done' | 'error' | 'skipped'; message?: string }
@@ -465,6 +464,7 @@ function ExchangeView({ exchange, onCancel, onOpenResult, onRun, onState, onEdit
                 <strong>{result.title}</strong>
                 <Certainty score={result.score} />
                 <span className={`jarvis-status is-${result.status}`}>{STATUS_LABELS[result.status]}</span>
+                {result.archived ? <span className="jarvis-archived"><Icon name="archive" size={11} />Archivée</span> : null}
               </span>
               <span className="jarvis-result-meta">
                 {[result.projectName, result.ticketKey, result.branch].filter(Boolean).join(' · ')}

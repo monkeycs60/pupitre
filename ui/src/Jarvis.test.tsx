@@ -85,7 +85,7 @@ test('la réponse remplace l’aperçu et garde la certitude de chaque résultat
   stubJarvis([job('running'), job('done', {
     text: 'C’est la conversation sur le menu.',
     results: [{
-      conversationId: 'c1', projectId: 'p1', projectName: 'pupitre', title: preview.title, status: 'idle',
+      conversationId: 'c1', projectId: 'p1', projectName: 'pupitre', title: preview.title, status: 'idle', archived: false,
       ticketKey: null, branch: null, updatedAt: new Date().toISOString(), reason: 'Le menu y est conçu.', score: 92, events: [],
     }],
     actions: [],
@@ -99,6 +99,32 @@ test('la réponse remplace l’aperçu et garde la certitude de chaque résultat
   const results = [...document.querySelectorAll('.jarvis-result')]
   expect(results).toHaveLength(1)
   expect(results[0]!.querySelector('.jarvis-certainty')?.textContent).toBe('92 %')
+})
+
+test('une conversation archivée garde son statut réel et une simple mention « Archivée »', async () => {
+  stubJarvis([job('done', {
+    text: 'C’est dans la conversation archivée.',
+    results: [
+      {
+        conversationId: 'c1', projectId: 'p1', projectName: 'pupitre', title: preview.title, status: 'idle', archived: true,
+        ticketKey: null, branch: null, updatedAt: new Date().toISOString(), reason: 'Le menu y est conçu.', score: 92, events: [],
+      },
+      {
+        conversationId: 'c2', projectId: 'p1', projectName: 'pupitre', title: 'Menu actif', status: 'idle', archived: false,
+        ticketKey: null, branch: null, updatedAt: new Date().toISOString(), reason: 'Le menu y est cité.', score: 40, events: [],
+      },
+    ],
+    actions: [],
+    durationMs: 2100,
+  })])
+  renderJarvis(true)
+  ask('le menu continuer ailleurs')
+
+  await waitFor(() => screen.getByText('C’est dans la conversation archivée.'), { timeout: 4000 })
+  const [archived, active] = [...document.querySelectorAll('.jarvis-result')]
+  expect(archived!.querySelector('.jarvis-status')?.textContent).toBe('au repos')
+  expect(archived!.querySelector('.jarvis-archived')?.textContent).toBe('Archivée')
+  expect(active!.querySelector('.jarvis-archived')).toBeNull()
 })
 
 test('la trace annonce le coût facturé et le détaille appel par appel', async () => {

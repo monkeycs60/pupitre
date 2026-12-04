@@ -462,6 +462,15 @@
   background: var(--live-soft);
 }
 
+.jarvis-archived {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+}
+
 .jarvis-result-meta,
 .jarvis-result-reason {
   color: var(--text-faint);

@@ -27,6 +27,7 @@ interface ConversationHeaderProps {
   onOpenAppearance: () => void
   /** Nombre de tours terminés : relit l'état du suivi sur le téléphone. */
   answeredCount?: number
+  onArchive?: () => void
   onUnarchive?: () => void
 }
 
@@ -39,6 +40,7 @@ export function ConversationHeader({
   threadTools,
   onOpenAppearance,
   answeredCount = 0,
+  onArchive,
   onUnarchive,
 }: ConversationHeaderProps) {
   const applications = useRunningApplications(15_000).items
@@ -113,6 +115,17 @@ export function ConversationHeader({
         ) : null}
         {remote !== null ? <RemoteControlButton remote={remote} /> : null}
         {conversation !== null ? <OpenInEditorButton conversationId={conversation.id} /> : null}
+        {conversation !== null && !conversation.archived && conversation.deleted_at === null && onArchive ? (
+          <button
+            type="button"
+            className="header-icon-button"
+            aria-label="Archiver la conversation"
+            title="Archiver la conversation"
+            onClick={onArchive}
+          >
+            <Icon name="archive" size={16} />
+          </button>
+        ) : null}
         {threadTools !== null ? <ConversationMenu threadTools={threadTools} onOpenAppearance={onOpenAppearance} /> : null}
       </div>
     </header>

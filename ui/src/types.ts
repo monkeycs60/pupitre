@@ -1208,7 +1208,8 @@ export interface JarvisResult {
   projectId: string
   projectName: string
   title: string
-  status: 'waiting' | 'running' | 'unread' | 'idle' | 'archived'
+  status: 'waiting' | 'running' | 'unread' | 'idle'
+  archived: boolean
   ticketKey: string | null
   branch: string | null
   updatedAt: string

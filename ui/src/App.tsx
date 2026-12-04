@@ -8,6 +8,7 @@ import { useViewedConversations } from './useViewedConversations'
 import { ToastHost } from './ToastHost'
 import { NudgeStack } from './NudgeStack'
 import { useConversationNudges } from './useConversationNudges'
+import { archiveWithUndo } from './archiveToast'
 import { pushToast } from './toasts'
 import { WorkspaceInspector, inspectorGroupOf, storedInspectorWidth, type InspectorView } from './WorkspaceInspector'
 import { InactiveProjectResume } from './ProjectResume'
@@ -1047,6 +1048,24 @@ function App() {
     return true
   }
 
+  async function handleConversationArchive() {
+    const conversation = selectedConversation
+    if (conversation === null) return
+    track('conversation.archive', { archived: true, from: 'header' }, conversation.project_id)
+    try {
+      await archiveWithUndo(conversation, {
+        onArchived: handleConversationClosed,
+        onRestored: (restored) => {
+          track('conversation.archive', { archived: false, from: 'undo' }, restored.project_id)
+          setConversationListVersion((current) => current + 1)
+          handleConversationSelect(restored)
+        },
+      })
+    } catch (error: unknown) {
+      pushToast({ tone: 'danger', title: 'Archivage impossible', detail: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
   async function handleConversationUnarchive() {
     if (selectedConversation === null) return
     track('conversation.archive', { archived: false, from: 'header' }, selectedConversation.project_id)
@@ -1302,6 +1321,7 @@ function App() {
               threadTools={threadTools}
               onOpenAppearance={handleAppearanceSelect}
               answeredCount={answeredCount}
+              onArchive={() => void handleConversationArchive()}
               onUnarchive={() => void handleConversationUnarchive()}
             />
             <ToolFileContext.Provider value={toolFileAccess}>

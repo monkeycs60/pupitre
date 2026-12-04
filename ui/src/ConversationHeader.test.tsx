@@ -1,0 +1,79 @@
+import { afterEach, expect, mock, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import type { Conversation, Project } from './types'
+
+if (typeof document === 'undefined') GlobalRegistrator.register()
+
+const { cleanup, fireEvent, render, screen, waitFor } = await import('@testing-library/react')
+const { ConversationHeader } = await import('./ConversationHeader')
+const { ToastHost } = await import('./ToastHost')
+const { archiveWithUndo } = await import('./archiveToast')
+
+const defaultFetch = globalThis.fetch
+afterEach(() => {
+  cleanup()
+  globalThis.fetch = defaultFetch
+})
+
+const project = { id: 'pupitre', name: 'pupitre', path: '/workspace/pupitre' } as Project
+const conversation = {
+  id: 'c1',
+  project_id: project.id,
+  title: 'Gel du sidecar en fin de tour',
+  provider: 'claude',
+  model: 'opus-5.5',
+  worktree_path: null,
+  ticket_id: null,
+  archived: false,
+  deleted_at: null,
+  updated_at: '2026-10-28T11:03:53.730Z',
+} as unknown as Conversation
+
+function renderHeader(shown: Conversation, onArchive?: () => void) {
+  return render(
+    <ConversationHeader
+      project={project}
+      conversation={shown}
+      ticketLinks={new Map()}
+      sentryLinks={new Map()}
+      threadTools={null}
+      onOpenAppearance={() => {}}
+      onArchive={onArchive}
+      onUnarchive={() => {}}
+    />,
+  )
+}
+
+test('l’icône Archiver suit VS Code, archive la conversation ouverte et « Annuler » la rouvre', async () => {
+  const bodies: unknown[] = []
+  globalThis.fetch = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === `/api/conversations/${conversation.id}/archive` && init?.method === 'POST') {
+      const body = JSON.parse(String(init.body)) as { archived: boolean }
+      bodies.push(body)
+      return Response.json({ ...conversation, archived: body.archived })
+    }
+    return new Response('[]', { status: 404 })
+  }) as unknown as typeof fetch
+  const onArchived = mock(() => {})
+  const onRestored = mock(() => {})
+  render(<ToastHost />)
+  renderHeader(conversation, () => void archiveWithUndo(conversation, { onArchived, onRestored }))
+
+  const button = screen.getByRole('button', { name: 'Archiver la conversation' })
+  expect(button.previousElementSibling?.classList.contains('vscode-button')).toBe(true)
+  fireEvent.click(button)
+  await waitFor(() => expect(onArchived).toHaveBeenCalledWith(expect.objectContaining({ id: conversation.id, archived: true })))
+  expect(screen.getAllByText('Conversation archivée').length).toBeGreaterThan(0)
+
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Annuler' })).at(-1)!)
+  await waitFor(() => expect(onRestored).toHaveBeenCalledWith(expect.objectContaining({ id: conversation.id, archived: false })))
+  expect(bodies).toEqual([{ archived: true }, { archived: false }])
+})
+
+test('une conversation déjà archivée montre « Désarchiver » à la place de l’icône', () => {
+  globalThis.fetch = mock(async () => new Response('[]', { status: 404 })) as unknown as typeof fetch
+  renderHeader({ ...conversation, archived: true }, () => {})
+
+  expect(screen.queryByRole('button', { name: 'Archiver la conversation' })).toBeNull()
+  expect(screen.getByRole('button', { name: /Désarchiver/ })).toBeTruthy()
+})
