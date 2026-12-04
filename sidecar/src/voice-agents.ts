@@ -19,7 +19,7 @@ export class VoiceAgentError extends Error {
 interface AgentRow {
   conversation_id: string;
   call_id: string;
-  origin: "created" | "resumed";
+  origin: "created" | "resumed" | "followed";
   reported_event_id: number;
   created_at: string;
 }
@@ -49,7 +49,13 @@ export class VoiceAgentStore {
 
   add(callId: string, conversationId: string, origin: AgentRow["origin"] = "created", reportedEventId = 0) {
     this.db.query(`INSERT INTO voice_agents (conversation_id, call_id, origin, reported_event_id, created_at) VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(call_id, conversation_id) DO NOTHING`).run(conversationId, callId, origin, reportedEventId, new Date().toISOString());
+      ON CONFLICT(call_id, conversation_id) DO UPDATE SET origin = excluded.origin, reported_event_id = MAX(reported_event_id, excluded.reported_event_id)
+      WHERE voice_agents.origin = 'followed' AND excluded.origin = 'resumed'`).run(conversationId, callId, origin, reportedEventId, new Date().toISOString());
+  }
+
+  lastReported(conversationId: string): number {
+    const row = this.db.query("SELECT MAX(reported_event_id) AS id FROM voice_agents WHERE conversation_id = ?").get(conversationId) as { id: number | null };
+    return row.id ?? 0;
   }
 
   get(conversationId: string, callId?: string): AgentRow | null {
@@ -117,8 +123,8 @@ interface Draft {
 
 export interface VoiceAgentsDeps {
   store: VoiceAgentStore;
-  conversations: Pick<ConversationStore, "get" | "listByProject" | "rename" | "latestStatus" | "latestToolStartSince" | "latestTurnAnswer" | "latestMessageText">;
-  runner: Pick<ConversationRunner, "isRunning">;
+  conversations: Pick<ConversationStore, "get" | "listByProject" | "listUnread" | "rename" | "latestStatus" | "latestToolStartSince" | "latestTurnAnswer" | "latestMessageText">;
+  runner: Pick<ConversationRunner, "isRunning" | "activeTurns">;
   projects: { list(): Array<Pick<Project, "id" | "name" | "path" | "default_launch_config" | "archived_at">> };
   request: (path: string, body: unknown) => Promise<Response>;
   now?: () => number;
@@ -133,6 +139,28 @@ export class VoiceAgents {
 
   registerCall(callId: string) {
     this.deps.store.registerCall(callId);
+    this.followOngoing(callId);
+  }
+
+  /**
+   * Un agent au travail sera annoncé à sa fin ; une question non lue des dernières 48 h l'est tout de suite,
+   * sauf si un appel précédent l'a déjà dite.
+   */
+  private followOngoing(callId: string) {
+    const { store, conversations, runner } = this.deps;
+    const followable = (id: string) => {
+      const conversation = conversations.get(id);
+      return id !== callId && !store.isCall(id) && conversation !== null && !conversation.archived && !conversation.deleted_at;
+    };
+    for (const { conversationId } of runner.activeTurns()) {
+      if (followable(conversationId)) store.add(callId, conversationId, "followed", conversations.latestStatus(conversationId)?.id ?? 0);
+    }
+    const since = new Date((this.deps.now?.() ?? Date.now()) - RECENT_MS).toISOString();
+    for (const unread of conversations.listUnread()) {
+      if (unread.updated_at < since || runner.isRunning(unread.id) || !followable(unread.id)) continue;
+      const answer = conversations.latestTurnAnswer(unread.id)?.trim() || null;
+      if (agentState(false, conversations.latestStatus(unread.id), answer) === "question") store.add(callId, unread.id, "followed", store.lastReported(unread.id));
+    }
   }
 
   reserveCall(): string {

@@ -1641,7 +1641,7 @@ export async function voiceTurn(input: VoiceTurnInput, onLine: (line: VoiceTurnL
 
 export interface VoiceAgent {
   conversationId: string
-  origin: 'created' | 'resumed'
+  origin: 'created' | 'resumed' | 'followed'
   projectId: string
   projectName: string
   title: string

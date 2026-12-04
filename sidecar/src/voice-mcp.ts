@@ -17,8 +17,14 @@ function reply(text: string, isError = false) {
   return { content: [{ type: "text" as const, text }], ...(isError ? { isError: true } : {}) };
 }
 
+const ORIGINS: Record<VoiceAgentView["origin"], string> = {
+  created: "Créée par Noémie",
+  resumed: "Reprise par Noémie",
+  followed: "En cours au début de l’appel",
+};
+
 function describe(agent: VoiceAgentView): string {
-  return `${agent.origin === "created" ? "Créée" : "Reprise"} par Noémie : ${agent.title} (${agent.projectName}), agent_id ${agent.conversationId}, état ${agent.state}${agent.answer ? ` : ${agent.answer}` : ""}`;
+  return `${ORIGINS[agent.origin]} : ${agent.title} (${agent.projectName}), agent_id ${agent.conversationId}, état ${agent.state}${agent.answer ? ` : ${agent.answer}` : ""}`;
 }
 
 export function registerVoiceTools(server: McpServer, context: VoiceToolContext) {
@@ -66,11 +72,11 @@ export function registerVoiceTools(server: McpServer, context: VoiceToolContext)
   server.registerTool("list_agents", {
     title: "Où en sont les agents",
     _meta: ALWAYS_LOADED,
-    description: "Liste les conversations créées ou reprises par Noémie depuis 48 h, avec leur état et leur dernier message.",
+    description: "Liste les conversations suivies par les appels depuis 48 h (créées ou reprises par Noémie, ou en cours au début d’un appel), avec leur état et leur dernier message.",
     inputSchema: {},
   }, () => guarded(async () => {
     const agents = await call<VoiceAgentView[]>("list", {});
-    return agents.length === 0 ? "Aucune conversation créée ou reprise par Noémie." : agents.map(describe).join("\n");
+    return agents.length === 0 ? "Aucune conversation suivie par les appels." : agents.map(describe).join("\n");
   }));
   server.registerTool("message_agent", {
     title: "Écrire à un agent",

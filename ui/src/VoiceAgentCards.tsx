@@ -13,6 +13,12 @@ const STATES: Record<VoiceAgent['state'], string> = {
   stopped: 'Arrêté',
 }
 
+const ORIGINS: Record<VoiceAgent['origin'], string> = {
+  created: 'Créée par Noémie',
+  resumed: 'Reprise par Noémie',
+  followed: 'En cours avant l’appel',
+}
+
 function detail(agent: VoiceAgent): string | null {
   if (agent.answer !== null) return speakableText(agent.answer)
   return agent.request === null ? null : `Demande : ${speakableText(agent.request)}`
@@ -46,7 +52,7 @@ export function VoiceAgentCards({ callId, onOpen, load = listVoiceAgents }: {
           </div>
           <div className="voice-agent-meta">
             <span className="voice-agent-project">{agent.projectName}</span>
-            <span>{agent.origin === 'created' ? 'Créée par Noémie' : 'Reprise par Noémie'}</span>
+            <span>{ORIGINS[agent.origin]}</span>
           </div>
           {agent.state === 'running' ? <p className="voice-agent-activity">{agent.tool ? `L’agent ${toolActivity(agent.tool, 'le projet')}…` : 'L’agent réfléchit…'}</p> : null}
           {detail(agent) ? <p>{detail(agent)}</p> : null}

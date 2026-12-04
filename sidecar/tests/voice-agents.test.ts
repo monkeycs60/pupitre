@@ -27,7 +27,7 @@ function harness() {
     store,
     conversations,
     projects,
-    runner: { isRunning: (id) => running.has(id) },
+    runner: { isRunning: (id) => running.has(id), activeTurns: () => [...running].map((conversationId) => ({ conversationId, startedAt: "" })) },
     request: async (path, body) => {
       requests.push({ path, body: body as Record<string, unknown> });
       if (path !== "/api/conversations") return Response.json({}, { status: 202 });
@@ -44,7 +44,18 @@ function harness() {
     conversations.appendEvent(id, { type: "status", state: "done" });
     running.delete(id);
   }
-  return { agents, store, projects, conversations, affilae, call, requests, finish, stopRunning: (id: string) => { running.delete(id); } };
+  function start(id: string) {
+    running.add(id);
+    conversations.appendEvent(id, { type: "status", state: "running" });
+  }
+  function answered(projectId: string, text: string) {
+    const conversation = conversations.create({ projectId, provider: "claude", model: "sonnet-5.5", firstMessage: "Demande" });
+    conversations.appendEvent(conversation.id, { type: "user-message", text: "Demande", images: [] });
+    finish(conversation.id, text);
+    conversations.markAnswered(conversation.id);
+    return conversation;
+  }
+  return { db, agents, store, projects, conversations, maison, affilae, call, requests, finish, start, answered, stopRunning: (id: string) => { running.delete(id); } };
 }
 
 let h: ReturnType<typeof harness>;
@@ -326,4 +337,95 @@ test("un agent lancé dans un appel précédent s’arrête depuis le suivant", 
   expect(h.agents.recent().map((view) => view.conversationId)).toContain(agent.conversationId);
   await h.agents.stop({ callId: second.id, agentId: agent.conversationId });
   expect(h.requests.at(-1)?.path).toBe(`/api/conversations/${agent.conversationId}/cancel`);
+});
+
+function newCall() {
+  const call = h.conversations.create({ projectId: h.maison.id, provider: "claude", model: "sonnet-5.5", firstMessage: "Appel vocal" });
+  h.agents.registerCall(call.id);
+  return call;
+}
+
+test("au début d’un appel, les agents au travail et les questions non lues rejoignent son suivi, pas les conversations terminées", () => {
+  const working = h.conversations.create({ projectId: h.affilae.id, provider: "claude", model: "sonnet-5.5", firstMessage: "Export" });
+  h.start(working.id);
+  const local = h.conversations.create({ projectId: h.maison.id, provider: "claude", model: "sonnet-5.5", firstMessage: "Rangement" });
+  h.start(local.id);
+  const asking = h.answered(h.affilae.id, "Quel format garder ?");
+  h.answered(h.affilae.id, "Fait. Testé.");
+  const seen = h.answered(h.affilae.id, "Je pousse ?");
+  h.conversations.markRead(seen.id);
+  const old = h.answered(h.affilae.id, "On garde l’ancienne version ?");
+  h.db.query("UPDATE conversations SET updated_at = ? WHERE id = ?").run(new Date(Date.now() - 72 * 3_600_000).toISOString(), old.id);
+  const archived = h.conversations.create({ projectId: h.affilae.id, provider: "claude", model: "sonnet-5.5", firstMessage: "Archivée" });
+  h.start(archived.id);
+  h.conversations.setArchived(archived.id, true);
+  h.start(h.call.id);
+
+  const call = newCall();
+  const views = h.agents.byCall(call.id);
+
+  expect(views.map((view) => view.conversationId).sort()).toEqual([working.id, local.id, asking.id].sort());
+  expect(views.every((view) => view.origin === "followed")).toBe(true);
+  expect(views.find((view) => view.conversationId === working.id)).toMatchObject({ state: "running", news: null, projectName: "affilae-mono" });
+  expect(views.find((view) => view.conversationId === asking.id)).toMatchObject({ state: "question", answer: "Quel format garder ?" });
+  expect(h.agents.news(call.id, asking.id).preamble).toContain("attend une réponse de Clément");
+  expect(h.agents.recent().map((view) => view.conversationId)).toContain(working.id);
+});
+
+test("un agent déjà au travail au début de l’appel est annoncé à sa fin, comme ceux de Noémie", () => {
+  const working = h.conversations.create({ projectId: h.affilae.id, provider: "claude", model: "sonnet-5.5", firstMessage: "Export" });
+  h.finish(working.id, "Ancienne réponse terminée.");
+  h.start(working.id);
+  const call = newCall();
+
+  expect(() => h.agents.news(call.id, working.id)).toThrow("aucune nouvelle");
+  h.finish(working.id, "Corrigé, tu valides le format ?");
+
+  const view = h.agents.byCall(call.id)[0]!;
+  expect(view).toMatchObject({ conversationId: working.id, origin: "followed", state: "question" });
+  expect(h.agents.news(call.id, working.id)).toMatchObject({ eventId: view.news, visible: "Nouvelles de l'agent affilae-mono : Export" });
+});
+
+test("une question déjà dite par un appel précédent n’est pas répétée par le suivant", () => {
+  const asking = h.answered(h.affilae.id, "Quel format garder ?");
+  const first = newCall();
+  const news = h.agents.news(first.id, asking.id);
+  h.agents.reported(asking.id, news.eventId, first.id);
+
+  const second = newCall();
+
+  expect(h.agents.byCall(second.id)).toMatchObject([{ conversationId: asking.id, origin: "followed", state: "question", news: null }]);
+});
+
+test("répondre à une conversation suivie la marque reprise sans redire sa question", async () => {
+  const asking = h.answered(h.affilae.id, "Quel format garder ?");
+  const call = newCall();
+  h.agents.heard(call.id);
+
+  await h.agents.message({ callId: call.id, agentId: asking.id, message: "Le CSV." });
+
+  expect(h.agents.byCall(call.id)).toMatchObject([{ conversationId: asking.id, origin: "resumed", news: null }]);
+});
+
+test("la migration ouvre le suivi des conversations en cours sans perdre les reprises", () => {
+  const root = mkdtempSync(join(tmpdir(), "voice-followed-"));
+  const db = openDb(root);
+  const projects = new ProjectStore(db);
+  const conversations = new ConversationStore(db);
+  const project = projects.create({ name: "Maison", path: join(root, "maison") });
+  const call = conversations.create({ projectId: project.id, provider: "claude", model: "sonnet-5.5", firstMessage: "appel" });
+  const resumed = conversations.create({ projectId: project.id, provider: "claude", model: "sonnet-5.5", firstMessage: "reprise" });
+  const working = conversations.create({ projectId: project.id, provider: "claude", model: "sonnet-5.5", firstMessage: "en cours" });
+  db.exec(`DROP TABLE voice_agents; CREATE TABLE voice_agents (
+    conversation_id TEXT NOT NULL, call_id TEXT NOT NULL,
+    origin TEXT NOT NULL CHECK (origin IN ('created', 'resumed')),
+    reported_event_id INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL,
+    PRIMARY KEY (call_id, conversation_id))`);
+  db.query("INSERT INTO voice_agents VALUES (?, ?, 'resumed', 7, '2026-12-01')").run(resumed.id, call.id);
+  db.close();
+  const reopened = openDb(root);
+  const store = new VoiceAgentStore(reopened);
+  store.add(call.id, working.id, "followed", 3);
+  expect(store.byCall(call.id).map((row) => [row.origin, row.reported_event_id])).toEqual([["resumed", 7], ["followed", 3]]);
+  reopened.close();
 });
