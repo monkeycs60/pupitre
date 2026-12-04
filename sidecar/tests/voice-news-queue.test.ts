@@ -15,7 +15,7 @@ function harness() {
     agents: {
       news: () => {
         if (reported.includes(eventId)) throw new VoiceAgentError(409, "aucune nouvelle de cet agent");
-        return { visible: `Nouvelles ${eventId}`, preamble: "", eventId };
+        return { nickname: "Export", visible: `Nouvelles ${eventId}`, preamble: "", eventId };
       },
       reported: (_id: string, id: number) => { reported.push(id); },
       heard() {}, unprompted() {},

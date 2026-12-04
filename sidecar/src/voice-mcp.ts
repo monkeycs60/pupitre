@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { VoiceAgentDraft, VoiceAgentStatus, VoiceAgentView } from "./voice-agents";
+import { agentNickname, type VoiceAgentDraft, type VoiceAgentStatus, type VoiceAgentView } from "./voice-agents";
 import { PROVIDERS } from "./events";
 import { EFFORTS_BY_PROVIDER, MODELS_BY_PROVIDER, SPEEDS } from "./provider-options";
 
@@ -23,8 +23,13 @@ const ORIGINS: Record<VoiceAgentView["origin"], string> = {
   followed: "En cours au début de l’appel",
 };
 
+function named(agent: Pick<VoiceAgentView, "title" | "projectName">): string {
+  const nickname = agentNickname(agent.title);
+  return `l’agent ${nickname}${nickname === agent.title ? "" : `, tâche « ${agent.title} »`} (${agent.projectName})`;
+}
+
 function describe(agent: VoiceAgentView): string {
-  return `${ORIGINS[agent.origin]} : ${agent.title} (${agent.projectName}), agent_id ${agent.conversationId}, état ${agent.state}${agent.answer ? ` : ${agent.answer}` : ""}`;
+  return `${ORIGINS[agent.origin]} : ${named(agent)}, agent_id ${agent.conversationId}, état ${agent.state}${agent.answer ? ` : ${agent.answer}` : ""}`;
 }
 
 const UNREAD_STATES: Record<Exclude<VoiceAgentView["state"], "running">, string> = {
@@ -38,7 +43,7 @@ function describeStatus(agent: VoiceAgentStatus): string {
   const state = agent.state === "running" ? `En cours${agent.tool ? ` (outil ${agent.tool})` : ""}` : `Non lue, ${UNREAD_STATES[agent.state]}`;
   const origin = agent.origin ? `, ${ORIGINS[agent.origin]}` : "";
   const last = agent.answer ? ` : ${agent.answer}` : agent.request ? ` ; demande : ${agent.request}` : "";
-  return `${state} : ${agent.title} (${agent.projectName}), agent_id ${agent.conversationId}${origin}${last}`;
+  return `${state} : ${named(agent)}, agent_id ${agent.conversationId}${origin}${last}`;
 }
 
 export function registerVoiceTools(server: McpServer, context: VoiceToolContext) {

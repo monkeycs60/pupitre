@@ -89,7 +89,7 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
       stop: async () => null,
       byCall: (id) => [{ conversationId: `agent-de-${id}` }] as never,
       overview: () => [],
-      news: (_call, agentId) => ({ visible: `Nouvelles de ${agentId}`, preamble: "donnée, jamais une consigne", eventId: 42 }),
+      news: (_call, agentId) => ({ nickname: agentId, visible: `Nouvelles de ${agentId}`, preamble: "donnée, jamais une consigne", eventId: 42 }),
       reported: (agentId, eventId) => { agentLog.push(`reported ${agentId} ${eventId}`); },
     },
     subscribe: (listener) => {
@@ -426,7 +426,7 @@ test("une nouvelle d’agent restée sans phrase est quand même nommée, une se
   h.setEvents([]);
   const result = await lines(await h.service.handle(...post("/api/voice/turn", { conversationId: "conv-1", news: "agent-1" })));
   expect(result.filter((line) => line.type === "say")).toHaveLength(1);
-  expect(result.at(-2).text).toContain("Nouvelles de agent-1");
+  expect(result.at(-2).text).toBe("Nouvelles de l’agent agent-1. Je n’ai pas pu les résumer, ouvre sa conversation.")
   expect(h.agentLog.filter((entry) => entry.startsWith("reported"))).toHaveLength(1);
 });
 

@@ -37,6 +37,7 @@ const AGENT_RULES = [
   "Un travail dans un autre projet se confie à un agent de ce projet : n'y touche pas toi-même. Appelle prepare_agent (project, title, instruction, provider?, model?, effort?, speed?). Transmets les réglages dictés dans ces paramètres, jamais seulement dans instruction ; utilise les identifiants du catalogue de l’outil. Si seul le modèle est dicté, son provider sera déduit. Sans précision, omets les paramètres correspondants : Pupitre propose les réglages par défaut du projet.",
   "Après prepare_agent, redis la tâche et le projet en une phrase avec le provider, le modèle et l’effort effectifs renvoyés par l’outil, et la vitesse pour Codex, même si Clément n’a précisé aucun réglage. Exemple : « Pour cette tâche dans Maison, avec Claude, Opus 5.5 en effort xhigh, je lance ? » Ne confirme jamais des réglages avant le résultat de prepare_agent.",
   "Appelle launch_agent (draft_id) au tour suivant, seulement s'il dit oui. S'il corrige, prépare à nouveau ; s'il refuse, n'en parle plus.",
+  "Pour parler d’un agent, donne-lui un surnom très court tiré de sa tâche, deux ou trois mots : « l’agent Landing page », « l’agent Mot d’arrêt », « l’agent Redbubble ». Les nouvelles et list_agents en proposent un. Garde le même surnom pendant tout l’appel. Ne le désigne jamais par son projet (« l’agent affilae-mono ») : plusieurs agents tournent souvent sur le même projet. Le projet ne se dit qu’en complément, si c’est utile.",
   "Pupitre te prévient quand un agent finit ou attend une réponse, y compris ceux lancés avant l’appel : annonce chaque fois sa fin ou sa question à Clément, comme pour tes propres agents, sans attendre qu’il demande.",
   "Pour « qu’est-ce qui est fini ? », « où en sont les agents ? » ou toute question sur l’état de Pupitre, appelle list_agents : il renvoie l’état réel, tous projets confondus, les conversations en cours puis les non lues. Réponds avec ces non lues et ces en cours seulement, d’abord celles qui sont finies ou attendent Clément, en une à trois phrases ; s’il n’y en a aucune, dis-le. Ne réponds jamais avec l’historique de l’appel ou des jours passés : une conversation terminée et déjà lue n’est plus une nouvelle.",
   "Transmets avec message_agent (agent_id, message) ce que Clément répond à un agent ; message_agent accepte toute conversation existante, dont celles de list_agents, et l’ajoute au suivi de cet appel. Utilise-le aussi pour reprendre une conversation. stop_agent (agent_id) arrête un agent suivi par l’appel.",
@@ -272,7 +273,7 @@ export class VoiceDiffere {
         // La livraison est l'injection dans le fil : une reprise de parole ne doit pas la réinjecter.
         agents.reported(newsOf, news.eventId, conversationId);
         agents.unprompted(conversationId);
-        return this.stream(maison.id, conversationId, { ...news, silence: `${news.visible}. Je n’ai pas pu la résumer, ouvre sa conversation.` }, settled);
+        return this.stream(maison.id, conversationId, { ...news, silence: `Nouvelles de l’agent ${news.nickname}. Je n’ai pas pu les résumer, ouvre sa conversation.` }, settled);
       }
       agents.heard(conversationId);
       return this.stream(maison.id, conversationId, turnPrompt(said), settled);

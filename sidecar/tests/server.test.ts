@@ -2659,9 +2659,17 @@ test("voix de bout en bout : MCP prépare, attend une réponse, lance et persist
       expect(deps.conversations.listByProject(project.id)).toHaveLength(2);
       const unread = textOf(await client.callTool({ name: "list_agents", arguments: {} }));
       expect(unread).toStartWith("Non lue, ");
-      expect(unread).toContain(`: Vérification voix (Maison), agent_id ${agentId}, Créée par Noémie`);
+      expect(unread).toContain(`: l’agent Vérification voix (Maison), agent_id ${agentId}, Créée par Noémie`);
       expect(unread.split("\n")).toHaveLength(1);
       deps.conversations.markRead(agentId);
+      const landing = deps.conversations.create({ projectId: project.id, provider: "claude", model: "sonnet-5.5", firstMessage: "Export" });
+      deps.conversations.rename(landing.id, "Export conversions : landing page de la vente ?");
+      deps.conversations.appendEvent(landing.id, { type: "user-message", text: "Export", images: [] });
+      deps.conversations.appendEvent(landing.id, { type: "text-final", text: "Fini." });
+      deps.conversations.appendEvent(landing.id, { type: "status", state: "done" });
+      deps.conversations.markAnswered(landing.id);
+      expect(textOf(await client.callTool({ name: "list_agents", arguments: {} }))).toBe(`Non lue, terminée : l’agent Landing page, tâche « Export conversions : landing page de la vente ? » (Maison), agent_id ${landing.id} : Fini.`);
+      deps.conversations.markRead(landing.id);
       expect(textOf(await client.callTool({ name: "list_agents", arguments: {} }))).toBe("Aucune conversation en cours ni non lue dans Pupitre.");
     } finally {
       delete process.env.FAKE_CLAUDE_ARGS_FILE;
