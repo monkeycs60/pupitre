@@ -14,6 +14,7 @@ export interface VoiceState {
   lines: VoiceLine[]
   phase: 'listening' | 'thinking' | 'speaking' | null
   microphone: { silent: boolean; hearing: boolean; level: number }
+  muted: boolean
   /** Conversation Pupitre où l'appel est enregistré. */
   conversation: { projectId: string; conversationId: string } | null
   /** L'agent range l'appel dans la Maison après le raccrochage. */
@@ -32,6 +33,7 @@ export interface VoiceController {
   stop(): Promise<void>
   flush(): void
   interrupt(): void
+  mute(on: boolean): void
   say(text: string): void
   configure(options: DiffereOptions): void
   state(): VoiceState
@@ -50,6 +52,7 @@ export function createVoiceController(options: {
     lines: [],
     phase: null,
     microphone: { silent: false, hearing: false, level: 0 },
+    muted: false,
     conversation: null,
     filing: false,
     activity: null,
@@ -135,6 +138,11 @@ export function createVoiceController(options: {
     },
     flush: () => engine?.flush(),
     interrupt: () => engine?.interrupt(),
+    mute(on) {
+      if (!engine || current.muted === on) return
+      engine.mute(on)
+      set({ muted: on })
+    },
     say: (text) => engine?.say(text),
     configure: (next) => engine?.configure(next),
     state: () => current,

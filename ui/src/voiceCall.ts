@@ -100,6 +100,10 @@ export function interruptVoice() {
   controller?.interrupt()
 }
 
+export function toggleMute() {
+  controller?.mute(!call.state?.muted)
+}
+
 export function flushVoice() {
   controller?.flush()
 }

@@ -4,8 +4,8 @@ import { createElement } from 'react'
 
 if (typeof document === 'undefined') GlobalRegistrator.register()
 
-const { act, cleanup, fireEvent, render, screen } = await import('@testing-library/react')
-const { changeVoiceOptions, closeVoiceSetup, hangUp, isCalledAgent, openVoiceSetup } = await import('./voiceCall')
+const { act, cleanup, fireEvent, render, screen, within } = await import('@testing-library/react')
+const { changeVoiceOptions, closeVoiceSetup, hangUp, isCalledAgent, openVoiceSetup, toggleMute } = await import('./voiceCall')
 const { VoiceCallBar } = await import('./VoiceCallBar')
 const { VoiceCallPill } = await import('./VoiceCallPill')
 const { VoiceSetup } = await import('./VoiceSetup')
@@ -25,9 +25,11 @@ afterEach(async () => {
 
 function fakeDeps(startError: Error | null = null) {
   const said: string[] = []
+  const muted: boolean[] = []
   let emit: (event: VoiceEngineEvent) => void = () => undefined
   return {
     said,
+    muted,
     emit: (event: VoiceEngineEvent) => act(() => emit(event)),
     deps: {
       createEngine: (onEvent: (event: VoiceEngineEvent) => void) => {
@@ -42,6 +44,7 @@ function fakeDeps(startError: Error | null = null) {
           async stop() { onEvent({ type: 'closed' }) },
           flush() {},
           interrupt() {},
+          mute(on: boolean) { muted.push(on) },
           say(text: string) { said.push(text) },
           configure() {},
         }
@@ -159,18 +162,74 @@ test('on peut écrire pendant l’appel', async () => {
   expect(screen.queryByLabelText('Écrire pendant l’appel')).toBeNull()
 })
 
-test('la pastille n’apparaît qu’ailleurs, ramène à l’appel et raccroche', async () => {
+test('Muet coupe le micro sans raccrocher, le dit dans la barre, et un second clic le rend', async () => {
+  const fake = fakeDeps()
+  await call(fake)
+  render(createElement(VoiceCallBar))
+  const mute = screen.getByRole('button', { name: 'Muet' })
+  expect(mute.getAttribute('aria-pressed')).toBe('false')
+
+  fireEvent.click(mute)
+
+  expect(fake.muted).toEqual([true])
+  expect(mute.getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByRole('status').textContent).toBe('Micro coupé')
+  expect(screen.getByText('Noémie ne vous entend plus. Recliquez sur Muet pour lui parler.')).toBeTruthy()
+  expect(document.querySelector('.voice-call')?.classList.contains('is-muted')).toBe(true)
+  fake.emit({ type: 'phase', phase: 'speaking' })
+  expect(screen.getByRole('status').textContent).toBe('Noémie parle')
+  expect(screen.getByText('Noémie ne vous entend plus. Recliquez sur Muet pour lui parler.')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Raccrocher' })).toBeTruthy()
+
+  fireEvent.click(mute)
+  fake.emit({ type: 'phase', phase: 'listening' })
+
+  expect(fake.muted).toEqual([true, false])
+  expect(mute.getAttribute('aria-pressed')).toBe('false')
+  expect(screen.getByRole('status').textContent).toBe('Parlez, je vous écoute')
+})
+
+test('la pastille n’apparaît qu’ailleurs, et toute la pastille ramène à l’appel', async () => {
   const opened: string[] = []
   await call(fakeDeps(), opened)
   const { rerender } = render(createElement(VoiceCallPill, { shownConversationId: 'conv-1' }))
   expect(screen.queryByText('Appel en cours')).toBeNull()
 
   rerender(createElement(VoiceCallPill, { shownConversationId: 'autre' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Revenir' }))
-  expect(opened).toEqual(['maison/conv-1', 'maison/conv-1'])
+  expect(screen.queryByRole('button', { name: 'Revenir' })).toBeNull()
+  fireEvent.click(screen.getByText('Appel en cours'))
+  fireEvent.click(screen.getByRole('region', { name: 'Appel vocal en cours' }))
 
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Raccrocher' })) })
+  expect(opened).toEqual(['maison/conv-1', 'maison/conv-1', 'maison/conv-1'])
+})
+
+test('raccrocher depuis la pastille demande confirmation, sans ramener à l’appel', async () => {
+  const opened: string[] = []
+  await call(fakeDeps(), opened)
+  render(createElement(VoiceCallPill, { shownConversationId: 'autre' }))
+
+  fireEvent.click(screen.getByRole('button', { name: 'Raccrocher' }))
+  expect(screen.getByRole('dialog', { name: 'Raccrocher l’appel ?' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Annuler' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.getByText('Appel en cours')).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Raccrocher' }))
+  await act(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Raccrocher' })) })
+
+  expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.queryByText('Appel en cours')).toBeNull()
+  expect(opened).toEqual(['maison/conv-1'])
+})
+
+test('la pastille signale un micro coupé', async () => {
+  const fake = fakeDeps()
+  await call(fake)
+  render(createElement(VoiceCallPill, { shownConversationId: 'autre' }))
+
+  act(() => toggleMute())
+
+  expect(screen.getByText('Appel en cours, micro coupé')).toBeTruthy()
 })
 
 test('le micro cliqué pendant un appel ramène à l’appel', async () => {

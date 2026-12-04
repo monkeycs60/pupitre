@@ -13,6 +13,7 @@ function harness(startError: Error | null = null) {
     async stop() { emit({ type: 'closed' }) },
     flush() {},
     interrupt() {},
+    mute() {},
     say() {},
     configure() {},
   }

@@ -21,6 +21,8 @@ export interface VoiceEngine {
   flush(): void
   /** Coupe la voix en train de parler. */
   interrupt(): void
+  /** Micro coupé : ce qu'il capte compte comme du silence, la voix et les nouvelles continuent. */
+  mute(on: boolean): void
   say(text: string): void
   configure(options: DiffereOptions): void
 }

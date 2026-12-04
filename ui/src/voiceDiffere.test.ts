@@ -607,6 +607,87 @@ describe('moteur différé', () => {
 
     expect(h.turns.at(-1)?.text).toBe('Bonjour.')
   })
+
+  test('muet, le micro compte comme du silence : rien n’est transcrit ni envoyé, puis la parole reprend', async () => {
+    const h = harness({}, ['Alien, huit.'])
+    await h.engine.start()
+    await h.settle()
+
+    h.engine.mute(true)
+    await h.talk(1500)
+    await h.pause(3000)
+    expect(h.transcribed()).toBe(0)
+    expect(h.turns).toHaveLength(1)
+    expect(h.events.filter((event) => event.type === 'microphone' && (event.hearing || event.level > 0))).toEqual([])
+
+    h.engine.mute(false)
+    await h.talk(1500)
+    await h.pause(2500)
+    expect(h.turns.at(-1)).toEqual({ conversationId: 'conv-1', text: 'Alien, huit.' })
+  })
+
+  test('muet, les nouvelles des agents sont annoncées et lues', async () => {
+    const h = harness()
+    await h.engine.start()
+    await h.settle()
+    h.engine.mute(true)
+
+    h.setAgents([finished])
+    await h.talk(3000)
+
+    expect(h.turns.at(-1)).toEqual({ conversationId: 'conv-1', text: '', news: 'agent-1', newsEventId: 7 })
+    expect(h.spoken.at(-1)).toBe('Réponse à « ».')
+  })
+
+  test('couper le micro en pleine phrase garde ce qui a été dit avant, envoyé après le silence', async () => {
+    const h = harness({}, ['Alien, huit.'])
+    await h.engine.start()
+    await h.talk(1500)
+
+    h.engine.mute(true)
+    await h.talk(2500)
+
+    expect(h.transcribed()).toBe(1)
+    expect(h.turns.at(-1)?.text).toBe('Alien, huit.')
+  })
+
+  test('muet avec un casque, parler pendant la voix ne la coupe pas', async () => {
+    const h = harness({ headset: true }, ['Alien, huit.', 'Bonjour à toi qui entres.'])
+    await h.engine.start()
+    h.manualReplies()
+    h.holdPlayback()
+    await h.talk(1500)
+    await h.pause(2200)
+    h.pending[0]!.onLine({ type: 'say', text: 'Huit, noté. Et Aliens, le deuxième ?' })
+    await h.settle()
+
+    h.engine.mute(true)
+    await h.talk(1500)
+
+    expect(h.stops()).toBe(0)
+    expect(h.cancelled).toEqual([])
+    expect(h.phases().at(-1)).toBe('speaking')
+    expect(h.transcribed()).toBe(1)
+  })
+
+  test('muet sans casque, le mot d’arrêt ne coupe pas la voix', async () => {
+    const h = harness({ stopWordEnabled: true }, ['Alien, huit.', 'Stop, attends.'])
+    await h.engine.start()
+    h.manualReplies()
+    h.holdPlayback()
+    await h.talk(1500)
+    await h.pause(2200)
+    h.pending[0]!.onLine({ type: 'say', text: 'Huit, noté. Et Aliens, le deuxième ?' })
+    await h.settle()
+
+    h.engine.mute(true)
+    await h.talk(1500)
+    await h.pause(800)
+
+    expect(h.stops()).toBe(0)
+    expect(h.transcribed()).toBe(1)
+    expect(h.phases().at(-1)).toBe('speaking')
+  })
 })
 
 

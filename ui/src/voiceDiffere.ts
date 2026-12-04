@@ -215,6 +215,7 @@ export function createDiffereEngine(
   let readAloud: string[] = []
   const highPass = new HighPass()
   let lastSoundAt = 0
+  let muted = false
   let watch: ReturnType<typeof setInterval> | null = null
   let shown = { silent: false, hearing: false, level: 0 }
 
@@ -517,6 +518,11 @@ export function createDiffereEngine(
     if (phase === 'closed') return
     if (!isDigitalSilence(raw)) lastSoundAt = deps.now()
     const pcm = highPass.process(raw)
+    if (muted) {
+      showMicrophone(0)
+      afterChunk()
+      return
+    }
     if (phase === 'speaking' && !options.headset && options.stopWordEnabled && options.stopWord.trim()) stopWatch.push(pcm, deps.now())
     else stopWatch.flush()
     if (deps.now() < resumeAt || (phase === 'speaking' && !options.headset)) {
@@ -535,6 +541,10 @@ export function createDiffereEngine(
         cutByVoice = true
       }
     }
+    afterChunk()
+  }
+
+  function afterChunk() {
     settleDoubt()
     offerAfterCut()
     check()
@@ -562,6 +572,14 @@ export function createDiffereEngine(
     },
     interrupt() {
       if (phase === 'speaking') silence()
+    },
+    mute(on) {
+      if (on === muted) return
+      muted = on
+      if (!on) return
+      segmenter.flush()
+      stopWatch.reset()
+      showMicrophone(0)
     },
     async stop() {
       const wasOpen = openTurn !== null
