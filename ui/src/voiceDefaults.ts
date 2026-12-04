@@ -25,6 +25,7 @@ export function readDiffereOptions(): DiffereOptions {
       silenceMs: saved.silenceMs === null || typeof saved.silenceMs === 'number' ? saved.silenceMs : DIFFERE_DEFAULTS.silenceMs,
       codeWord: typeof saved.codeWord === 'string' ? saved.codeWord : DIFFERE_DEFAULTS.codeWord,
       headset: saved.headset === true,
+      stopWordEnabled: saved.stopWordEnabled === true,
       stopWord: typeof saved.stopWord === 'string' ? saved.stopWord : DIFFERE_DEFAULTS.stopWord,
     }
   } catch {

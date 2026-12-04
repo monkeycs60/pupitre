@@ -5,7 +5,7 @@ import { createElement } from 'react'
 if (typeof document === 'undefined') GlobalRegistrator.register()
 
 const { act, cleanup, fireEvent, render, screen } = await import('@testing-library/react')
-const { closeVoiceSetup, hangUp, isCalledAgent, openVoiceSetup } = await import('./voiceCall')
+const { changeVoiceOptions, closeVoiceSetup, hangUp, isCalledAgent, openVoiceSetup } = await import('./voiceCall')
 const { VoiceCallBar } = await import('./VoiceCallBar')
 const { VoiceCallPill } = await import('./VoiceCallPill')
 const { VoiceSetup } = await import('./VoiceSetup')
@@ -68,6 +68,21 @@ test('le micro demande confirmation en une ligne, sans choix de sujet', () => {
   expect(screen.getAllByRole('combobox')).toHaveLength(2)
 })
 
+test('le mot d’arrêt est facultatif : décoché par défaut, son mot se règle une fois coché', () => {
+  render(createElement(VoiceSetup, { onOpenConversation: () => undefined }))
+  act(() => openVoiceSetup())
+  fireEvent.click(screen.getByRole('button', { name: 'Voix' }))
+  const toggle = screen.getByLabelText('Activer « stop » pour interrompre l’agent') as HTMLInputElement
+  expect(toggle.checked).toBe(false)
+  expect(screen.queryByLabelText('Mot d’arrêt')).toBeNull()
+
+  fireEvent.click(toggle)
+  fireEvent.change(screen.getByLabelText('Mot d’arrêt'), { target: { value: 'arrête' } })
+
+  expect((screen.getByLabelText('Activer « arrête » pour interrompre l’agent') as HTMLInputElement).checked).toBe(true)
+  expect(JSON.parse(localStorage.getItem('pupitre.voice.differe') ?? '{}')).toMatchObject({ stopWordEnabled: true, stopWord: 'arrête' })
+})
+
 test('ouvrir le panneau prépare l’appel avant la confirmation, et une préparation en échec ne gêne pas', async () => {
   const requests: string[] = []
   const defaultFetch = globalThis.fetch
@@ -126,6 +141,8 @@ test('la barre suit l’appel : écoute, voix entendue, micro muet, réflexion',
   fake.emit({ type: 'microphone', silent: false, hearing: false, level: 0 })
   fake.emit({ type: 'phase', phase: 'speaking' })
   expect(screen.getByRole('button', { name: 'Couper la voix' })).toBeTruthy()
+  expect(screen.queryByText('Dites « stop » pour couper la voix.')).toBeNull()
+  act(() => changeVoiceOptions({ stopWordEnabled: true }))
   expect(screen.getByText('Dites « stop » pour couper la voix.')).toBeTruthy()
 })
 

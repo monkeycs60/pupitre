@@ -96,7 +96,7 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
     }),
     now: () => clock,
   }
-  const engine = createDiffereEngine({ voice: 'phonon', silenceMs: 2000, codeWord: 'à toi', headset: false, stopWord: 'stop', ...options }, (event) => events.push(event), deps)
+  const engine = createDiffereEngine({ voice: 'phonon', silenceMs: 2000, codeWord: 'à toi', headset: false, stopWordEnabled: false, stopWord: 'stop', ...options }, (event) => events.push(event), deps)
   async function push(chunk: () => Int16Array, ms: number) {
     for (let elapsed = 0; elapsed < ms; elapsed += 100) {
       clock += 100
@@ -300,7 +300,7 @@ describe('moteur différé', () => {
   }
 
   test('sans casque, le mot d’arrêt coupe la voix et le tour sans partir comme demande', async () => {
-    const h = await speakingWithoutHeadset({}, ['Huit noté, et Aliens, stop, attends.'], 'Huit, noté. Et Aliens, le deuxième ?')
+    const h = await speakingWithoutHeadset({ stopWordEnabled: true }, ['Huit noté, et Aliens, stop, attends.'], 'Huit, noté. Et Aliens, le deuxième ?')
 
     expect(h.stops()).toBe(1)
     expect(h.cancelled).toEqual(['conv-1'])
@@ -318,15 +318,18 @@ describe('moteur différé', () => {
 
   test('sans casque, la voix entendue dans le micro ne se coupe pas elle-même, même en disant le mot', async () => {
     const answer = 'Huit, noté. Dis stop pour me couper.'
-    const h = await speakingWithoutHeadset({}, [answer], answer)
+    const h = await speakingWithoutHeadset({ stopWordEnabled: true }, [answer], answer)
 
     expect(h.stops()).toBe(0)
     expect(h.cancelled).toEqual([])
     expect(h.phases().at(-1)).toBe('speaking')
   })
 
-  test('sans mot d’arrêt ni casque, le micro reste ignoré pendant la voix', async () => {
-    const h = await speakingWithoutHeadset({ stopWord: '' }, ['Stop.'], 'Huit, noté.')
+  test.each([
+    { label: 'case décochée', options: {} },
+    { label: 'mot vide', options: { stopWordEnabled: true, stopWord: '' } },
+  ])('sans mot d’arrêt ($label) ni casque, le micro reste ignoré pendant la voix', async ({ options }) => {
+    const h = await speakingWithoutHeadset(options, ['Stop.'], 'Huit, noté.')
 
     expect(h.transcribed()).toBe(1)
     expect(h.stops()).toBe(0)
@@ -334,7 +337,7 @@ describe('moteur différé', () => {
   })
 
   test('un mot d’arrêt transcrit après la fin du tour ne coupe rien', async () => {
-    const h = harness({}, ['Alien, huit.', 'Stop.'])
+    const h = harness({ stopWordEnabled: true }, ['Alien, huit.', 'Stop.'])
     await h.engine.start()
     h.manualReplies()
     h.holdPlayback()
@@ -599,7 +602,7 @@ describe('moteur différé', () => {
     await h.pause(4000)
     expect(h.turns).toHaveLength(1)
 
-    h.engine.configure({ voice: 'piper', silenceMs: 2000, codeWord: '', headset: false, stopWord: 'stop' })
+    h.engine.configure({ voice: 'piper', silenceMs: 2000, codeWord: '', headset: false, stopWordEnabled: false, stopWord: 'stop' })
     await h.pause(300)
 
     expect(h.turns.at(-1)?.text).toBe('Bonjour.')

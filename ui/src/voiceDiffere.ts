@@ -10,11 +10,12 @@ export interface DiffereOptions {
   codeWord: string
   /** Casque sur les oreilles : le micro reste ouvert pendant que la voix parle, et parler la coupe. */
   headset: boolean
-  /** Sans casque, seul ce mot coupe la voix pendant qu'elle parle. Vide : seul le bouton la coupe. */
+  /** Sans casque, le micro n'écoute la voix que pour ce mot, qui la coupe. */
+  stopWordEnabled: boolean
   stopWord: string
 }
 
-export const DIFFERE_DEFAULTS: DiffereOptions = { voice: 'phonon', silenceMs: 2000, codeWord: 'à toi', headset: false, stopWord: 'stop' }
+export const DIFFERE_DEFAULTS: DiffereOptions = { voice: 'phonon', silenceMs: 2000, codeWord: 'à toi', headset: false, stopWordEnabled: false, stopWord: 'stop' }
 
 export const VOICE_TURN_FALLBACK = 'Je n’ai pas pu terminer cette action. On peut réessayer ou continuer autrement.'
 const VOICE_CUT_FALLBACK = 'Je me suis arrêtée, j’ai cru que tu parlais. Je reprends ?'
@@ -516,7 +517,7 @@ export function createDiffereEngine(
     if (phase === 'closed') return
     if (!isDigitalSilence(raw)) lastSoundAt = deps.now()
     const pcm = highPass.process(raw)
-    if (phase === 'speaking' && !options.headset && options.stopWord.trim()) stopWatch.push(pcm, deps.now())
+    if (phase === 'speaking' && !options.headset && options.stopWordEnabled && options.stopWord.trim()) stopWatch.push(pcm, deps.now())
     else stopWatch.flush()
     if (deps.now() < resumeAt || (phase === 'speaking' && !options.headset)) {
       showMicrophone(0)

@@ -16,6 +16,7 @@ const SILENCES: Array<{ ms: number | null; label: string }> = [
 
 export function VoiceSettings() {
   const options = useVoiceCall((call) => call.options)
+  const stopWord = options.stopWord.trim()
   return (
     <div className="voice-settings" role="group" aria-label="Réglages de la voix">
       <select aria-label="Voix" value={options.voice} onChange={(event) => changeVoiceOptions({ voice: event.target.value as DiffereOptions['voice'] })}>
@@ -34,14 +35,22 @@ export function VoiceSettings() {
         <span>Mot de fin</span>
         <input type="text" value={options.codeWord} placeholder="aucun" onChange={(event) => changeVoiceOptions({ codeWord: event.target.value })} />
       </label>
-      <label className="voice-codeword">
-        <span>Mot d’arrêt</span>
-        <input type="text" value={options.stopWord} placeholder="aucun" onChange={(event) => changeVoiceOptions({ stopWord: event.target.value })} />
-      </label>
-      <label className="voice-headset">
-        <input type="checkbox" checked={options.headset} onChange={(event) => changeVoiceOptions({ headset: event.target.checked })} />
-        <span>Casque : parler coupe la voix</span>
-      </label>
+      <div className="voice-toggles">
+        <label className="voice-headset">
+          <input type="checkbox" checked={options.headset} onChange={(event) => changeVoiceOptions({ headset: event.target.checked })} />
+          <span>Casque : parler coupe la voix</span>
+        </label>
+        <label className="voice-headset">
+          <input type="checkbox" checked={options.stopWordEnabled} onChange={(event) => changeVoiceOptions({ stopWordEnabled: event.target.checked })} />
+          <span>{stopWord ? `Activer « ${stopWord} » pour interrompre l’agent` : 'Activer un mot pour interrompre l’agent'}</span>
+        </label>
+        {options.stopWordEnabled ? (
+          <label className="voice-codeword">
+            <span>Mot d’arrêt</span>
+            <input type="text" value={options.stopWord} placeholder="aucun" onChange={(event) => changeVoiceOptions({ stopWord: event.target.value })} />
+          </label>
+        ) : null}
+      </div>
     </div>
   )
 }

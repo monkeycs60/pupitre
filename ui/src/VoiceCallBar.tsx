@@ -28,7 +28,7 @@ function sendHint(options: DiffereOptions): string {
 
 function stopHint(options: DiffereOptions): string | null {
   const word = options.stopWord.trim()
-  return word && !options.headset ? `Dites « ${word} » pour couper la voix.` : null
+  return word && options.stopWordEnabled && !options.headset ? `Dites « ${word} » pour couper la voix.` : null
 }
 
 export function VoiceCallBar() {
