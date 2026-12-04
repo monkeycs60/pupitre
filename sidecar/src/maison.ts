@@ -1,0 +1,122 @@
+import { existsSync, mkdirSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
+import instructions from "../maison/instructions.md" with { type: "text" };
+import icon from "../maison/icone.svg" with { type: "text" };
+import { POINTERS_END, POINTERS_START } from "./project-pointers";
+import type { Project, ProjectStore } from "./stores/projects";
+import type { SettingsStore } from "./stores/settings";
+
+export const MAISON_SETTING = "maison-v1";
+const NAME = "Maison";
+const FOLDERS = ["Maison", "maison", "Maison-Pupitre"] as const;
+const INSTRUCTION_FILES = ["CLAUDE.md", "AGENTS.md"] as const;
+
+export const MAISON_FILES: Record<string, string> = {
+  "CLAUDE.md": instructions,
+  "CLAUDE.local.md": `# Projets de cette machine\n\n${POINTERS_START}\n${POINTERS_END}\n`,
+  ".gitignore": "CLAUDE.local.md\n",
+  "logo.svg": icon,
+  "wiki/README.md": "# Wiki\n\nUne ligne par page : `[Titre](fichier.md)`, puis ce qu'on y trouve.\n",
+  "outils/README.md": "# Outils\n\nUne ligne par script : son nom, ce qu'il fait, comment le lancer.\n",
+};
+
+export type MaisonOutcome =
+  | { kind: "known"; project: Project | null }
+  | { kind: "adopted"; project: Project }
+  | { kind: "created"; project: Project }
+  | { kind: "declined"; path: string }
+  | { kind: "unavailable" };
+
+export interface MaisonDeps {
+  projects: ProjectStore;
+  settings: SettingsStore;
+  home?: string;
+  initGit?: (path: string) => void;
+  now?: () => Date;
+}
+
+function isFolder(path: string): boolean {
+  try { return statSync(path).isDirectory(); } catch { return false; }
+}
+
+function hasInstructions(path: string): boolean {
+  return INSTRUCTION_FILES.some((name) => existsSync(join(path, name)));
+}
+
+function isEmptyFolder(path: string): boolean {
+  return isFolder(path) && readdirSync(path).length === 0;
+}
+
+function looksLikeMaison(project: Project): boolean {
+  return project.name.trim().toLowerCase() === "maison" || basename(project.path).toLowerCase() === "maison";
+}
+
+function choose(home: string): { path: string; scaffold: boolean } | null {
+  for (const folder of FOLDERS) {
+    const path = join(home, folder);
+    if (isFolder(path) && hasInstructions(path)) return { path, scaffold: false };
+  }
+  for (const folder of [FOLDERS[0], FOLDERS[2]]) {
+    const path = join(home, folder);
+    if (!existsSync(path) || isEmptyFolder(path)) return { path, scaffold: true };
+  }
+  return null;
+}
+
+export function scaffoldMaison(path: string, initGit: (path: string) => void = gitInit): void {
+  for (const [relative, content] of Object.entries(MAISON_FILES)) {
+    const file = join(path, relative);
+    if (existsSync(file)) continue;
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, content);
+  }
+  const agents = join(path, "AGENTS.md");
+  if (!existsSync(agents)) {
+    try { symlinkSync("CLAUDE.md", agents); } catch { writeFileSync(agents, instructions); }
+  }
+  if (!existsSync(join(path, ".git"))) initGit(path);
+}
+
+function gitInit(path: string): void {
+  if (!Bun.which("git")) return;
+  const run = (args: string[]) => Bun.spawnSync(["git", "-C", path, ...args], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
+  if (!run(["init", "--quiet"])) return;
+  if (run(["add", "--all"])) run(["commit", "--quiet", "--message", "Maison : point de départ des conversations transverses"]);
+}
+
+/**
+ * Une seule fois par instance : le réglage posé, un projet Maison retiré par
+ * l'utilisateur n'est jamais recréé. Un dossier existant n'est jamais écrasé.
+ */
+export function ensureMaison(deps: MaisonDeps): MaisonOutcome {
+  const { projects, settings } = deps;
+  if (settings.get(MAISON_SETTING) !== null) return { kind: "known", project: projects.maison() };
+  const remember = (project: Project | null, origin: string) =>
+    settings.set(MAISON_SETTING, { projectId: project?.id ?? null, origin, at: (deps.now?.() ?? new Date()).toISOString() });
+
+  const flagged = projects.maison();
+  if (flagged) {
+    remember(flagged, "flagged");
+    return { kind: "known", project: flagged };
+  }
+  const existing = projects.list().find(looksLikeMaison);
+  if (existing) {
+    projects.markMaison(existing.id);
+    remember(existing, "adopted");
+    return { kind: "adopted", project: projects.get(existing.id)! };
+  }
+
+  const target = choose(deps.home ?? homedir());
+  if (!target) return { kind: "unavailable" };
+  if (projects.wasRemoved(target.path)) {
+    remember(null, "removed");
+    return { kind: "declined", path: target.path };
+  }
+  if (target.scaffold) scaffoldMaison(target.path, deps.initGit);
+  const project = projects.create({ name: NAME, path: target.path });
+  projects.markMaison(project.id);
+  projects.moveToTop(project.id);
+  remember(project, target.scaffold ? "created" : "adopted-folder");
+  return { kind: target.scaffold ? "created" : "adopted", project: projects.get(project.id)! };
+}

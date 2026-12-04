@@ -1,5 +1,6 @@
 import { applyPersonalProjectPresets } from "./personal-project-presets";
 import { refreshProjectPointers } from "./project-pointers";
+import { ensureMaison } from "./maison";
 import { AutomaticCalls } from "./automatic-calls";
 import { TelegramCapture } from "./telegram-capture";
 import { PersonalEnvironments } from "./personal-environments";
@@ -96,6 +97,12 @@ if (process.argv.includes("--pupitre-mcp")) {
   const projects = new ProjectStore(db);
   const presets = new PresetStore(db);
   const settings = new SettingsStore(db);
+  try {
+    const maison = ensureMaison({ projects, settings });
+    if (maison.kind === "created" || maison.kind === "adopted") console.log(`[maison] ${maison.kind === "created" ? "créée" : "reconnue"} : ${maison.project.path}`);
+  } catch (error) {
+    console.error("[maison] création impossible", error);
+  }
   const conversations = new ConversationStore(db);
   const geminiKey = () => {
     const tokens = settings.get<Record<string, string>>(INTEGRATION_TOKENS_KEY) ?? {};

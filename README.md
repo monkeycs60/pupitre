@@ -56,6 +56,7 @@ Every capture comes from real turns on two public repositories, in a separate Pu
 ### Organise
 
 - **Ctrl K** palette, **Ctrl Tab** through recently read conversations, local full-text search (SQLite FTS5).
+- **Maison**, a home project created at first launch in `~/Maison`: the place for requests that belong to no project, and a wiki where agents note what they learn about you, so they stop asking. "Faire connaissance" starts a five-question interview, each question skippable. Remove it like any project and Pupitre never recreates it; an existing project named Maison or a `~/maison` folder with a `CLAUDE.md` is kept as is.
 - **Jarvis** (Ctrl J) answers questions about all your conversations and proposes actions you confirm in two clicks. It runs on Claude Haiku, or Opus for plans.
 - **Task queue** per project, worked through top to bottom. Each task ends with its changes left in place, a local commit, or a commit and push.
 - **Automations.** Cron routines and on-demand workflows start ordinary conversations.

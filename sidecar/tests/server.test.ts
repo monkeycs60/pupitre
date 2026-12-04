@@ -2603,6 +2603,7 @@ test("voix de bout en bout : MCP lance sans confirmation, Opus 5.5 xhigh par dé
   const root = mkdtempSync(join(tmpdir(), "voice-launch-e2e-"));
   mkdirSync(join(root, "maison"));
   const project = deps.projects.create({ name: "Maison", path: join(root, "maison") });
+  deps.projects.markMaison(project.id);
   const defaults = { provider: "claude", model: "sonnet-5.5", effort: "low", speed: "standard" } as const;
   deps.projects.setLaunchConfig(project.id, "default", defaults);
   deps.voiceDiffere = new VoiceDiffere({
@@ -2674,6 +2675,7 @@ test("voix : message_agent et les POST directs rattachent les conversations exis
   const root = mkdtempSync(join(tmpdir(), "voice-resume-e2e-"));
   mkdirSync(join(root, "maison"));
   const project = deps.projects.create({ name: "Maison", path: join(root, "maison") });
+  deps.projects.markMaison(project.id);
   deps.voiceDiffere = new VoiceDiffere({
     conversations: deps.conversations, runner: deps.runner, projects: deps.projects,
     subscribe: (listener) => deps.events.subscribe(listener),
@@ -2716,7 +2718,7 @@ test("voix : onze secondes sans texte n’interrompent pas le flux ni sa répons
   const { deps, db, baseUrl } = current!;
   const root = mkdtempSync(join(tmpdir(), "voice-timeout-e2e-"));
   mkdirSync(join(root, "maison"));
-  deps.projects.create({ name: "Maison", path: join(root, "maison") });
+  deps.projects.markMaison(deps.projects.create({ name: "Maison", path: join(root, "maison") }).id);
   deps.voiceDiffere = new VoiceDiffere({
     conversations: deps.conversations, projects: deps.projects,
     runner: { prewarm: () => {}, isRunning: () => false, runTurn: async () => { await Bun.sleep(11_000); return { state: "error", error: "outil annulé" }; } },

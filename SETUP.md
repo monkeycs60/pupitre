@@ -50,6 +50,13 @@ Sous Linux, les paquets système Tauri sont contrôlés ; s'ils manquent, le set
 - Les skills, plugins, mémoires et fichiers d'instructions utilisés sont ceux présents sur votre machine et dans vos projets.
 - Choisissez un fournisseur et un modèle accessibles à votre compte. Certaines fonctions auxiliaires utilisent Codex ; le setup prévoit donc les deux CLIs. `--skip-auth` permet à un agent de terminer l'installation sans connexion interactive, mais il faut ensuite connecter les fournisseurs avant de les utiliser.
 
+## La Maison
+
+Au premier lancement, Pupitre crée le projet **Maison** dans `~/Maison`, ou dans `~/Maison-Pupitre` si `~/Maison` contient déjà autre chose. C'est un dépôt Git local avec un `CLAUDE.md` générique, un dossier `wiki/` et un dossier `outils/`. Il sert de point de départ aux demandes qui ne relèvent d'aucun projet, et les agents y notent ce qu'ils apprennent sur l'utilisateur. Le bouton « Faire connaissance » lance une interview de cinq questions, chacune peut être passée.
+
+- Une installation existante reçoit sa Maison au premier démarrage après la mise à jour. Un projet nommé Maison, ou un dossier `~/maison` qui contient un `CLAUDE.md` ou un `AGENTS.md`, est repris tel quel, sans qu'aucun fichier soit écrit.
+- Pour s'en passer, il suffit de retirer le projet : Pupitre ne le recrée jamais, et le dossier reste sur le disque.
+
 ## Vérifications obligatoires pour l'agent
 
 1. Exécuter `bash scripts/setup.sh --check` (diagnostic sans installation, sans affichage de jetons). Le code de sortie est non nul si un outil ou une connexion manque. Ce diagnostic ne remplace pas les essais suivants.

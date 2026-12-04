@@ -76,6 +76,8 @@ export interface Project {
   group_id: string | null;
   /** Change à chaque modification d'apparence : sert à invalider l'image en cache. */
   appearance_version: number;
+  /** Le projet Maison : point de départ des conversations transverses et mémoire de l'utilisateur. */
+  maison: boolean;
 }
 
 /** Colonne stockée en JSON : une valeur illisible vaut « aucun filtre ». */
@@ -124,6 +126,7 @@ function hydrate(row: any): Project {
     appearance_version: row.appearance_version ?? 0,
     detected_trunk: trunkOf(row.path, row.trunk_branch),
     pinned: !!row.pinned,
+    maison: !!row.maison,
     auto_rescan: !!row.auto_rescan,
     filesystem_scope: normalizeFilesystemScope(row.filesystem_scope),
     mcp_servers: parseMcpServers(row.mcp_servers),
@@ -216,6 +219,27 @@ export class ProjectStore {
     const row = this.db.query("SELECT icon FROM projects WHERE id = ? AND removed_at IS NULL").get(id) as { icon: string | null } | null;
     const match = row?.icon?.match(/^data:([^;]+);base64,(.+)$/);
     return match ? { mimeType: match[1]!, bytes: Buffer.from(match[2]!, "base64") } : null;
+  }
+
+  maison(): Project | null {
+    const row = this.db.query("SELECT * FROM projects WHERE maison = 1 AND removed_at IS NULL LIMIT 1").get() as any;
+    return row ? hydrate(row) : null;
+  }
+
+  markMaison(id: string): void {
+    this.db.transaction(() => {
+      this.db.query("UPDATE projects SET maison = 0 WHERE maison = 1").run();
+      this.db.query("UPDATE projects SET maison = 1 WHERE id = ?").run(id);
+    })();
+  }
+
+  wasRemoved(path: string): boolean {
+    return this.db.query("SELECT 1 FROM projects WHERE path = ? AND removed_at IS NOT NULL").get(path) !== null;
+  }
+
+  moveToTop(id: string): void {
+    const row = this.db.query("SELECT MIN(sort_order) AS first FROM projects WHERE removed_at IS NULL AND id != ?").get(id) as { first: number | null };
+    this.db.query("UPDATE projects SET sort_order = ? WHERE id = ?").run(row.first === null ? 0 : row.first - 1, id);
   }
 
   remove(id: string): void {

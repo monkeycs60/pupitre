@@ -497,6 +497,10 @@ function App() {
     const savedLocation = readLastActiveLocation(window.localStorage)
     if (savedLocation === null) {
       setLocationRestored(true)
+      void retryUntilAvailable(() => listProjects(), { cancelled: () => ignore }).then((projects) => {
+        const maison = projects?.find((project) => project.maison && !project.archived_at)
+        if (!ignore && maison) setSelectedProject((current) => current ?? maison)
+      })
       return () => {
         ignore = true
       }
@@ -776,6 +780,11 @@ function App() {
     setShowSwitchModel(false)
     closeProjectSurface()
     setWorkspaceView('conversations')
+  }
+
+  function handleMaisonInterview() {
+    handleConversationCreate()
+    setNewConversationDraft('Faisons connaissance.')
   }
 
   function handleStartFromTicket(seed: { ticketId: string; branch: string | null; ticketKey: string }) {
@@ -1311,7 +1320,9 @@ function App() {
         )
         : selectedConversation === null && !isCreatingConversation ? (
           <div className="empty-state">
-            <div className="workspace-welcome"><h1>{selectedProject.name}</h1><p>Retrouve les tâches et le suivi dans le panneau projet.</p><div className="todo-detail-actions"><button className="primary-button" onClick={handleConversationCreate}>Nouvelle conversation</button><button className="secondary-button" onClick={() => openInspector('dashboard')}>Tâches du projet</button></div><InactiveProjectResume key={selectedProject.id} projectId={selectedProject.id} onResume={(conversationId) => void handleGitConversationSelect(conversationId)} /></div>
+            <div className="workspace-welcome"><h1>{selectedProject.name}</h1>{selectedProject.maison
+              ? <p>Le point de départ des demandes qui ne relèvent d’aucun projet. Tes agents y notent ce qu’ils apprennent sur toi, dans le dossier wiki, pour ne pas te le redemander.</p>
+              : <p>Retrouve les tâches et le suivi dans le panneau projet.</p>}<div className="todo-detail-actions">{selectedProject.maison ? <button className="primary-button" onClick={handleMaisonInterview} title="Cinq questions, chacune peut être passée">Faire connaissance</button> : null}<button className={selectedProject.maison ? 'secondary-button' : 'primary-button'} onClick={handleConversationCreate}>Nouvelle conversation</button>{selectedProject.maison ? null : <button className="secondary-button" onClick={() => openInspector('dashboard')}>Tâches du projet</button>}</div><InactiveProjectResume key={selectedProject.id} projectId={selectedProject.id} onResume={(conversationId) => void handleGitConversationSelect(conversationId)} /></div>
           </div>
         ) : (
           <>

@@ -95,7 +95,7 @@ export interface VoiceDiffereDeps {
   speech: Pick<LocalSpeech, "transcribe" | "speak" | "warm">;
   conversations: Pick<ConversationStore, "create" | "get" | "markRead">;
   runner: Pick<ConversationRunner, "runTurn" | "isRunning" | "prewarm">;
-  projects: { list(): Pick<Project, "id" | "path">[] };
+  projects: { list(): Pick<Project, "id" | "path" | "maison">[] };
   agents: Pick<VoiceAgents, "reserveCall" | "takeReservedCall" | "registerCall" | "followRunning" | "heard" | "unprompted" | "projectNames" | "launch" | "message" | "stop" | "byCall" | "overview" | "news" | "reported" | "validateMessageSource" | "trackMessage">;
   fallback?: (conversationId: string, text: string) => void;
   subscribe: (listener: (conversationId: string, event: StoredEvent) => void) => () => void;
@@ -149,7 +149,7 @@ export class VoiceDiffere {
   }
 
   private maison() {
-    return this.deps.projects.list().find((project) => /\/maison\/?$/.test(project.path)) ?? null;
+    return this.deps.projects.list().find((project) => project.maison) ?? null;
   }
 
   private prepare() {

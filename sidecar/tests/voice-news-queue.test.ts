@@ -10,7 +10,7 @@ function harness() {
   let eventId = 42;
   const service = new VoiceDiffere({
     speech: {} as never,
-    projects: { list: () => [{ id: "maison", path: "/home/clement/maison" }] },
+    projects: { list: () => [{ id: "maison", path: "/home/clement/maison", maison: true }] },
     conversations: { get: () => ({ id: "call" }), markRead: () => null } as never,
     agents: {
       news: () => {

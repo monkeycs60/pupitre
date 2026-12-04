@@ -258,6 +258,8 @@ export interface Project {
   permission_mode: PresetPermissionMode
   filesystem_scope: FilesystemScope
   pinned: boolean
+  /** Le projet Maison : point de départ des demandes hors projet et mémoire de l'utilisateur. */
+  maison?: boolean
   created_at: string
   default_preset_id: string | null
   default_scout_preset_id?: string | null

@@ -69,7 +69,7 @@ function harness(outcome: { state: "done" | "error"; cancelled?: boolean; error?
         return running && runningChecks < 3;
       },
     },
-    projects: { list: () => [{ id: "p-code", path: "/home/clement/Desktop/pupitre" }, { id: "p-maison", path: "/home/clement/maison" }] },
+    projects: { list: () => [{ id: "p-code", path: "/home/clement/Desktop/pupitre", maison: false }, { id: "p-maison", path: "/home/clement/maison", maison: true }] },
     agents: {
       validateMessageSource: () => undefined,
       trackMessage: () => undefined,
