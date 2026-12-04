@@ -66,6 +66,7 @@ import { ProblemMissionStore } from "./stores/problem-missions";
 import { ProblemAxisRunStore } from "./stores/problem-axis-runs";
 import { AttentionItemStore } from "./stores/attention-items";
 import { ConversationNudgeService, nudgePrompt, parseNudgeVerdicts } from "./conversation-nudges";
+import { ConversationTriageService, parseTriageJudgements, triagePrompt, worktreeIsDirty, type TriageMode } from "./conversation-triage";
 import { ReviewCommentStore } from "./stores/review-comments";
 import { ProblemService } from "./problems";
 import { backgroundJobsEnabled, readInstance } from "./instance";
@@ -254,6 +255,17 @@ if (process.argv.includes("--pupitre-mcp")) {
     (id) => runner.isRunning(id) || runner.activity.isBusy(id),
     actionHeadings,
   );
+  const conversationTriage = new ConversationTriageService({
+    db,
+    judge: async (candidates) => parseTriageJudgements(
+      await automaticCalls.run("tri des conversations", () => cheapJson(triagePrompt(candidates), tmpdir())),
+    ),
+    isRunning: (id) => runner.isRunning(id) || runner.activity.isBusy(id),
+    isDirty: worktreeIsDirty,
+    getMode: () => settings.get<TriageMode>("conversationTriageMode"),
+    setMode: (mode) => settings.set("conversationTriageMode", mode),
+    onArchived: (id) => runner.retireConversation(id),
+  });
   const personalEnvironments = new PersonalEnvironments(db, projects, conversations);
   personalEnvironments.onTriage = (id, prompt) => { void runner.runTurn(id, prompt, []).catch(console.error); };
   const devlog = new ProjectDevlogService(db, projects, conversations, htmlDocuments, (prompt, cwd) => generateWithAdapters({ cwd, ...BACKGROUND_MODEL, effort: "high", prompt }, quotas));
@@ -396,6 +408,7 @@ if (process.argv.includes("--pupitre-mcp")) {
       integrationsRefresher.stop();
       conversationTicketLinker.stop();
       nudges.stop();
+      conversationTriage.stop();
       jarvis.stop();
       changelog.stop();
       clearInterval(htmlDocumentSweepTimer);
@@ -480,6 +493,7 @@ if (process.argv.includes("--pupitre-mcp")) {
     problemAxisRuns,
     attention,
     nudges,
+    conversationTriage,
     reviewComments,
     problems,
     integrationSecrets,
@@ -518,6 +532,7 @@ if (process.argv.includes("--pupitre-mcp")) {
   if (backgroundJobsEnabled()) {
     conversationTicketLinker.start();
     nudges.start();
+    conversationTriage.start();
     routines.start();
     if (process.env.PUPITRE_CHANGELOG_JOBS !== "off") changelog.start();
     integrationsRefresher.start();

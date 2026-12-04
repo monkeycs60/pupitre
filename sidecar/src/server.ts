@@ -113,6 +113,7 @@ import type { ProblemMissionStore } from "./stores/problem-missions";
 import type { ProblemAxisRunStore } from "./stores/problem-axis-runs";
 import type { AttentionItemStore } from "./stores/attention-items";
 import type { ConversationNudgeService } from "./conversation-nudges";
+import type { ConversationTriageService } from "./conversation-triage";
 import type { ReviewCommentInput, ReviewCommentStore } from "./stores/review-comments";
 import { reviewProgress, snapshotOf } from "./review-progress";
 import type { ProblemService } from "./problems";
@@ -208,6 +209,7 @@ export interface ServerDeps {
   problemAxisRuns?: ProblemAxisRunStore;
   attention?: AttentionItemStore;
   nudges?: ConversationNudgeService;
+  conversationTriage?: ConversationTriageService;
   reviewComments?: ReviewCommentStore;
   problems?: ProblemService;
   integrationSecrets?: IntegrationSecretStore;
@@ -2057,6 +2059,33 @@ export function createServer(deps: ServerDeps) {
         if (request.method === "POST" && pathname === "/api/nudges/scan") {
           if (!deps.nudges) throw new HttpError(501, "veille non câblée");
           return json({ created: await deps.nudges.scan() });
+        }
+
+        if (pathname === "/api/conversation-triage" || pathname.startsWith("/api/conversation-triage/")) {
+          const triage = deps.conversationTriage;
+          if (!triage) throw new HttpError(501, "tri non câblé");
+          const projectId = url.searchParams.get("projectId");
+          if (request.method === "GET" && pathname === "/api/conversation-triage") {
+            return json(triage.state(projectId));
+          }
+          if (request.method === "POST" && pathname === "/api/conversation-triage/run") {
+            void triage.pass().catch((error) => console.error("[tri] passe impossible", error));
+            return json(triage.state(projectId), 202);
+          }
+          const ids = (value: unknown, field: string): string[] => {
+            if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
+              throw new HttpError(400, `champ ${field} invalide`);
+            }
+            return value as string[];
+          };
+          if (request.method === "POST" && pathname === "/api/conversation-triage/apply") {
+            const body = await readObject(request);
+            return json(await triage.apply(ids(body.archive, "archive"), ids(body.keep ?? [], "keep")));
+          }
+          if (request.method === "POST" && pathname === "/api/conversation-triage/restore") {
+            const body = await readObject(request);
+            return json({ restored: triage.restore(ids(body.conversationIds, "conversationIds")) });
+          }
         }
 
         const nudgeMatch = pathname.match(/^\/api\/nudges\/([^/]+)\/(close|snooze|restore)$/);

@@ -62,6 +62,7 @@ import type {
   JarvisAskInput,
   JarvisJob,
   JarvisMode,
+  TriageState,
 } from './types'
 import type { QuotaThresholds } from './quotaSignals'
 import { httpUrl } from './transport'
@@ -1281,6 +1282,18 @@ export function renameConversation(
     `/api/conversations/${routeId(conversationId)}/rename`,
     jsonPost({ title }),
   )
+}
+
+export function getConversationTriage(projectId: string | null = null): Promise<TriageState> {
+  return fetchJson(`/api/conversation-triage${projectId === null ? '' : `?projectId=${encodeURIComponent(projectId)}`}`)
+}
+
+export function applyConversationTriage(archive: string[], keep: string[]): Promise<{ archived: number; kept: number }> {
+  return fetchJson('/api/conversation-triage/apply', jsonPost({ archive, keep }))
+}
+
+export function restoreTriagedConversations(conversationIds: string[]): Promise<{ restored: number }> {
+  return fetchJson('/api/conversation-triage/restore', jsonPost({ conversationIds }))
 }
 
 export function setConversationArchived(

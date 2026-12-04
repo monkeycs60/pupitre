@@ -15,6 +15,7 @@ import {
 import type { Conversation, ConversationNudge, FleetItem, Project, Provider, QuotaSnapshot, WorkspaceView } from './types'
 import { QuotaStatus } from './QuotaBar'
 import { ConversationAiResults, type AiSearchState } from './ConversationAiResults'
+import { ConversationTriageBar } from './ConversationTriage'
 import { ProjectSettingsDialog } from './ProjectSettingsDialog'
 import { ProviderMark } from './ProviderMark'
 import { shortenHomePath } from './projectInitials'
@@ -313,8 +314,6 @@ export function compactWaitingItems(items: Conversation[], asking: ReadonlySet<s
   return items.filter((conversation) => asking.has(conversation.id) || recentUnread.has(conversation.id) || conversation.id === selectedId)
 }
 
-export const TIDY_AFTER_MS = 7 * 86_400_000
-
 const PLAIN_COMPACT_WINDOW_MS = 3 * 86_400_000
 
 export function compactPlainItems(items: Conversation[], alwaysVisible: Set<string>, now = Date.now()): Conversation[] {
@@ -407,7 +406,6 @@ export const Sidebar = memo(function Sidebar({
   const [renameConversationId, setRenameConversationId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
   const [projectSettingsProject, setProjectSettingsProject] = useState<Project | null>(null)
-  const [tidying, setTidying] = useState(false)
   const [localListVersion, setLocalListVersion] = useState(0)
   const applications = useRunningApplications(15_000).items
   const selectedConversationRef = useRef(selectedConversation)
@@ -783,43 +781,6 @@ export const Sidebar = memo(function Sidebar({
       ? groupConversationsByLatest(filtered)
       : groupConversationsByStatus(filtered, waitingSince, liveSince, askingConversationIds)
   }, [conversations, filterText, conversationSortMode, aiMode, waitingSince, liveSince, askingConversationIds])
-
-  const tidyCandidates = useMemo(() => {
-    if (conversationScope !== 'active' || filterText.trim() !== '' || aiMode) return []
-    const limit = Date.now() - TIDY_AFTER_MS
-    return conversations.filter((conversation) => !conversation.pinned
-      && !conversation.archived
-      && !liveSince.has(conversation.id)
-      && !waitingSince.has(conversation.id)
-      && conversation.id !== selectedConversation?.id
-      && Date.parse(conversation.updated_at) < limit)
-  }, [conversations, conversationScope, filterText, aiMode, liveSince, waitingSince, selectedConversation?.id])
-
-  async function handleTidy() {
-    if (tidying || tidyCandidates.length === 0) return
-    track('list.tidy', { count: tidyCandidates.length }, selectedProject?.id ?? null)
-    setTidying(true)
-    setError(null)
-    const ids = new Set<string>()
-    for (const conversation of tidyCandidates) {
-      try {
-        await setConversationArchived(conversation.id, true)
-        ids.add(conversation.id)
-      } catch (tidyError: unknown) {
-        setError(errorMessage(tidyError))
-        break
-      }
-    }
-    setConversations((current) => current.filter((item) => !ids.has(item.id)))
-    setTidying(false)
-    if (ids.size > 0) {
-      pushToast({
-        tone: 'ok',
-        title: `${ids.size} conversation${ids.size > 1 ? 's' : ''} rangée${ids.size > 1 ? 's' : ''}`,
-        detail: 'Elles restent cherchables dans le périmètre Archives.',
-      })
-    }
-  }
 
   function selectConversationSortMode(mode: ConversationSortMode) {
     if (projectId === null) return
@@ -1260,14 +1221,12 @@ export const Sidebar = memo(function Sidebar({
               </div>
               )
             })}
-            {tidyCandidates.length > 0 && conversationSortMode === 'context' ? (
-              <div className="conversation-tidy">
-                <Icon name="archive" size={14} />
-                <span><strong>{tidyCandidates.length}</strong> sans activité depuis 7 jours</span>
-                <button type="button" onClick={() => void handleTidy()} disabled={tidying}>
-                  {tidying ? 'Rangement…' : 'Ranger'}
-                </button>
-              </div>
+            {conversationScope === 'active' && selectedProject !== null ? (
+              <ConversationTriageBar
+                projectId={selectedProject.id}
+                version={conversationListVersion + localListVersion}
+                onChanged={() => setLocalListVersion((version) => version + 1)}
+              />
             ) : null}
             </>
           )}

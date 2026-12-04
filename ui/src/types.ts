@@ -1262,3 +1262,30 @@ export interface JarvisAskInput {
   history: Array<{ role: 'user' | 'jarvis'; text: string }>
   mode: JarvisMode
 }
+
+export interface TriageProposal {
+  conversationId: string
+  projectId: string
+  projectName: string
+  title: string
+  lastActivityAt: string
+  verdict: 'done' | 'stale'
+  reason: string
+}
+
+export interface TriageArchived {
+  conversationId: string
+  projectId: string
+  projectName: string
+  title: string
+  archivedAt: string
+  reason: string
+}
+
+export interface TriageState {
+  mode: 'preview' | 'auto'
+  running: boolean
+  lastPassAt: string | null
+  proposals: TriageProposal[]
+  archived: TriageArchived[]
+}
