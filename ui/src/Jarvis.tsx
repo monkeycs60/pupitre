@@ -13,6 +13,7 @@ import {
   type JarvisActionContext,
 } from './jarvisActions'
 import type { JarvisAction, JarvisCost, JarvisJob, JarvisMode, JarvisPreview, JarvisResult } from './types'
+import { morphFromTrigger } from './morph'
 
 const POLL_MS = 500
 
@@ -67,31 +68,6 @@ interface JarvisProps {
 }
 
 type Phase = 'closed' | 'open' | 'closing'
-
-const MORPH_IN = { duration: 460, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' }
-const MORPH_OUT = { duration: 220, easing: 'cubic-bezier(0.4, 0, 1, 1)' }
-
-/** Le clip-path ramène le panneau à la taille de la bulle sans le déformer : son contenu garde sa mise en page pendant l'ouverture. */
-function morph(panel: HTMLElement, bubble: HTMLElement, direction: 'in' | 'out'): Animation | null {
-  if (typeof panel.animate !== 'function' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return null
-  const from = bubble.getBoundingClientRect()
-  const to = panel.getBoundingClientRect()
-  const bubbleFrame = {
-    transform: `translate(${Math.round(from.right - to.right)}px, ${Math.round(from.top - to.top)}px)`,
-    clipPath: `inset(0px 0px ${Math.max(0, Math.round(to.height - from.height))}px ${Math.max(0, Math.round(to.width - from.width))}px round ${from.height / 2}px)`,
-    opacity: 0.4,
-  }
-  const panelFrame = { transform: 'translate(0px, 0px)', clipPath: 'inset(-60px -60px -60px -60px round 14px)', opacity: 1 }
-  const content = [...panel.children].map((child) => child.animate(
-    direction === 'in' ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 1 }, { opacity: 0 }],
-    direction === 'in' ? { duration: 220, delay: 120, fill: 'backwards' } : { duration: 120, fill: 'forwards' },
-  ))
-  const frame = direction === 'in'
-    ? panel.animate([bubbleFrame, panelFrame], MORPH_IN)
-    : panel.animate([panelFrame, bubbleFrame], { ...MORPH_OUT, fill: 'forwards' })
-  frame.addEventListener('cancel', () => content.forEach((animation) => animation.cancel()))
-  return frame
-}
 
 function formatTime(value: string): string {
   return new Date(value).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
@@ -154,7 +130,7 @@ export function Jarvis({ open, onOpenChange, projectId, conversationId, context 
     const panel = panelRef.current
     const bubble = bubbleRef.current
     if (phase === 'closed' || !panel || !bubble) return
-    const animation = morph(panel, bubble, phase === 'open' ? 'in' : 'out')
+    const animation = morphFromTrigger(panel, bubble, phase === 'open' ? 'in' : 'out')
     if (phase === 'closing') {
       if (animation) animation.addEventListener('finish', () => setPhase('closed'))
       else setPhase('closed')

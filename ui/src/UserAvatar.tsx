@@ -40,6 +40,14 @@ export function UserAvatar({ size = 28 }: { size?: number }) {
   )
 }
 
+export function PupitreAvatar({ size = 20, fresh = false }: { size?: number; fresh?: boolean }) {
+  return (
+    <span className={`pupitre-avatar${fresh ? ' is-fresh' : ''}`} style={{ width: size, height: size }} aria-hidden="true">
+      <i />
+    </span>
+  )
+}
+
 export function AvatarSettings() {
   const { avatar, setAvatar } = useContext(UserAvatarContext)
   const input = useRef<HTMLInputElement>(null)

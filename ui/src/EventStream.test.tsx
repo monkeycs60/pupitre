@@ -160,7 +160,7 @@ test('le tour en cours tient sur une ligne qui devient, sur place, le résumé d
   expect(line?.textContent).toContain('9 s · 2 lectures')
   expect(line?.textContent).toContain('1 en échec')
   expect(container.querySelector('.done-indicator')).toBeNull()
-  expect(container.querySelector('.turn-done-check.is-fresh')).not.toBeNull()
+  expect(container.querySelector('.pupitre-avatar.is-fresh')).not.toBeNull()
   cleanup()
 })
 
@@ -316,5 +316,38 @@ test('un rapport Markdown se lit dans le fil comme une réponse, sans cadre de d
   expect(screen.queryByRole('button', { name: 'Télécharger' })).toBeNull()
   expect(await screen.findByText('Rapport « Ancien audit » indisponible')).toBeTruthy()
   globalThis.fetch = defaultFetch
+  cleanup()
+})
+
+test('les fichiers modifiés rejoignent la ligne du tour, avec l’avatar de Pupitre, et quittent le pied', () => {
+  const user = { kind: 'user' as const, id: 'u', text: 'corrige', images: [], attachments: [] }
+  const edit = { kind: 'tool' as const, id: 'e', toolId: 'e', toolName: 'Edit', input: { file_path: '/repo/src/Help.tsx', old_string: 'a', new_string: 'b\nc' }, output: 'ok', images: [] }
+  const answer = { kind: 'assistant' as const, id: 'r', text: 'Corrigé.', streaming: false }
+  const footer = {
+    kind: 'turn-footer' as const, id: 'f', status: { type: 'status' as const, state: 'done' as const },
+    timing: { startedAt: '2026-10-28T10:00:00.000Z', completedAt: '2026-10-28T10:00:09.000Z' },
+    files: [{ path: '/repo/src/Help.tsx', added: 2, removed: 1 }, { path: '/repo/src/chat.css', added: 5, removed: 0 }],
+  }
+  const { container } = render(<EventStream {...callbacks} blocks={[user, edit, answer, footer]} />)
+
+  const line = container.querySelector('.turn-work')
+  expect(line?.querySelector('.pupitre-avatar')).not.toBeNull()
+  expect(line?.querySelector('.pupitre-avatar.is-fresh')).toBeNull()
+  expect(line?.querySelector('.turn-work-files')?.textContent).toBe('2 fichiers+7−1')
+  expect(line?.querySelector('.turn-work-files')?.getAttribute('title')).toBe('Help.tsx +2 −1\nchat.css +5 −0')
+  expect(line?.textContent).not.toContain('modification')
+  expect(container.querySelector('.turn-files')).toBeNull()
+  cleanup()
+})
+
+test('un message envoyé à l’instant arrive avec l’effet d’envoi, pas l’historique', () => {
+  const recent = new Date(Date.now() - 1000).toISOString()
+  const blocks = groupEvents([
+    { id: 1, type: 'user-message', text: 'ancien', images: [], createdAt: '2026-12-01T10:00:00.000Z' },
+    { id: 2, type: 'user-message', text: 'neuf', images: [], createdAt: recent },
+  ] as Parameters<typeof groupEvents>[0])
+  const { container } = render(<EventStream {...callbacks} blocks={blocks} />)
+  const rows = [...container.querySelectorAll('.message-row-user')]
+  expect(rows.map((row) => row.classList.contains('is-fresh'))).toEqual([false, true])
   cleanup()
 })

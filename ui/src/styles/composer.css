@@ -1854,3 +1854,55 @@
 @media (prefers-reduced-motion: reduce) {
   .quick-todo-popover, .quick-todo-added { animation: none; }
 }
+
+.send-button {
+  position: relative;
+  overflow: hidden;
+}
+
+.send-ripple {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--on-accent) 55%, transparent);
+  border-radius: 50%;
+  animation: send-ripple 620ms var(--ease-out) both;
+}
+
+.composer-launch {
+  position: absolute;
+  inset: -1px;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(to top, transparent 35%, color-mix(in srgb, var(--accent) 14%, transparent) 50%, transparent 65%) no-repeat;
+  background-size: 100% 300%;
+  border-radius: 12px;
+  animation: composer-launch 760ms var(--ease-out) both;
+}
+
+@keyframes send-ripple {
+  from { transform: scale(0); opacity: 0.9; }
+  to { transform: scale(11); opacity: 0; }
+}
+
+@keyframes composer-launch {
+  0% {
+    background-position: 0 0;
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 50%, transparent), inset 0 0 0 1px var(--accent);
+  }
+  100% {
+    background-position: 0 100%;
+    box-shadow: 0 0 0 12px transparent, inset 0 0 0 1px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .send-ripple,
+  .composer-launch {
+    display: none;
+  }
+}

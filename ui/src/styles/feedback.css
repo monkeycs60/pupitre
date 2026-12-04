@@ -116,8 +116,10 @@
   border-radius: var(--r-lg);
   background: var(--bg-overlay);
   box-shadow: var(--shadow-popover);
-  transform-origin: top center;
-  animation: pop-in var(--dur) var(--ease-out);
+}
+
+.activity-board.is-closing {
+  pointer-events: none;
 }
 
 .activity-board-tabs {
@@ -682,4 +684,37 @@
   .nudge, .nudge.is-leaving-left, .nudge.is-leaving-right { animation: none; }
   .fleet-island-dot::after,
   .activity-board-dot::after { animation: none !important; }
+}
+
+.fleet-island-badge.is-unread {
+  position: relative;
+}
+
+.fleet-island-badge.is-bumped {
+  animation: badge-bump 700ms var(--spring) both;
+}
+
+.fleet-island-ping {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  animation: badge-ping 1.2s var(--ease-out) both;
+}
+
+@keyframes badge-bump {
+  from { transform: scale(0.4); }
+  to { transform: none; }
+}
+
+@keyframes badge-ping {
+  from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--unread) 70%, transparent); }
+  to { box-shadow: 0 0 0 7px transparent; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fleet-island-badge.is-bumped,
+  .fleet-island-ping {
+    animation: none;
+  }
 }

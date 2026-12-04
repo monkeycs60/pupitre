@@ -431,6 +431,21 @@ export const Sidebar = memo(function Sidebar({
   // La seconde n'alimente que le chrono des conversations live ; au repos, ce
   // tick re-rendait toute la sidebar (groupes, tris, previews) chaque seconde.
   const now = useNow(activeFleet.length > 0 || runningSubtasks > 0 ? 1_000 : 30_000)
+  const [answeredSnapshot, setAnsweredSnapshot] = useState(conversations)
+  const [landedAt, setLandedAt] = useState<ReadonlyMap<string, number>>(() => new Map())
+  if (answeredSnapshot !== conversations) {
+    const previous = new Map(answeredSnapshot.map((conversation) => [conversation.id, conversation.answered_turn ?? 0]))
+    const landed = answeredSnapshot.length === 0 ? [] : conversations.filter((conversation) => {
+      const before = previous.get(conversation.id)
+      return before !== undefined && (conversation.answered_turn ?? 0) > before
+        && (conversation.answered_turn ?? 0) > (conversation.last_read_turn ?? 0)
+    })
+    setAnsweredSnapshot(conversations)
+    if (landed.length > 0) {
+      const at = Date.now()
+      setLandedAt((current) => new Map([...current, ...landed.map((conversation) => [conversation.id, at] as const)]))
+    }
+  }
   const activeByConversation = useMemo(() => {
     const byConversation = new Map<string, FleetItem>()
     for (const item of activeFleet) {
@@ -1118,7 +1133,7 @@ export const Sidebar = memo(function Sidebar({
                 }
                 return (
               <div
-                className={`navigation-row conv-row-state-${state}${nudge ? ' is-waiting' : ''}${conversation.origin_type === 'sentry' ? ' conv-row-sentry' : ''}${conversation.pinned ? ' is-pinned' : ''} ${isSelected ? 'is-selected' : ''}`}
+                className={`navigation-row conv-row-state-${state}${state === 'unread' && now - (landedAt.get(conversation.id) ?? -Infinity) < 3_000 ? ' is-landed' : ''}${nudge ? ' is-waiting' : ''}${conversation.origin_type === 'sentry' ? ' conv-row-sentry' : ''}${conversation.pinned ? ' is-pinned' : ''} ${isSelected ? 'is-selected' : ''}`}
                 key={conversation.id}
                 data-conversation-id={conversation.id}
                 onContextMenu={(event) => {
@@ -1137,9 +1152,11 @@ export const Sidebar = memo(function Sidebar({
                   onClick={() => handleConversationSelect(conversation)}
                 >
                   <span className="conv-row-line1">
-                    {conversation.origin_type === 'sentry' ? (
-                      <ProviderMark provider="sentry" className="conv-row-mark" />
-                    ) : <ProviderMark provider={conversation.provider} className="conv-row-mark" />}
+                    <span className="conv-row-mark-wrap">
+                      {conversation.origin_type === 'sentry' ? (
+                        <ProviderMark provider="sentry" className="conv-row-mark" />
+                      ) : <ProviderMark provider={conversation.provider} className="conv-row-mark" />}
+                    </span>
                     {conversation.pinned ? <span className="conv-row-pin" title="Épinglée"><Icon name="pin" size={12} /></span> : null}
                     <span className="conv-row-title">{conversation.title}</span>
                     <span className="conv-row-time">

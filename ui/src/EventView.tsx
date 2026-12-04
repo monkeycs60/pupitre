@@ -28,6 +28,13 @@ interface EventViewProps {
   turnFolded?: boolean
 }
 
+const FRESH_MESSAGE_MS = 8000
+
+function isFreshMessage(iso: string | undefined): boolean {
+  const sentAt = iso ? Date.parse(iso) : Number.NaN
+  return Number.isFinite(sentAt) && Date.now() - sentAt < FRESH_MESSAGE_MS
+}
+
 function MessageTime({ iso }: { iso: string }) {
   const label = messageDayTime(iso)
   if (label === null) return null
@@ -233,11 +240,11 @@ function TurnFooter({ block, action, resendConversationId, folded }: {
     : ACTIVITY_LABELS[block.activity ?? 'thinking']
   const showState = !folded
   const hasMeta = showState || block.origin !== undefined || block.subtaskCount !== undefined || action != null
-  if (!block.files && !isError && !hasMeta) return null
+  if ((!block.files || folded) && !isError && !hasMeta) return null
 
   return (
     <footer className="turn-footer">
-      {block.files ? <TurnFiles files={block.files} /> : null}
+      {block.files && !folded ? <TurnFiles files={block.files} /> : null}
       {isError ? (
         <div className="turn-error" role="alert">
           <div>
@@ -420,7 +427,7 @@ function EventViewImpl({ block, live = false, onImageOpen, onImageLoad, turnFoot
   switch (block.kind) {
     case 'user':
       return (
-        <article className="message-row message-row-user" data-event-id={eventIdOfBlock(block.id)}>
+        <article className={`message-row message-row-user${isFreshMessage(block.createdAt) ? ' is-fresh' : ''}`} data-event-id={eventIdOfBlock(block.id)}>
           <div className="message-bubble user-message">
             {block.createdAt ? <MessageTime iso={block.createdAt} /> : null}
             {block.remote ? (

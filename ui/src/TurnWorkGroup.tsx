@@ -8,6 +8,7 @@ import { useNow } from './useNow'
 import { useResolvedTheme } from './theme'
 import { toolGroupSummary, toolPresentation, type ToolCategory } from './toolPresentation'
 import { turnWorkNoteCount, turnWorkTools, type TurnWorkBlock } from './turnWork'
+import { PupitreAvatar } from './UserAvatar'
 
 type ToolBlock = Extract<EventBlock, { kind: 'tool' }>
 type Live = NonNullable<TurnWorkBlock['live']>
@@ -95,6 +96,19 @@ function LiveMeta({ live, toolsDone }: { live: Live; toolsDone: number }) {
   return parts.length > 0 ? <span className="turn-live-meta">{parts.join(' · ')}</span> : null
 }
 
+function TurnFilesSummary({ files }: { files: NonNullable<TurnWorkBlock['files']> }) {
+  const added = files.reduce((total, file) => total + file.added, 0)
+  const removed = files.reduce((total, file) => total + file.removed, 0)
+  const names = files.map((file) => `${file.path.split(/[/\\]/).at(-1)} +${file.added} −${file.removed}`).join('\n')
+  return (
+    <span className="turn-work-files" title={names}>
+      {files.length} fichier{files.length > 1 ? 's' : ''}
+      {added > 0 ? <span className="turn-file-added">+{added}</span> : null}
+      {removed > 0 ? <span className="turn-file-removed">−{removed}</span> : null}
+    </span>
+  )
+}
+
 export function TurnWorkGroup({ work, onImageOpen, onImageLoad, onSteer }: {
   work: TurnWorkBlock
   onImageOpen: (src: string, alt: string) => void
@@ -107,6 +121,7 @@ export function TurnWorkGroup({ work, onImageOpen, onImageLoad, onSteer }: {
   const tools = turnWorkTools(work)
   const notes = turnWorkNoteCount(work)
   const failedCount = tools.filter((tool) => tool.output !== undefined && tool.isError === true).length
+  const summarizedTools = work.files?.length ? tools.filter((tool) => toolPresentation(tool).category !== 'edit') : tools
   const expandable = work.blocks.length > 0
   const live = work.live
   const act = live ? liveAct(work, live) : null
@@ -123,17 +138,15 @@ export function TurnWorkGroup({ work, onImageOpen, onImageLoad, onSteer }: {
     </>
   ) : (
     <>
-      <svg className={`turn-done-check${mountedLive ? ' is-fresh' : ''}`} width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <circle cx="8" cy="8" r="6.5" stroke="currentColor" strokeWidth="1.5" />
-        <path d="M5 8.2 7 10l4-4.2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
+      <PupitreAvatar fresh={mountedLive} />
       <span>
         {[
           work.durationMs === undefined ? null : formatShortDuration(work.durationMs),
-          tools.length > 0 ? toolGroupSummary(tools) : null,
+          summarizedTools.length > 0 ? toolGroupSummary(summarizedTools) : null,
           notes > 0 ? `${notes} ${notes > 1 ? 'messages intermédiaires' : 'message intermédiaire'}` : null,
         ].filter((part) => part !== null).join(' · ') || 'Terminé'}
       </span>
+      {work.files && work.files.length > 0 ? <TurnFilesSummary files={work.files} /> : null}
     </>
   )
 

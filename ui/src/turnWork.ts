@@ -10,6 +10,7 @@ export interface TurnWorkBlock {
   id: string
   blocks: StreamBlock[]
   durationMs?: number
+  files?: TurnFooterBlock['files']
   live?: Pick<TurnFooterBlock, 'activity' | 'phase' | 'timing'>
 }
 
@@ -66,6 +67,7 @@ function foldTurn(turn: StreamBlock[], footer: TurnFooterBlock, live: boolean): 
       id: `turn-work-${footer.id}`,
       blocks: range.filter((block) => WORK_KINDS.has(block.kind)),
       ...(durationMs === undefined ? {} : { durationMs }),
+      ...(footer.files?.length ? { files: footer.files } : {}),
       ...(live ? { live: { activity: footer.activity, phase: footer.phase, timing: footer.timing } } : {}),
     },
     ...range.filter((block) => !WORK_KINDS.has(block.kind)),

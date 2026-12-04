@@ -604,8 +604,55 @@ a.port-chip:hover {
   height: 13px;
 }
 
-.conv-row-state-live .conv-row-mark {
-  animation: conv-row-breathe 1.8s ease-in-out infinite;
+.conv-row-mark-wrap {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+}
+
+.conv-row-state-live .conv-row-mark-wrap::before {
+  position: absolute;
+  inset: -4px;
+  border: 1.5px solid transparent;
+  border-top-color: var(--live);
+  border-right-color: color-mix(in srgb, var(--live) 35%, transparent);
+  border-radius: 50%;
+  animation: conv-row-orbit 1.1s linear infinite;
+  content: '';
+}
+
+.conv-row-state-live .conv-row-activity-label {
+  color: transparent;
+  background: linear-gradient(100deg, color-mix(in srgb, var(--live) 55%, var(--text-faint)) 25%, var(--text-strong) 48%, color-mix(in srgb, var(--live) 55%, var(--text-faint)) 72%);
+  background-size: 240% 100%;
+  background-clip: text;
+  animation: tool-shimmer 2.2s linear infinite;
+}
+
+.navigation-row.is-landed .conv-row-edge::after {
+  position: absolute;
+  inset: 0;
+  background: var(--unread);
+  border-radius: 50%;
+  animation: unread-ping 1.1s 180ms var(--ease-out) 2 both;
+  content: '';
+}
+
+.navigation-row.is-landed::after {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent, color-mix(in srgb, var(--unread) 28%, transparent), transparent) no-repeat;
+  background-size: 50% 100%;
+  border-radius: var(--r-md);
+  animation: unread-sweep 1.2s var(--ease-out) both;
+  content: '';
+}
+
+.navigation-row.is-landed .conv-row-title {
+  animation: unread-title 1.6s var(--ease-out) both;
 }
 
 .conv-row-pin {
@@ -904,14 +951,33 @@ a.port-chip:hover {
   to { background-position: 140% 0; }
 }
 
-@keyframes conv-row-breathe {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.7; transform: scale(0.82); }
+@keyframes conv-row-orbit {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes unread-ping {
+  from { opacity: 0.75; transform: scale(1); }
+  to { opacity: 0; transform: scale(3.6); }
+}
+
+@keyframes unread-sweep {
+  0% { opacity: 1; background-position: -70% 0; }
+  75% { opacity: 1; }
+  100% { opacity: 0; background-position: 170% 0; }
+}
+
+@keyframes unread-title {
+  0% { color: var(--unread); }
+  100% { color: var(--text-strong); }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .navigation-row.conv-row-state-live::after,
-  .conv-row-state-live .conv-row-mark,
+  .conv-row-state-live .conv-row-mark-wrap::before,
+  .conv-row-state-live .conv-row-activity-label,
+  .navigation-row.is-landed::after,
+  .navigation-row.is-landed .conv-row-edge::after,
+  .navigation-row.is-landed .conv-row-title,
   .conv-row-dots i {
     animation: none;
   }

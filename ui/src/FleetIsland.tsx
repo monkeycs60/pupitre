@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import type { FleetItem, UnreadConversation, ViewedConversation } from './types'
 import { ProviderMark } from './ProviderMark'
 import { useNow } from './useNow'
+import { useWindowActive } from './idleLoops'
+import { morphFromTrigger } from './morph'
 import { formatShortDuration } from './formatActiveDuration'
 import { toolPresentation, type ToolPresentation } from './toolPresentation'
 
@@ -43,6 +45,9 @@ function moveRowFocus(root: HTMLElement | null, event: ReactKeyboardEvent) {
   rows[next]!.focus()
 }
 
+const UNREAD_PING_MS = 15_000
+const UNREAD_BUMP_MS = 1_500
+
 export function FleetIsland({ items, unread, recent, recentError = false, open, requestedTab = null, switchIndex = null, onOpenChange, onRecentRefresh, onOpenRunning, onOpenUnread, onOpenViewed, onReadAll }: {
   items: FleetItem[]
   unread: UnreadConversation[]
@@ -67,6 +72,14 @@ export function FleetIsland({ items, unread, recent, recentError = false, open, 
   const [previousOpenKey, setPreviousOpenKey] = useState(openKey)
   const [focusFirstRow, setFocusFirstRow] = useState(false)
   const now = useNow(1000)
+  const windowActive = useWindowActive()
+  const [unreadSeen, setUnreadSeen] = useState({ count: unread.length, bumps: 0, bumpedAt: -Infinity })
+  if (unreadSeen.count !== unread.length) {
+    setUnreadSeen(unread.length > unreadSeen.count
+      ? { count: unread.length, bumps: unreadSeen.bumps + 1, bumpedAt: Date.now() }
+      : { ...unreadSeen, count: unread.length })
+  }
+  const bumped = now - unreadSeen.bumpedAt < UNREAD_BUMP_MS
   const lead = items[0]
   const busy = items.length > 0 || unread.length > 0
   const switching = switchIndex !== null
@@ -81,8 +94,34 @@ export function FleetIsland({ items, unread, recent, recentError = false, open, 
     }
   }
 
+  const boardRef = useRef<HTMLDivElement>(null)
+  const [boardWasOpen, setBoardWasOpen] = useState(boardOpen)
+  const [boardClosing, setBoardClosing] = useState(false)
+  if (boardWasOpen !== boardOpen) {
+    setBoardWasOpen(boardOpen)
+    setBoardClosing(!boardOpen && position !== null)
+  }
+  const boardShown = (boardOpen || boardClosing) && position !== null
+
   useLayoutEffect(() => {
-    if (!boardOpen || pillRef.current === null) return setPosition(null)
+    const board = boardRef.current
+    const pill = pillRef.current
+    if (!board || !pill || !boardShown) return
+    const animation = morphFromTrigger(board, pill, boardClosing ? 'out' : 'in', 0.5)
+    if (boardClosing) {
+      const close = () => {
+        setBoardClosing(false)
+        setPosition(null)
+      }
+      if (!animation) close()
+      else animation.finished.then(close, () => {})
+    }
+    return () => animation?.cancel()
+  }, [boardShown, boardClosing])
+
+  useLayoutEffect(() => {
+    if (!boardOpen) return
+    if (pillRef.current === null) return setPosition(null)
     const box = pillRef.current.getBoundingClientRect()
     const centered = box.left + box.width / 2 - BOARD_WIDTH / 2
     setPosition({ left: Math.max(8, Math.min(centered, window.innerWidth - BOARD_WIDTH - 8)), top: box.bottom + 8 })
@@ -144,10 +183,19 @@ export function FleetIsland({ items, unread, recent, recentError = false, open, 
           </>
         )}
         {items.length > 1 ? <span className="fleet-island-badge is-running" title={`${items.length} en cours`}>{items.length}</span> : null}
-        {unread.length > 0 ? <span className="fleet-island-badge is-unread" title={`${unread.length} à lire`}>{unread.length}</span> : null}
+        {unread.length > 0 ? (
+          <span
+            key={`unread-${unreadSeen.bumps}`}
+            className={`fleet-island-badge is-unread${bumped ? ' is-bumped' : ''}`}
+            title={`${unread.length} à lire`}
+          >
+            {unread.length}
+            {windowActive ? <span className="fleet-island-ping" key={Math.floor(now / UNREAD_PING_MS)} aria-hidden="true" /> : null}
+          </span>
+        ) : null}
       </button>
-      {boardOpen && position ? (
-        <div className="activity-board" role="dialog" aria-label="Activité" style={position}>
+      {boardShown ? (
+        <div ref={boardRef} className={`activity-board${boardClosing ? ' is-closing' : ''}`} role="dialog" aria-label="Activité" style={position ?? undefined}>
           <div className="activity-board-tabs" role="tablist" aria-label="Afficher">
             <button type="button" role="tab" aria-selected={tab === 'activity'} onClick={() => setChosenTab('activity')}>
               Activité{busy ? <span>{items.length + unread.length}</span> : null}

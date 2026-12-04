@@ -568,10 +568,13 @@ export function Composer({
     }
   }
 
+  const [launchTick, setLaunchTick] = useState(0)
+
   async function handleSubmit(event?: FormEvent<HTMLFormElement>, launchConfirmed = false) {
     event?.preventDefault()
     const trimmedMessage = message.trim()
     if ((!trimmedMessage && attachments.length === 0) || !canSubmit) return
+    setLaunchTick((tick) => tick + 1)
     if (slash !== null) {
       if (conversationId === null || provider !== 'claude') {
         setToast(`/${slash.kind} demande une conversation Claude déjà commencée.`)
@@ -782,6 +785,7 @@ export function Composer({
         onDragLeave={handleDragLeave}
         onDrop={(event) => void handleDrop(event)}
       >
+        {launchTick > 0 ? <span className="composer-launch" key={launchTick} aria-hidden="true" /> : null}
         {contextGauge}
         {isNewConversation && onTodoModeChange ? (
           <div className="composer-topbar">
@@ -977,6 +981,7 @@ export function Composer({
                 ? isTodoMode ? (editingTodoId ? 'Enregistrement…' : 'Ajout…') : isNewConversation ? 'Création…' : 'Envoi…'
                 : isTodoMode ? (editingTodoId ? 'Enregistrer' : 'Empiler') : slash !== null ? (slash.kind === 'btw' ? 'Demander' : 'Copier') : canSteer ? (continuesElsewhere ? 'Mettre en file' : 'Orienter') : 'Envoyer'}
               {!isSubmitting ? <kbd aria-hidden="true">⏎</kbd> : null}
+              {launchTick > 0 ? <span className="send-ripple" key={launchTick} aria-hidden="true" /> : null}
             </button>
           </div>
         </div>
