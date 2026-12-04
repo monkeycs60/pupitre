@@ -1,5 +1,6 @@
 import type { EventBlock } from './eventBlocks'
 import { toolDiff } from './toolDiff'
+import { WORK_KINDS } from './turnWork'
 import type { AppEvent, Provider, TestScope } from './types'
 
 export interface SubtaskBlock {
@@ -56,8 +57,10 @@ export interface HtmlDocumentBlock {
 export interface SideQuestionBlock {
   kind: 'side-question'
   id: string
+  questionId: string
   question: string
   answer: string
+  state?: 'pending' | 'failed'
 }
 
 export interface ForkBlock {
@@ -238,6 +241,7 @@ export function groupEvents(
   let turnFooterId: string | null = null
   let turnFiles = new Map<string, { added: number; removed: number }>()
   let asides: Array<SideQuestionBlock | ForkBlock> = []
+  let turnStart: number | null = null
   let turnPrompt: Extract<EventBlock, { kind: 'turn-footer' }>['prompt'] | null = null
 
   function ensureTurnFooter() {
@@ -255,6 +259,18 @@ export function groupEvents(
     blocks.push(...asides)
     asides = []
   }
+
+  function placeAside(aside: SideQuestionBlock | ForkBlock, duringTurn: boolean) {
+    const start = turnStart
+    if (start === null || !duringTurn) {
+      asides.push(aside)
+      return
+    }
+    const firstWork = blocks.findIndex((block, index) => index >= start && WORK_KINDS.has(block.kind))
+    blocks.splice(firstWork === -1 ? blocks.length : firstWork, 0, aside)
+  }
+
+  const turnOpen = () => turnFooter?.status === undefined || turnFooter.status.state === 'running'
 
   events.forEach((event, index) => {
     const eventKey = event.id ?? index
@@ -281,6 +297,7 @@ export function groupEvents(
           ...(event.queued ? { queued: true } : {}),
           ...(event.remote ? { remote: true } : {}),
         })
+        if (!event.steering) turnStart = blocks.length
         break
       case 'reasoning-delta': {
         ensureTurnFooter().activity = 'thinking'
@@ -395,17 +412,24 @@ export function groupEvents(
         break
       }
       case 'side-question':
-        asides.push({ kind: 'side-question', id: `side-question-${eventKey}`, question: event.question, answer: event.answer })
+        placeAside({
+          kind: 'side-question',
+          id: `side-question-${event.questionId}`,
+          questionId: event.questionId,
+          question: event.question,
+          answer: event.answer,
+          ...(event.state === undefined ? {} : { state: event.state }),
+        }, event.duringTurn ?? turnOpen())
         break
       case 'fork-ref':
-        asides.push({
+        placeAside({
           kind: 'fork',
           id: `fork-${eventKey}`,
           role: event.role,
           conversationId: event.conversationId,
           label: event.label,
           branch: event.branch,
-        })
+        }, turnOpen())
         break
       case 'debrief-ref':
         assistant = null
@@ -507,6 +531,7 @@ export function groupEvents(
         // pour clore le tour précédent.
         if (event.phase === 'started' && turnFooter?.status && turnFooter.status.state !== 'running') {
           flushTurnFooter()
+          turnStart = blocks.length
           assistant = null
           turnFooterId = `turn-footer-${turnNumber}-${eventKey}`
           turnFiles = new Map()

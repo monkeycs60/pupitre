@@ -5,9 +5,8 @@ if (typeof document === 'undefined') GlobalRegistrator.register()
 
 const { act, cleanup, fireEvent, render, screen } = await import('@testing-library/react')
 const { EventStream } = await import('./EventStream')
-const { PendingSideQuestions } = await import('./SideQuestionCard')
 const { groupEvents } = await import('./groupEvents')
-const { askSideQuestion } = await import('./sideQuestions')
+const { askSideQuestion, usePendingSideQuestionEvents } = await import('./sideQuestions')
 import type { AppEvent } from './types'
 
 type Event = AppEvent & { id: number }
@@ -25,6 +24,13 @@ const user = (text: string): AppEvent => ({ type: 'user-message', text, images: 
 const aside = (question: string): AppEvent => ({ type: 'side-question', questionId: `id-${question}`, question, answer: `réponse ${question}`, createdAt: '2026-12-03T10:00:00.000Z' })
 const fork = (role: 'source' | 'copy'): AppEvent => ({ type: 'fork-ref', role, conversationId: 'autre', label: 'ajoute les tests', branch: 'main-fork', createdAt: '2026-12-03T10:00:00.000Z' })
 const done: AppEvent = { type: 'status', state: 'done' }
+const running: AppEvent = { type: 'status', state: 'running' }
+const startedAt = new Date(Date.now() - 60_000).toISOString()
+const timing = (phase: 'started' | 'completed'): AppEvent => ({ type: 'turn-timing', phase, startedAt, ...(phase === 'completed' ? { completedAt: new Date().toISOString() } : {}) })
+const tool = (id: string): AppEvent[] => [
+  { type: 'tool-start', toolId: id, toolName: 'Bash', input: { command: 'ls' } },
+  { type: 'tool-end', toolId: id, output: 'ok', images: [] },
+]
 const kinds = (events: AppEvent[]) => groupEvents(numbered(events)).map((block) => block.kind)
 
 test('une question à part posée en plein texte ne coupe pas la réponse en deux', () => {
@@ -36,8 +42,8 @@ test('une question à part posée en plein texte ne coupe pas la réponse en deu
     { type: 'text-final', text: 'Je commence puis je finis' },
     done,
   ]))
-  expect(blocks.map((block) => block.kind)).toEqual(['user', 'assistant', 'turn-footer', 'side-question'])
-  expect(blocks[1]).toMatchObject({ text: 'Je commence puis je finis', streaming: false })
+  expect(blocks.map((block) => block.kind)).toEqual(['user', 'side-question', 'assistant', 'turn-footer'])
+  expect(blocks[2]).toMatchObject({ text: 'Je commence puis je finis', streaming: false })
 })
 
 test('le raisonnement en direct reste un seul bloc quand une question à part arrive', () => {
@@ -47,7 +53,37 @@ test('le raisonnement en direct reste un seul bloc quand une question à part ar
     { type: 'reasoning-delta', text: 'je pense ' },
     aside('port'),
     { type: 'reasoning-delta', text: 'encore' },
-  ])).toEqual(['user', 'reasoning', 'turn-footer', 'side-question'])
+  ])).toEqual(['user', 'side-question', 'reasoning', 'turn-footer'])
+})
+
+const order = (container: HTMLElement) => Array.from(
+  container.querySelectorAll('.user-message, .side-question, .turn-work, .assistant-message:not(.side-question-answer)'),
+  (element) => element.classList.contains('side-question') ? 'btw'
+    : element.classList.contains('turn-work') ? (element.classList.contains('is-live') ? 'travail en cours' : 'travail')
+    : element.classList.contains('user-message') ? 'message' : 'réponse',
+)
+
+test('une question à part posée pendant le tour passe au-dessus du travail en cours, et y reste une fois le tour fini', () => {
+  const during = [user('bonjour'), running, timing('started'), ...tool('t1'), aside('port'), ...tool('t2')]
+  const live = render(<EventStream {...callbacks} blocks={groupEvents(numbered(during))} />)
+  expect(order(live.container)).toEqual(['message', 'btw', 'travail en cours'])
+  live.unmount()
+
+  const finished = [...during, { type: 'text-final', text: 'Fini.' } as AppEvent, timing('completed'), done]
+  const after = render(<EventStream {...callbacks} blocks={groupEvents(numbered(finished))} />)
+  expect(order(after.container)).toEqual(['message', 'btw', 'travail', 'réponse'])
+})
+
+test('une question à part posée pendant le tour mais répondue après sa fin garde sa place', () => {
+  expect(kinds([
+    user('bonjour'), running, ...tool('t1'), { type: 'text-final', text: 'Fini.' }, done,
+    { ...aside('port'), duringTurn: true } as AppEvent,
+  ])).toEqual(['user', 'side-question', 'tool', 'assistant', 'turn-footer'])
+})
+
+test('une copie lancée pendant le tour passe aussi au-dessus du travail en cours', () => {
+  expect(kinds([user('bonjour'), running, ...tool('t1'), fork('copy'), ...tool('t2')]))
+    .toEqual(['user', 'fork', 'tool', 'tool', 'turn-footer'])
 })
 
 test('chaque encart reste avec son tour, avant le message suivant', () => {
@@ -87,6 +123,21 @@ test('la carte de copie ouvre l’autre conversation', () => {
   }
 })
 
+function Thread({ conversationId, events, onAsked = () => {} }: { conversationId: string; events: AppEvent[]; onAsked?: () => void }) {
+  const pending = usePendingSideQuestionEvents(conversationId, events, onAsked)
+  return <EventStream {...callbacks} conversationId={conversationId} blocks={groupEvents([...numbered(events), ...pending])} />
+}
+
+test('la question en attente s’affiche déjà à la place qu’aura sa réponse, au-dessus du travail en cours', async () => {
+  globalThis.fetch = (() => new Promise<Response>(() => {})) as unknown as typeof fetch
+  const events = [user('bonjour'), running, timing('started'), ...tool('t1')]
+  const view = render(<Thread conversationId="c-ancre" events={events} />)
+  await act(async () => { void askSideQuestion('c-ancre', 'quel port ?', true) })
+  expect(order(view.container)).toEqual(['message', 'btw', 'travail en cours'])
+  view.rerender(<Thread conversationId="c-ancre" events={[...events, ...tool('t2')]} />)
+  expect(order(view.container)).toEqual(['message', 'btw', 'travail en cours'])
+})
+
 test('l’encart en attente laisse sa place à la réponse enregistrée, sans doublon', async () => {
   let answer: (response: Response) => void = () => {}
   let questionId = ''
@@ -96,8 +147,9 @@ test('l’encart en attente laisse sa place à la réponse enregistrée, sans do
   }) as typeof fetch
   let asked = 0
   const props = { conversationId: 'c-doublon', onAsked: () => { asked += 1 } }
-  const view = render(<PendingSideQuestions {...props} events={[]} />)
-  await act(async () => { void askSideQuestion('c-doublon', 'quel port ?') })
+  const base = [user('bonjour'), { type: 'text-final', text: 'a' } as AppEvent, done]
+  const view = render(<Thread {...props} events={base} />)
+  await act(async () => { void askSideQuestion('c-doublon', 'quel port ?', false) })
   expect(screen.getByRole('status').textContent).toContain('Claude répond…')
   expect(asked).toBe(1)
 
@@ -105,17 +157,19 @@ test('l’encart en attente laisse sa place à la réponse enregistrée, sans do
   expect(view.container.querySelectorAll('.side-question')).toHaveLength(1)
   expect(view.container.textContent).toContain('le 4821')
 
-  view.rerender(<PendingSideQuestions {...props} events={[{ type: 'side-question', questionId, question: 'quel port ?', answer: 'le 4821', createdAt: '' }]} />)
-  expect(view.container.querySelector('.side-question')).toBeNull()
+  const stored: AppEvent = { type: 'side-question', questionId, question: 'quel port ?', answer: 'le 4821', createdAt: '' }
+  view.rerender(<Thread {...props} events={[...base, stored]} />)
+  expect(view.container.querySelectorAll('.side-question')).toHaveLength(1)
+  expect(order(view.container)).toEqual(['message', 'réponse', 'btw'])
 
-  view.rerender(<PendingSideQuestions {...props} events={[]} />)
+  view.rerender(<Thread {...props} events={base} />)
   expect(view.container.querySelector('.side-question')).toBeNull()
 })
 
 test('un échec reste affiché jusqu’à ce qu’on le retire', async () => {
   globalThis.fetch = (async () => Response.json({ error: 'process Claude arrêté' }, { status: 502 })) as unknown as typeof fetch
-  const view = render(<PendingSideQuestions conversationId="c-echec" events={[]} onAsked={() => {}} />)
-  await act(async () => { await askSideQuestion('c-echec', 'quel port ?') })
+  const view = render(<Thread conversationId="c-echec" events={[]} />)
+  await act(async () => { await askSideQuestion('c-echec', 'quel port ?', false) })
   expect(screen.getByRole('alert').textContent).toContain('process Claude arrêté')
   fireEvent.click(screen.getByRole('button', { name: 'Retirer la question à part' }))
   expect(view.container.querySelector('.side-question')).toBeNull()
@@ -123,7 +177,7 @@ test('un échec reste affiché jusqu’à ce qu’on le retire', async () => {
 
 test('une question à part n’apparaît pas dans une autre conversation', async () => {
   globalThis.fetch = (() => new Promise<Response>(() => {})) as unknown as typeof fetch
-  const view = render(<PendingSideQuestions conversationId="c-autre" events={[]} onAsked={() => {}} />)
-  await act(async () => { void askSideQuestion('c-ailleurs', 'quel port ?') })
+  const view = render(<Thread conversationId="c-autre" events={[]} />)
+  await act(async () => { void askSideQuestion('c-ailleurs', 'quel port ?', false) })
   expect(view.container.querySelector('.side-question')).toBeNull()
 })

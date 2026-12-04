@@ -9,6 +9,7 @@ import { TestInventoryCard } from './TestInventoryCard'
 import { CodeExcerptCard } from './CodeExcerptCard'
 import { ForkCard } from './ForkCard'
 import { SideQuestionCard } from './SideQuestionCard'
+import { dismissSideQuestion } from './sideQuestions'
 import { HtmlDocumentCard } from './HtmlDocumentCard'
 import { MarkdownReport } from './MarkdownDocument'
 import { TurnWorkGroup } from './TurnWorkGroup'
@@ -52,7 +53,7 @@ function EventStreamImpl({
   const blocks = foldTurns(streamBlocks)
   const newestHtmlDocumentId = blocks.findLast((item) => item.kind === 'html-document' && item.documentKind !== 'markdown')?.id
   const newestTurnFooter = blocks.findLast((item) => item.kind === 'turn-footer')
-  const newestSideQuestionId = blocks.findLast((item) => item.kind === 'side-question')?.id
+  const newestSideQuestionId = blocks.findLast((item) => item.kind === 'side-question' && item.state === undefined)?.id
   const newestTurnFooterId = newestTurnFooter?.id
   const liveFrom = newestTurnFooter?.kind === 'turn-footer' && newestTurnFooter.status?.state === 'running'
     ? blocks.findLastIndex((item) => item.kind === 'user')
@@ -103,7 +104,12 @@ function EventStreamImpl({
             onImageLoad={onImageLoad}
           />
         ) : block.kind === 'side-question' ? (
-          <SideQuestionCard key={block.id} block={block} onAskAgain={block.id === newestSideQuestionId ? onAskAgain : undefined} />
+          <SideQuestionCard
+            key={block.id}
+            block={block}
+            onAskAgain={block.id === newestSideQuestionId ? onAskAgain : undefined}
+            onDismiss={conversationId === undefined ? undefined : () => dismissSideQuestion(conversationId, block.questionId)}
+          />
         ) : block.kind === 'fork' ? (
           <ForkCard key={block.id} block={block} />
         ) : block.kind === 'code-excerpt' ? (

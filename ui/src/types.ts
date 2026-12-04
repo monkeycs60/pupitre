@@ -994,7 +994,16 @@ export type AppEvent =
       model: string
       label?: string
     }
-  | { type: 'side-question'; questionId: string; question: string; answer: string; createdAt: string }
+  | {
+      type: 'side-question'
+      questionId: string
+      question: string
+      answer: string
+      createdAt: string
+      duringTurn?: boolean
+      /** Question pas encore enregistrée par le sidecar : seule l'interface la produit. */
+      state?: 'pending' | 'failed'
+    }
   | {
       type: 'fork-ref'
       role: 'source' | 'copy'

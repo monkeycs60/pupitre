@@ -59,7 +59,7 @@ export type AppEvent =
   // lancement : l'UI s'en sert pour afficher la carte de sub-agent et pour
   // s'abonner au flux de la subtask (/ws?conversation=<subtaskId>).
   | { type: "subtask-ref"; subtaskId: string; provider: Provider; model: string; label?: string }
-  | { type: "side-question"; questionId: string; question: string; answer: string; createdAt: string }
+  | { type: "side-question"; questionId: string; question: string; answer: string; createdAt: string; duringTurn?: boolean }
   | {
       type: "fork-ref";
       role: "source" | "copy";

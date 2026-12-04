@@ -8,7 +8,7 @@ import {
   useState,
 } from 'react'
 import { EventStream } from './EventStream'
-import { PendingSideQuestions } from './SideQuestionCard'
+import { usePendingSideQuestionEvents } from './sideQuestions'
 import { track } from './analytics'
 import { useGroupedEvents } from './useGroupedEvents'
 import { retryCountdownSeconds } from './backoff'
@@ -264,7 +264,12 @@ export function Chat({
   const draftStorageKey = conversation === null
     ? newConversationDraftStorageKey(project.id, ticketId, originType, originKey, problemPlanIndex, problemIds)
     : `pupitre:draft:${conversation.id}`
-  const blocks = useGroupedEvents(conversation?.id ?? null, events)
+  const pendingSideQuestions = usePendingSideQuestionEvents(conversation?.id ?? null, events, jumpToBottom)
+  const streamEvents = useMemo(
+    () => pendingSideQuestions.length === 0 ? events : [...events, ...pendingSideQuestions],
+    [events, pendingSideQuestions],
+  )
+  const blocks = useGroupedEvents(conversation?.id ?? null, streamEvents)
   const isRunning = lastStatusIsRunning(events)
   const inCall = useVoiceCall(callConversationId) === (conversation?.id ?? '')
   const unsummarized = useMemo(() => hasUnsummarizedWork(events), [events])
@@ -768,7 +773,6 @@ export function Chat({
                       onSteer={providerCanSteer(conversation?.provider) ? handleSteer : undefined}
                       onAskAgain={conversation?.provider === 'claude' ? handleAskAgain : undefined}
                     />
-                    {conversation ? <PendingSideQuestions key={conversation.id} conversationId={conversation.id} events={events} onAsked={jumpToBottom} /> : null}
                     {conversation ? <PushTimeline projectId={project.id} conversationId={conversation.id} /> : null}
                     {conversation ? <ConversationWorkspaceCard projectId={project.id} conversationId={conversation.id} onSendReview={addReviewToComposer} turnRunning={isRunning} /> : null}
                   </ActionSendContext.Provider>

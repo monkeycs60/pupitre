@@ -581,7 +581,7 @@ export function Composer({
         track('composer.btw')
         setToast(null)
         onMessageChange('')
-        void askSideQuestion(conversationId, slash.text)
+        void askSideQuestion(conversationId, slash.text, isRunning)
       } else {
         await launchFork(conversationId, slash.text)
       }

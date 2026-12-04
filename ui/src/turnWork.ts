@@ -13,7 +13,7 @@ export interface TurnWorkBlock {
   live?: Pick<TurnFooterBlock, 'activity' | 'phase' | 'timing'>
 }
 
-const WORK_KINDS = new Set<StreamBlock['kind']>(['tool', 'reasoning', 'assistant', 'background-task'])
+export const WORK_KINDS = new Set<StreamBlock['kind']>(['tool', 'reasoning', 'assistant', 'background-task'])
 const ACTIVITY_KINDS = new Set<StreamBlock['kind']>(['tool', 'reasoning', 'background-task'])
 
 /**

@@ -259,15 +259,15 @@ function ClaudeHarness({ initial, isRunning = true }: { initial: string; isRunni
 
 test('/btw part pendant un tour sans envoyer de message, et vide le champ', async () => {
   const { fireEvent, waitFor } = await import('@testing-library/react')
-  const bodies: Array<{ questionId: string; question: string }> = []
+  const bodies: Array<{ questionId: string; question: string; duringTurn: boolean }> = []
   await withSideQuestions((body) => {
-    bodies.push(body as { questionId: string; question: string })
+    bodies.push(body as { questionId: string; question: string; duringTurn: boolean })
     return Response.json({ answer: 'Réponse' })
   }, async () => {
     render(createElement(ClaudeHarness, { initial: '/btw quel port ?' }))
     fireEvent.click(screen.getByRole('button', { name: /Demander/ }))
     await waitFor(() => expect(bodies).toHaveLength(1))
-    expect(bodies[0]).toEqual({ questionId: expect.any(String), question: 'quel port ?' })
+    expect(bodies[0]).toEqual({ questionId: expect.any(String), question: 'quel port ?', duringTurn: true })
     expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('')
   })
 })

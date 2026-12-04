@@ -1234,7 +1234,7 @@ export function cancelConversation(conversationId: string): Promise<void> {
 
 export function askConversationSideQuestion(
   id: string,
-  input: { questionId: string; question: string },
+  input: { questionId: string; question: string; duringTurn: boolean },
 ): Promise<{ answer: string }> {
   return fetchJson(`/api/conversations/${routeId(id)}/side-question`, jsonPost(input))
 }

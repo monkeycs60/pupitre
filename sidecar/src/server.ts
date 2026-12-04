@@ -3648,6 +3648,7 @@ export function createServer(deps: ServerDeps) {
           deps.events.broadcast(sideQuestionId, deps.conversations.appendStoredEvent(sideQuestionId, {
             type: "side-question", questionId, question, answer, createdAt: new Date().toISOString(),
             ...(body.duringTurn === true ? { duringTurn: true } : {}),
+            ...(body.duringTurn === true ? { duringTurn: true } : {}),
           }));
           return json({ answer });
         }
