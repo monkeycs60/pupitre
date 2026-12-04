@@ -5,7 +5,7 @@ import { createElement } from 'react'
 if (typeof document === 'undefined') GlobalRegistrator.register()
 
 const { act, cleanup, fireEvent, render, screen, within } = await import('@testing-library/react')
-const { changeVoiceOptions, closeVoiceSetup, hangUp, isCalledAgent, openVoiceSetup, toggleMute } = await import('./voiceCall')
+const { changeVoiceOptions, closeVoiceSetup, hangUp, isCalledAgent, isCalling, openVoiceSetup, toggleMute } = await import('./voiceCall')
 const { VoiceCallBar } = await import('./VoiceCallBar')
 const { VoiceCallPill } = await import('./VoiceCallPill')
 const { VoiceSetup } = await import('./VoiceSetup')
@@ -187,6 +187,23 @@ test('Muet coupe le micro sans raccrocher, le dit dans la barre, et un second cl
   expect(fake.muted).toEqual([true, false])
   expect(mute.getAttribute('aria-pressed')).toBe('false')
   expect(screen.getByRole('status').textContent).toBe('Parlez, je vous écoute')
+})
+
+test('Raccrocher dans la barre demande la même confirmation', async () => {
+  await call(fakeDeps())
+  render(createElement(VoiceCallBar))
+
+  fireEvent.click(screen.getByRole('button', { name: 'Raccrocher' }))
+  expect(screen.getByRole('dialog', { name: 'Raccrocher l’appel ?' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Annuler' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(isCalling('conv-1')).toBe(true)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Raccrocher' }))
+  await act(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Raccrocher' })) })
+
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(isCalling('conv-1')).toBe(false)
 })
 
 test('la pastille n’apparaît qu’ailleurs, et toute la pastille ramène à l’appel', async () => {

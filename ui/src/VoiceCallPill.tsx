@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { createPortal } from 'react-dom'
 import { Icon } from './Icon'
-import { callConversationId, hangUp, isLive, showVoiceCall, useVoiceCall } from './voiceCall'
+import { callConversationId, isLive, showVoiceCall, useVoiceCall } from './voiceCall'
+import { VoiceHangUpConfirm } from './VoiceHangUpConfirm'
 import { VoiceLevel } from './VoiceLevel'
 
 export function VoiceCallPill({ shownConversationId }: { shownConversationId: string | null }) {
@@ -33,57 +33,7 @@ export function VoiceCallPill({ shownConversationId }: { shownConversationId: st
           <Icon name="hang-up" size={14} />
         </button>
       </div>
-      {confirming ? (
-        <HangUpConfirm
-          onCancel={() => setConfirming(false)}
-          onConfirm={() => {
-            setConfirming(false)
-            void hangUp()
-          }}
-        />
-      ) : null}
+      {confirming ? <VoiceHangUpConfirm onClose={() => setConfirming(false)} /> : null}
     </>
-  )
-}
-
-function HangUpConfirm({ onCancel, onConfirm }: { onCancel: () => void; onConfirm: () => void }) {
-  return createPortal(
-    <div
-      className="modal-backdrop"
-      role="presentation"
-      onMouseDown={onCancel}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') onCancel()
-      }}
-    >
-      <section
-        className="switch-modal voice-hangup-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="voice-hangup-title"
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <header>
-          <h2 id="voice-hangup-title">Raccrocher l’appel ?</h2>
-        </header>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault()
-            onConfirm()
-          }}
-        >
-          <p>Les agents lancés pendant l’appel continuent leur travail.</p>
-          <footer>
-            <button type="button" className="secondary-button" onClick={onCancel} autoFocus>
-              Annuler
-            </button>
-            <button type="submit" className="danger-button">
-              Raccrocher
-            </button>
-          </footer>
-        </form>
-      </section>
-    </div>,
-    document.body,
   )
 }

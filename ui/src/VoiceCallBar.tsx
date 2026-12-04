@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { Icon } from './Icon'
-import { flushVoice, hangUp, interruptVoice, openVoiceAgent, sayInCall, toggleMute, useVoiceCall } from './voiceCall'
+import { flushVoice, interruptVoice, openVoiceAgent, sayInCall, toggleMute, useVoiceCall } from './voiceCall'
 import type { DiffereOptions } from './voiceDiffere'
 import { VoiceAgentCards } from './VoiceAgentCards'
+import { VoiceHangUpConfirm } from './VoiceHangUpConfirm'
 import { VoiceLevel } from './VoiceLevel'
 import { VoiceSettings } from './VoiceSettings'
 import type { VoiceState } from './voiceSession'
@@ -39,6 +40,7 @@ export function VoiceCallBar() {
   const options = useVoiceCall((call) => call.options)
   const [settings, setSettings] = useState(false)
   const [draft, setDraft] = useState<string | null>(null)
+  const [hangingUp, setHangingUp] = useState(false)
   if (state === null) return null
 
   const live = state.status === 'live'
@@ -83,7 +85,7 @@ export function VoiceCallBar() {
           <Icon name="text" size={14} />
           Écrire
         </button>
-        <button type="button" className="voice-primary is-stop" disabled={state.status === 'closing'} onClick={() => void hangUp()}>Raccrocher</button>
+        <button type="button" className="voice-primary is-stop" disabled={state.status === 'closing'} onClick={() => setHangingUp(true)}>Raccrocher</button>
       </div>
       {heard ? <p className="voice-heard"><span>Vous</span>{heard}</p> : null}
       {(state.muted || !heard) && draft === null && hint ? <p className="voice-hint">{hint}</p> : null}
@@ -114,6 +116,7 @@ export function VoiceCallBar() {
         </p>
       ) : null}
       {state.error ? <p className="voice-error" role="alert">{state.error}</p> : null}
+      {hangingUp ? <VoiceHangUpConfirm onClose={() => setHangingUp(false)} /> : null}
     </section>
   )
 }
