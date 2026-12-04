@@ -2657,6 +2657,12 @@ test("voix de bout en bout : MCP prépare, attend une réponse, lance et persist
       const replay = await client.callTool({ name: "launch_agent", arguments: { draft_id: draftId } });
       expect(replay.isError).toBe(true);
       expect(deps.conversations.listByProject(project.id)).toHaveLength(2);
+      const unread = textOf(await client.callTool({ name: "list_agents", arguments: {} }));
+      expect(unread).toStartWith("Non lue, ");
+      expect(unread).toContain(`: Vérification voix (Maison), agent_id ${agentId}, Créée par Noémie`);
+      expect(unread.split("\n")).toHaveLength(1);
+      deps.conversations.markRead(agentId);
+      expect(textOf(await client.callTool({ name: "list_agents", arguments: {} }))).toBe("Aucune conversation en cours ni non lue dans Pupitre.");
     } finally {
       delete process.env.FAKE_CLAUDE_ARGS_FILE;
     }

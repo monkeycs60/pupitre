@@ -272,7 +272,7 @@ test("la même conversation reste liée à plusieurs appels avec une origine et 
   await h.agents.message({ callId: second.id, agentId: created.conversationId, message: "Suite" });
   expect(h.agents.byCall(h.call.id)[0]!.origin).toBe("created");
   expect(h.agents.byCall(second.id)[0]!.origin).toBe("resumed");
-  expect(h.agents.recent()).toHaveLength(1);
+  expect(h.agents.overview(second.id).filter((view) => view.conversationId === created.conversationId)).toMatchObject([{ origin: "resumed" }]);
   h.finish(created.conversationId, "Fini");
   const news = h.agents.news(second.id, created.conversationId);
   h.agents.reported(created.conversationId, news.eventId, second.id);
@@ -334,7 +334,7 @@ test("un agent lancé dans un appel précédent s’arrête depuis le suivant", 
   const second = h.conversations.create({ projectId: h.call.project_id, provider: "claude", model: "sonnet-5.5", firstMessage: "Autre appel" });
   h.agents.registerCall(second.id);
   h.agents.heard(second.id);
-  expect(h.agents.recent().map((view) => view.conversationId)).toContain(agent.conversationId);
+  expect(h.agents.overview(second.id).map((view) => view.conversationId)).toContain(agent.conversationId);
   await h.agents.stop({ callId: second.id, agentId: agent.conversationId });
   expect(h.requests.at(-1)?.path).toBe(`/api/conversations/${agent.conversationId}/cancel`);
 });
@@ -369,7 +369,7 @@ test("au début d’un appel, les agents au travail et les questions non lues re
   expect(views.find((view) => view.conversationId === working.id)).toMatchObject({ state: "running", news: null, projectName: "affilae-mono" });
   expect(views.find((view) => view.conversationId === asking.id)).toMatchObject({ state: "question", answer: "Quel format garder ?" });
   expect(h.agents.news(call.id, asking.id).preamble).toContain("attend une réponse de Clément");
-  expect(h.agents.recent().map((view) => view.conversationId)).toContain(working.id);
+  expect(h.agents.overview(call.id).map((view) => view.conversationId)).toContain(working.id);
 });
 
 test("un agent déjà au travail au début de l’appel est annoncé à sa fin, comme ceux de Noémie", () => {
@@ -428,4 +428,34 @@ test("la migration ouvre le suivi des conversations en cours sans perdre les rep
   store.add(call.id, working.id, "followed", 3);
   expect(store.byCall(call.id).map((row) => [row.origin, row.reported_event_id])).toEqual([["resumed", 7], ["followed", 3]]);
   reopened.close();
+});
+
+test("list_agents donne l’état réel de Pupitre : en cours puis non lues, tous projets, sans l’historique déjà lu", async () => {
+  const told = await launched();
+  h.finish(told.conversationId, "Corrigé.");
+  h.conversations.markAnswered(told.conversationId);
+  h.conversations.markRead(told.conversationId);
+  const unreadDone = h.answered(h.maison.id, "Rangé dans le wiki.");
+  const unreadQuestion = h.answered(h.affilae.id, "Quel format garder ?");
+  const archived = h.answered(h.affilae.id, "Archivée ?");
+  h.conversations.setArchived(archived.id, true);
+  const working = h.conversations.create({ projectId: h.affilae.id, provider: "claude", model: "sonnet-5.5", firstMessage: "Export" });
+  h.start(working.id);
+  h.conversations.appendEvent(working.id, { type: "user-message", text: "Lance l’export", images: [] });
+  const otherCall = newCall();
+  h.conversations.appendEvent(otherCall.id, { type: "user-message", text: "Appel", images: [] });
+  h.finish(otherCall.id, "Bonjour ?");
+  h.conversations.markAnswered(otherCall.id);
+  h.start(h.call.id);
+
+  const listed = h.agents.overview(h.call.id);
+
+  expect(listed[0]!.conversationId).toBe(working.id);
+  expect(listed.slice(1).map((view) => view.conversationId).sort()).toEqual([unreadQuestion.id, unreadDone.id].sort());
+  expect(listed[0]).toMatchObject({ state: "running", origin: null, request: "Lance l’export", projectName: "affilae-mono" });
+  expect(listed.find((view) => view.conversationId === unreadQuestion.id)).toMatchObject({ state: "question", answer: "Quel format garder ?", origin: null });
+  expect(listed.find((view) => view.conversationId === unreadDone.id)).toMatchObject({ state: "done", projectName: "Maison" });
+  h.agents.heard(h.call.id);
+  await h.agents.message({ callId: h.call.id, agentId: unreadDone.id, message: "Merci." });
+  expect(h.agents.overview(h.call.id).find((view) => view.conversationId === unreadDone.id)?.origin).toBe("resumed");
 });

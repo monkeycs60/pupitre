@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { VoiceAgentDraft, VoiceAgentView } from "./voice-agents";
+import type { VoiceAgentDraft, VoiceAgentStatus, VoiceAgentView } from "./voice-agents";
 import { PROVIDERS } from "./events";
 import { EFFORTS_BY_PROVIDER, MODELS_BY_PROVIDER, SPEEDS } from "./provider-options";
 
@@ -25,6 +25,20 @@ const ORIGINS: Record<VoiceAgentView["origin"], string> = {
 
 function describe(agent: VoiceAgentView): string {
   return `${ORIGINS[agent.origin]} : ${agent.title} (${agent.projectName}), agent_id ${agent.conversationId}, état ${agent.state}${agent.answer ? ` : ${agent.answer}` : ""}`;
+}
+
+const UNREAD_STATES: Record<Exclude<VoiceAgentView["state"], "running">, string> = {
+  question: "attend une réponse de Clément",
+  done: "terminée",
+  error: "en échec",
+  stopped: "arrêtée",
+};
+
+function describeStatus(agent: VoiceAgentStatus): string {
+  const state = agent.state === "running" ? `En cours${agent.tool ? ` (outil ${agent.tool})` : ""}` : `Non lue, ${UNREAD_STATES[agent.state]}`;
+  const origin = agent.origin ? `, ${ORIGINS[agent.origin]}` : "";
+  const last = agent.answer ? ` : ${agent.answer}` : agent.request ? ` ; demande : ${agent.request}` : "";
+  return `${state} : ${agent.title} (${agent.projectName}), agent_id ${agent.conversationId}${origin}${last}`;
 }
 
 export function registerVoiceTools(server: McpServer, context: VoiceToolContext) {
@@ -72,11 +86,11 @@ export function registerVoiceTools(server: McpServer, context: VoiceToolContext)
   server.registerTool("list_agents", {
     title: "Où en sont les agents",
     _meta: ALWAYS_LOADED,
-    description: "Liste les conversations suivies par les appels depuis 48 h (créées ou reprises par Noémie, ou en cours au début d’un appel), avec leur état et leur dernier message.",
+    description: "État réel de Pupitre, tous projets, lancées avant ou pendant l’appel : les conversations en cours, puis les non lues (la pastille de la barre latérale), avec leur état et leur dernier message. Les conversations terminées et déjà lues n’y figurent pas. À appeler pour « qu’est-ce qui est fini ? » ou « où en sont les agents ? ».",
     inputSchema: {},
   }, () => guarded(async () => {
-    const agents = await call<VoiceAgentView[]>("list", {});
-    return agents.length === 0 ? "Aucune conversation suivie par les appels." : agents.map(describe).join("\n");
+    const agents = await call<VoiceAgentStatus[]>("list", {});
+    return agents.length === 0 ? "Aucune conversation en cours ni non lue dans Pupitre." : agents.map(describeStatus).join("\n");
   }));
   server.registerTool("message_agent", {
     title: "Écrire à un agent",

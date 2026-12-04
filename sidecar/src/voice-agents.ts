@@ -68,10 +68,6 @@ export class VoiceAgentStore {
     return this.db.query("SELECT * FROM voice_agents WHERE call_id = ? ORDER BY created_at").all(callId) as AgentRow[];
   }
 
-  since(createdAt: string): AgentRow[] {
-    return this.db.query("SELECT * FROM voice_agents WHERE created_at >= ? ORDER BY created_at").all(createdAt) as AgentRow[];
-  }
-
   markReported(conversationId: string, eventId: number, callId?: string) {
     const row = this.get(conversationId, callId);
     if (row) this.db.query("UPDATE voice_agents SET reported_event_id = MAX(reported_event_id, ?) WHERE conversation_id = ? AND call_id = ?").run(eventId, conversationId, row.call_id);
@@ -91,6 +87,10 @@ export interface VoiceAgentView {
   answer: string | null;
   request: string | null;
   news: number | null;
+}
+
+export interface VoiceAgentStatus extends Omit<VoiceAgentView, "origin" | "news"> {
+  origin: VoiceAgentView["origin"] | null;
 }
 
 export interface VoiceAgentNews {
@@ -255,10 +255,20 @@ export class VoiceAgents {
     return this.views(this.deps.store.byCall(callId));
   }
 
-  recent(): VoiceAgentView[] {
-    const now = this.deps.now?.() ?? Date.now();
-    const rows = this.deps.store.since(new Date(now - RECENT_MS).toISOString());
-    return this.views([...new Map(rows.map((row) => [row.conversation_id, row])).values()]);
+  /** Tous projets : les conversations au travail, puis les non lues, comme la pastille de la barre latérale. */
+  overview(callId: string): VoiceAgentStatus[] {
+    const { conversations, runner, store } = this.deps;
+    const ids = new Set([
+      ...runner.activeTurns().map((turn) => turn.conversationId),
+      ...conversations.listUnread().map((conversation) => conversation.id),
+    ]);
+    return [...ids].flatMap((id) => {
+      if (store.isCall(id)) return [];
+      const conversation = conversations.get(id);
+      if (!conversation || conversation.archived || conversation.deleted_at) return [];
+      const { statusId: _, ...current } = this.status(id, conversation.updated_at)!;
+      return [{ ...current, origin: store.get(id, callId)?.origin ?? null }];
+    });
   }
 
   news(callId: string, agentId: string): VoiceAgentNews {
@@ -286,25 +296,35 @@ export class VoiceAgents {
   }
 
   private view(row: AgentRow): VoiceAgentView | null {
-    const conversation = this.deps.conversations.get(row.conversation_id);
+    const current = this.status(row.conversation_id, row.created_at);
+    if (!current) return null;
+    const { statusId, ...rest } = current;
+    return {
+      ...rest,
+      origin: row.origin,
+      news: rest.state !== "running" && rest.state !== "stopped" && statusId !== null && statusId > row.reported_event_id ? statusId : null,
+    };
+  }
+
+  private status(conversationId: string, since: string): (Omit<VoiceAgentStatus, "origin"> & { statusId: number | null }) | null {
+    const conversation = this.deps.conversations.get(conversationId);
     if (!conversation) return null;
-    const running = this.deps.runner.isRunning(row.conversation_id);
-    const status = this.deps.conversations.latestStatus(row.conversation_id);
-    const answer = this.deps.conversations.latestTurnAnswer(row.conversation_id)?.trim() || null;
+    const running = this.deps.runner.isRunning(conversationId);
+    const status = this.deps.conversations.latestStatus(conversationId);
+    const answer = this.deps.conversations.latestTurnAnswer(conversationId)?.trim() || null;
     const state = agentState(running, status, answer);
     return {
-      conversationId: row.conversation_id,
-      origin: row.origin,
+      conversationId,
       projectId: conversation.project_id,
       projectName: this.deps.projects.list().find((project) => project.id === conversation.project_id)?.name ?? "projet",
       title: conversation.title,
       state,
       tool: state === "running" && status
-        ? this.deps.conversations.latestToolStartSince(row.conversation_id, 0, status.createdAt ?? row.created_at).tool?.toolName ?? null
+        ? this.deps.conversations.latestToolStartSince(conversationId, 0, status.createdAt ?? since).tool?.toolName ?? null
         : null,
       answer: (status?.error || answer)?.slice(0, MAX_ANSWER_CARD) ?? null,
-      request: answer ? null : this.deps.conversations.latestMessageText(row.conversation_id)?.slice(0, MAX_ANSWER_CARD) ?? null,
-      news: state !== "running" && state !== "stopped" && status !== undefined && status.id > row.reported_event_id ? status.id : null,
+      request: answer ? null : this.deps.conversations.latestMessageText(conversationId)?.slice(0, MAX_ANSWER_CARD) ?? null,
+      statusId: status?.id ?? null,
     };
   }
 
