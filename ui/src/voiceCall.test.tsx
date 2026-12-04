@@ -126,6 +126,7 @@ test('la barre suit l’appel : écoute, voix entendue, micro muet, réflexion',
   fake.emit({ type: 'microphone', silent: false, hearing: false, level: 0 })
   fake.emit({ type: 'phase', phase: 'speaking' })
   expect(screen.getByRole('button', { name: 'Couper la voix' })).toBeTruthy()
+  expect(screen.getByText('Dites « stop » pour couper la voix.')).toBeTruthy()
 })
 
 test('on peut écrire pendant l’appel', async () => {

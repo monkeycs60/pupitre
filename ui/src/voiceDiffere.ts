@@ -10,9 +10,11 @@ export interface DiffereOptions {
   codeWord: string
   /** Casque sur les oreilles : le micro reste ouvert pendant que la voix parle, et parler la coupe. */
   headset: boolean
+  /** Sans casque, seul ce mot coupe la voix pendant qu'elle parle. Vide : seul le bouton la coupe. */
+  stopWord: string
 }
 
-export const DIFFERE_DEFAULTS: DiffereOptions = { voice: 'phonon', silenceMs: 2000, codeWord: 'à toi', headset: false }
+export const DIFFERE_DEFAULTS: DiffereOptions = { voice: 'phonon', silenceMs: 2000, codeWord: 'à toi', headset: false, stopWord: 'stop' }
 
 export const VOICE_TURN_FALLBACK = 'Je n’ai pas pu terminer cette action. On peut réessayer ou continuer autrement.'
 const VOICE_CUT_FALLBACK = 'Je me suis arrêtée, j’ai cru que tu parlais. Je reprends ?'
@@ -25,6 +27,7 @@ const MUTED_AFTER_MS = 2000
 const MICROPHONE_WATCH_MS = 500
 const NEWS_WATCH_MS = 2500
 const MIN_SPOKEN_CHUNK = 60
+const READ_ALOUD_KEPT = 3
 const FIRST_CHUNK_MAX = 70
 const FIRST_CHUNK_MIN = 20
 
@@ -52,6 +55,31 @@ function codeWordOnce(text: string, codeWord: string): string | null {
     if (tail.length > target.length) return null
   }
   return null
+}
+
+type Around = [before: string | null, after: string | null]
+
+function aroundEach(words: string[], target: string[]): Around[] {
+  const found: Around[] = []
+  for (let i = 0; i + target.length <= words.length; i++) {
+    if (target.every((word, k) => words[i + k] === word)) found.push([words[i - 1] ?? null, words[i + target.length] ?? null])
+  }
+  return found
+}
+
+/**
+ * Le micro capte aussi la voix lue : un mot d'arrêt que le texte lu contient ne compte que si ses voisins
+ * entendus diffèrent de ceux du texte. Seul et présent dans le texte, il passe pour de l'écho.
+ */
+export function heardStopWord(heard: string, stopWord: string, readAloud: string): boolean {
+  const target = plainWords(stopWord)
+  if (target.length === 0) return false
+  const echoes = aroundEach(plainWords(readAloud), target)
+  const differs = (word: string | null, echo: string | null) => word === null || word !== echo
+  return aroundEach(plainWords(heard), target).some(([before, after]) => echoes.length === 0 || (
+    (before !== null || after !== null)
+    && echoes.every(([echoBefore, echoAfter]) => differs(before, echoBefore) && differs(after, echoAfter))
+  ))
 }
 
 export function speakableText(text: string): string {
@@ -181,6 +209,9 @@ export function createDiffereEngine(
   const pendingNews = new Map<string, VoiceAgent>()
   const deliveredNews = new Set<string>()
   const segmenter = new Segmenter({ segment: onSegment })
+  const stopWatch = new Segmenter({ segment: onStopSegment })
+  let stopChecks: Promise<void> = Promise.resolve()
+  let readAloud: string[] = []
   const highPass = new HighPass()
   let lastSoundAt = 0
   let watch: ReturnType<typeof setInterval> | null = null
@@ -222,6 +253,18 @@ export function createDiffereEngine(
         settleDoubt()
         check()
       })
+  }
+
+  function onStopSegment(pcm: Int16Array) {
+    const during = token
+    const wav = wavOf(pcm)
+    stopChecks = stopChecks
+      .then(() => deps.transcribe(wav))
+      .then(({ text }) => {
+        if (during !== token || during <= droppedUpTo || (phase !== 'speaking' && phase !== 'thinking')) return
+        if (heardStopWord(text, options.stopWord, readAloud.join(' '))) silence()
+      })
+      .catch(() => undefined)
   }
 
   function check() {
@@ -269,6 +312,12 @@ export function createDiffereEngine(
     enqueueSay(VOICE_CUT_FALLBACK, ++token)
   }
 
+  function silence() {
+    carry = ''
+    cutByVoice = false
+    dropTurn()
+  }
+
   /** Abandonne le tour en cours : sa voix se tait, ses textes restants ne seront pas lus. */
   function dropTurn() {
     droppedUpTo = token
@@ -306,6 +355,7 @@ export function createDiffereEngine(
   async function speakText(text: string, mine: number) {
     if (mine <= droppedUpTo || phase === 'closed') return
     setPhase('speaking')
+    readAloud = [...readAloud, text].slice(-READ_ALOUD_KEPT)
     if (!options.headset) {
       segmenter.reset()
       parts = []
@@ -466,6 +516,8 @@ export function createDiffereEngine(
     if (phase === 'closed') return
     if (!isDigitalSilence(raw)) lastSoundAt = deps.now()
     const pcm = highPass.process(raw)
+    if (phase === 'speaking' && !options.headset && options.stopWord.trim()) stopWatch.push(pcm, deps.now())
+    else stopWatch.flush()
     if (deps.now() < resumeAt || (phase === 'speaking' && !options.headset)) {
       showMicrophone(0)
       void checkNews()
@@ -508,10 +560,7 @@ export function createDiffereEngine(
       options = next
     },
     interrupt() {
-      if (phase !== 'speaking') return
-      carry = ''
-      cutByVoice = false
-      dropTurn()
+      if (phase === 'speaking') silence()
     },
     async stop() {
       const wasOpen = openTurn !== null

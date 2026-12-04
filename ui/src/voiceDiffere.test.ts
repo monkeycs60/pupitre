@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   createDiffereEngine,
+  heardStopWord,
   VOICE_TURN_FALLBACK,
   speakableText,
   spokenChunks,
@@ -46,6 +47,7 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
   let turnFailure: Error | null = null
   let truncate = false
   let stalled = false
+  let transcribed = 0
   const transcripts = [...said]
   let speakImpl: DiffereDeps['speak'] = async (text) => {
     spoken.push(text)
@@ -58,7 +60,10 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
       feed = onChunk
       return () => undefined
     },
-    transcribe: async () => stalled ? new Promise<never>(() => undefined) : { text: transcripts.shift() ?? '' },
+    transcribe: async () => {
+      transcribed += 1
+      return stalled ? new Promise<never>(() => undefined) : { text: transcripts.shift() ?? '' }
+    },
     turn: async (input, onLine) => {
       turns.push(input)
       if (failedRequests > 0) { failedRequests -= 1; throw new Error('réseau indisponible') }
@@ -91,7 +96,7 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
     }),
     now: () => clock,
   }
-  const engine = createDiffereEngine({ voice: 'phonon', silenceMs: 2000, codeWord: 'à toi', headset: false, ...options }, (event) => events.push(event), deps)
+  const engine = createDiffereEngine({ voice: 'phonon', silenceMs: 2000, codeWord: 'à toi', headset: false, stopWord: 'stop', ...options }, (event) => events.push(event), deps)
   async function push(chunk: () => Int16Array, ms: number) {
     for (let elapsed = 0; elapsed < ms; elapsed += 100) {
       clock += 100
@@ -107,6 +112,7 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
     spoken,
     pending,
     stops: () => stops,
+    transcribed: () => transcribed,
     phases: () => events.filter((event) => event.type === 'phase').map((event) => event.phase),
     setAgents: (next: VoiceAgent[]) => { agents = next },
     failTurn: () => { turnFailure = new Error('connexion perdue') },
@@ -138,6 +144,27 @@ describe('mot de fin', () => {
     expect(withoutCodeWord('Je te le donne à toi aussi', 'à toi')).toBeNull()
     expect(withoutCodeWord("c'est pour toi", 'à toi')).toBeNull()
     expect(withoutCodeWord('Bonjour', '')).toBeNull()
+  })
+})
+
+describe('mot d’arrêt', () => {
+  test('compte quelle que soit sa graphie quand la voix ne le dit pas', () => {
+    expect(heardStopWord('Huit, noté. Et Aliens, STOP !', 'stop', 'Huit, noté. Et Aliens, le deuxième ?')).toBe(true)
+    expect(heardStopWord('Arrête-toi.', 'arrête toi', 'Je cherche le film.')).toBe(true)
+  })
+
+  test('l’écho de la voix seule ne compte pas', () => {
+    expect(heardStopWord('Huit, noté. Et Aliens, le deuxième ?', 'stop', 'Huit, noté. Et Aliens, le deuxième ?')).toBe(false)
+    expect(heardStopWord('Stoppe', 'stop', '')).toBe(false)
+    expect(heardStopWord('stop', '', '')).toBe(false)
+  })
+
+  test('dit par la voix, il compte seulement entendu entre d’autres mots qu’elle', () => {
+    const read = 'Dis stop pour me couper.'
+    expect(heardStopWord('dis stop pour', 'stop', read)).toBe(false)
+    expect(heardStopWord('stop pour me couper', 'stop', read)).toBe(false)
+    expect(heardStopWord('Stop.', 'stop', read)).toBe(false)
+    expect(heardStopWord('Dis stop pour me, stop, attends', 'stop', read)).toBe(true)
   })
 })
 
@@ -255,6 +282,76 @@ describe('moteur différé', () => {
     await h.pause(2200)
 
     expect(h.turns.at(-1)?.text).toBe('Attends, plutôt neuf.')
+  })
+
+  async function speakingWithoutHeadset(options: Partial<DiffereOptions>, said: string[], answer: string) {
+    const h = harness(options, ['Alien, huit.', ...said])
+    await h.engine.start()
+    h.manualReplies()
+    h.holdPlayback()
+    await h.talk(1500)
+    await h.pause(2200)
+    h.pending[0]!.onLine({ type: 'say', text: answer })
+    await h.settle()
+    expect(h.phases().at(-1)).toBe('speaking')
+    await h.talk(1500)
+    await h.pause(800)
+    return h
+  }
+
+  test('sans casque, le mot d’arrêt coupe la voix et le tour sans partir comme demande', async () => {
+    const h = await speakingWithoutHeadset({}, ['Huit noté, et Aliens, stop, attends.'], 'Huit, noté. Et Aliens, le deuxième ?')
+
+    expect(h.stops()).toBe(1)
+    expect(h.cancelled).toEqual(['conv-1'])
+    expect(h.phases().at(-1)).toBe('listening')
+    h.pending[0]!.onLine({ type: 'say', text: 'Trop tard.' })
+    h.pending[0]!.onLine({ type: 'done', cancelled: true, error: null })
+    h.pending[0]!.finish()
+    await h.pause(4000)
+
+    expect(h.spoken).not.toContain('Trop tard.')
+    expect(h.spoken.filter((text) => text.includes('cru que tu parlais'))).toEqual([])
+    expect(h.turns).toHaveLength(2)
+    await h.engine.stop()
+  })
+
+  test('sans casque, la voix entendue dans le micro ne se coupe pas elle-même, même en disant le mot', async () => {
+    const answer = 'Huit, noté. Dis stop pour me couper.'
+    const h = await speakingWithoutHeadset({}, [answer], answer)
+
+    expect(h.stops()).toBe(0)
+    expect(h.cancelled).toEqual([])
+    expect(h.phases().at(-1)).toBe('speaking')
+  })
+
+  test('sans mot d’arrêt ni casque, le micro reste ignoré pendant la voix', async () => {
+    const h = await speakingWithoutHeadset({ stopWord: '' }, ['Stop.'], 'Huit, noté.')
+
+    expect(h.transcribed()).toBe(1)
+    expect(h.stops()).toBe(0)
+    expect(h.phases().at(-1)).toBe('speaking')
+  })
+
+  test('un mot d’arrêt transcrit après la fin du tour ne coupe rien', async () => {
+    const h = harness({}, ['Alien, huit.', 'Stop.'])
+    await h.engine.start()
+    h.manualReplies()
+    h.holdPlayback()
+    await h.talk(1500)
+    await h.pause(2200)
+    h.pending[0]!.onLine({ type: 'say', text: 'Huit, noté.' })
+    h.pending[0]!.onLine(h.done)
+    h.pending[0]!.finish()
+    await h.settle()
+    await h.talk(1500)
+    h.releasePlayback()
+    await h.pause(3000)
+
+    expect(h.stops()).toBe(0)
+    expect(h.cancelled).toEqual([])
+    expect(h.phases().at(-1)).toBe('listening')
+    expect(h.turns).toHaveLength(2)
   })
 
   test('une voix payante en échec bascule sur la voix locale', async () => {
@@ -502,7 +599,7 @@ describe('moteur différé', () => {
     await h.pause(4000)
     expect(h.turns).toHaveLength(1)
 
-    h.engine.configure({ voice: 'piper', silenceMs: 2000, codeWord: '', headset: false })
+    h.engine.configure({ voice: 'piper', silenceMs: 2000, codeWord: '', headset: false, stopWord: 'stop' })
     await h.pause(300)
 
     expect(h.turns.at(-1)?.text).toBe('Bonjour.')

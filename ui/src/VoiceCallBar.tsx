@@ -26,6 +26,11 @@ function sendHint(options: DiffereOptions): string {
   return word ? `Terminez par « ${word} » pour envoyer votre phrase.` : 'Cliquez sur Envoyer quand vous avez fini.'
 }
 
+function stopHint(options: DiffereOptions): string | null {
+  const word = options.stopWord.trim()
+  return word && !options.headset ? `Dites « ${word} » pour couper la voix.` : null
+}
+
 export function VoiceCallBar() {
   const state = useVoiceCall((call) => call.state)
   const options = useVoiceCall((call) => call.options)
@@ -36,6 +41,7 @@ export function VoiceCallBar() {
   const live = state.status === 'live'
   const last = state.lines.at(-1)
   const heard = last?.role === 'user' && !last.sent ? last.text : null
+  const hint = state.phase === 'listening' && !state.microphone.silent ? sendHint(options) : state.phase === 'speaking' ? stopHint(options) : null
 
   function handleWrite(event: FormEvent) {
     event.preventDefault()
@@ -66,7 +72,7 @@ export function VoiceCallBar() {
         <button type="button" className="voice-primary is-stop" disabled={state.status === 'closing'} onClick={() => void hangUp()}>Raccrocher</button>
       </div>
       {heard ? <p className="voice-heard"><span>Vous</span>{heard}</p> : null}
-      {!heard && draft === null && state.phase === 'listening' && !state.microphone.silent ? <p className="voice-hint">{sendHint(options)}</p> : null}
+      {!heard && draft === null && hint ? <p className="voice-hint">{hint}</p> : null}
       {draft !== null ? (
         <form className="voice-write" onSubmit={handleWrite}>
           <input
