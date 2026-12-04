@@ -100,7 +100,22 @@ la même ligne lui sert de titre.
 Un rapport, un audit ou une étude que l'agent publie en Markdown s'affiche
 dans le fil avec ces mêmes composants, au thème de Pupitre. Il se range dans
 les pièces jointes, s'ouvre en plein écran et se corrige avec « Modifier ».
-Un rapport qui embarque des captures ou des vidéos reste un document HTML.
+
+Les captures et les vidéos citées par leur chemin local sont copiées dans
+Pupitre au moment de la publication. Deux médias seuls sur une ligne se placent
+côte à côte, l'avant à gauche ; un clic les agrandit et les flèches passent de
+l'un à l'autre. La méthode et les données brutes se replient dans une section
+`<details>` que tu ouvres d'un clic.
+
+<details>
+<summary>Exemple de section repliée</summary>
+
+| Moteur | Statut |
+|---|---|
+| Exa | répond |
+| Tavily | répond |
+
+</details>
 
 ## Panneau de fin de réponse
 

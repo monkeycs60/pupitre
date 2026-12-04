@@ -12,6 +12,7 @@ import { spawnSync } from "node:child_process";
 import type { AppEvent, StoredEvent } from "./events";
 import type { ConversationStore } from "./stores/conversations";
 import type { ProjectStore } from "./stores/projects";
+import { embedLocalMedia, MarkdownMediaError, type MediaImporter } from "./markdown-media";
 
 const DEFAULT_HTML_MAX_BYTES = 2 * 1024 * 1024;
 // Aligné sur la limite d'une pièce jointe : tout PDF accepté peut ainsi être
@@ -242,6 +243,7 @@ export class HtmlDocumentService {
     private readonly projects: ProjectStore,
     private readonly broadcast: BroadcastFn,
     private readonly now: () => Date = () => new Date(),
+    private readonly media: MediaImporter | null = null,
   ) {
     this.directory = join(dataDirectory, "documents");
     mkdirSync(this.directory, { recursive: true });
@@ -280,13 +282,17 @@ export class HtmlDocumentService {
       throw new HtmlDocumentError("source-too-large", `document trop volumineux (${info.size} octets, maximum ${maxBytes})`);
     }
 
-    const bytes = readFileSync(sourcePath);
+    let bytes = readFileSync(sourcePath);
     if (["html", "csv", "tsv", "markdown", "text", "json"].includes(kind)) {
       let content: string;
       try { content = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch {
         throw new HtmlDocumentError("source-invalid", "le document texte doit être encodé en UTF-8");
       }
       if (content.includes("\0")) throw new HtmlDocumentError("source-invalid", "contenu texte invalide");
+      if (kind === "markdown" && this.media) {
+        const embedded = this.embedMedia(content, dirname(sourcePath), project.path);
+        if (embedded !== content) bytes = Buffer.from(embedded);
+      }
       if (kind === "html" && !/<(?:!doctype\s+html|html|head|body)\b/i.test(content)) {
         throw new HtmlDocumentError("source-not-html", "contenu HTML autonome attendu");
       }
@@ -320,12 +326,12 @@ export class HtmlDocumentService {
            expires_at, retained_at, kind, mime_type, original_name)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)
       `).run(id, conversationId, project.id, conversation.title, project.name,
-        title, summary, relativePath, info.size, sha256, createdAt.toISOString(),
+        title, summary, relativePath, bytes.length, sha256, createdAt.toISOString(),
         createdAt.toISOString(), kind, mimeType, basename(sourcePath));
 
       const shared = {
         documentId: id, title, ...(summary === null ? {} : { summary }),
-        originalName: basename(sourcePath), sizeBytes: info.size,
+        originalName: basename(sourcePath), sizeBytes: bytes.length,
         createdAt: createdAt.toISOString(), expiresAt: null,
       };
       const event: AppEvent = kind === "html"
@@ -626,6 +632,17 @@ export class HtmlDocumentService {
         .run(id, row.title, row.summary ?? "", row.project_name ?? "", row.conversation_title ?? "", body);
     });
     transaction();
+  }
+
+  private embedMedia(content: string, baseDirectory: string, projectPath: string): string {
+    const allowedRoots = temporaryRoots();
+    try { allowedRoots.push(realpathSync(projectPath)); } catch { allowedRoots.push(projectPath); }
+    try {
+      return embedLocalMedia(content, { baseDirectory, allowedRoots, media: this.media! }).markdown;
+    } catch (error) {
+      if (error instanceof MarkdownMediaError) throw new HtmlDocumentError(error.code, error.message);
+      throw error;
+    }
   }
 
   private validatedSourcePath(value: string, projectPath: string): string {

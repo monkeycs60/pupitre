@@ -497,6 +497,7 @@
   font-size: var(--text-lg);
 }
 .assistant-message.markdown-document h1 + p { color: var(--text-muted); }
+.markdown-document .event-image-button img { max-height: 560px; }
 
 .delimited-table-shell {
   display: flex;

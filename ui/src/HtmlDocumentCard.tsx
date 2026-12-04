@@ -371,9 +371,11 @@ export function HtmlDocumentCard({
                   {isEditing ? 'Masquer le code' : 'Modifier'}
                 </button>
               ) : null}
-              <button type="button" onClick={() => void openExternally()} disabled={busyAction !== null}>
-                {busyAction === 'open' ? 'Ouverture…' : documentKind === 'docx' || documentKind === 'xlsx' ? 'Modifier dans LibreOffice' : 'Ouvrir ↗'}
-              </button>
+              {documentKind === 'markdown' ? null : (
+                <button type="button" onClick={() => void openExternally()} disabled={busyAction !== null}>
+                  {busyAction === 'open' ? 'Ouverture…' : documentKind === 'docx' || documentKind === 'xlsx' ? 'Modifier dans LibreOffice' : 'Ouvrir ↗'}
+                </button>
+              )}
               <button type="button" onClick={() => void download()} disabled={busyAction !== null}>
                 Télécharger
               </button>

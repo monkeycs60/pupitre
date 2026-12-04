@@ -2424,3 +2424,94 @@ blockquote.markdown-callout > :last-child { margin-bottom: 0; }
   border-radius: 50%;
   content: "";
 }
+
+.markdown-video {
+  position: relative;
+  display: block;
+  margin: var(--space-3) 0;
+  line-height: 0;
+}
+.markdown-video video {
+  display: block;
+  width: 100%;
+  max-height: 520px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+}
+.markdown-video-zoom {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  display: grid;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  place-items: center;
+  color: var(--on-image);
+  background: var(--image-scrim);
+  border: 0;
+  border-radius: var(--r-sm);
+  cursor: zoom-in;
+}
+.markdown-figure {
+  display: block;
+  margin: var(--space-3) 0;
+}
+.markdown-figure > .markdown-image-button,
+.markdown-figure > .markdown-video,
+.assistant-message .markdown-figure > .markdown-image-button { margin: 0; }
+.markdown-figure-caption {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+.markdown-media-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-3);
+  align-items: start;
+}
+.markdown-media-row > *,
+.assistant-message .markdown-media-row .markdown-image-button,
+.markdown-media-row .markdown-figure > .markdown-video { margin: 0; }
+.markdown-media-row .event-image-button { width: 100%; }
+.markdown-media-row .event-image-button img { width: 100%; max-height: 420px; }
+
+details.markdown-details {
+  margin: 0 0 var(--space-3);
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-lg);
+}
+details.markdown-details > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  color: var(--text-strong);
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+details.markdown-details > summary::-webkit-details-marker { display: none; }
+details.markdown-details > summary::before {
+  display: inline-block;
+  width: 0.8em;
+  color: var(--text-faint);
+  content: "›";
+  transition: transform var(--dur-fast) var(--ease);
+}
+details.markdown-details[open] > summary::before { transform: rotate(90deg); }
+details.markdown-details[open] > summary {
+  margin-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+}
+details.markdown-details > :not(summary) {
+  margin-right: var(--space-3);
+  margin-left: var(--space-3);
+}
+details.markdown-details > :last-child:not(summary) { margin-bottom: var(--space-3); }

@@ -161,6 +161,8 @@ test('rend un rapport Markdown avec les composants de Pupitre, sans iframe', asy
   expect(screen.getByRole('cell', { name: 'Reddit' })).toBeTruthy()
   expect(container.querySelector('iframe')).toBeNull()
   expect(container.querySelector('pre')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Ouvrir ↗' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Plein écran' })).toBeTruthy()
 })
 
 test('agrandit une image envoyée par l’aperçu et se ferme avec Échap', async () => {

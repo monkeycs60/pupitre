@@ -59,6 +59,47 @@ describe('Markdown callouts', () => {
   })
 })
 
+describe('Markdown details', () => {
+  test('replie une section <details> avec son résumé et garde le Markdown dedans', () => {
+    const { container } = render(<Markdown>{'Avant.\n\n<details>\n<summary>Méthode <b>complète</b></summary>\n\n| Moteur | Statut |\n|---|---|\n| Exa | répond |\n\n</details>\n\nAprès.'}</Markdown>)
+    const details = container.querySelector('details.markdown-details')!
+    expect(details.hasAttribute('open')).toBe(false)
+    expect(details.querySelector(':scope > summary')?.textContent).toBe('Méthode complète')
+    expect(details.querySelector('td')?.textContent).toBe('Exa')
+    expect(container.textContent).not.toContain('</details>')
+    expect(details.nextElementSibling?.textContent).toBe('Après.')
+  })
+
+  test('accepte open, un titre absent et deux sections imbriquées', () => {
+    const { container } = render(<Markdown>{'<details open>\n\nDonnées.\n\n<details>\n<summary>Journal</summary>\n\nligne\n\n</details>\n</details>'}</Markdown>)
+    const [outer, inner] = Array.from(container.querySelectorAll('details'))
+    expect(outer.hasAttribute('open')).toBe(true)
+    expect(outer.querySelector(':scope > summary')?.textContent).toBe('Détails')
+    expect(inner.parentElement).toBe(outer)
+    expect(inner.querySelector(':scope > summary')?.textContent).toBe('Journal')
+  })
+})
+
+describe('Markdown media', () => {
+  test('rend une vidéo, une légende et place deux captures côte à côte', () => {
+    const onOpen = mock(() => {})
+    const { container } = render(<Markdown onImageOpen={onOpen}>{'![Avant](/media/avant.png) ![Après](/media/apres.mp4 "Même parcours, même données")'}</Markdown>)
+    const row = container.querySelector('p.markdown-media-row')!
+    expect(row.children).toHaveLength(2)
+    const video = row.querySelector('video')!
+    expect(video.getAttribute('src')).toContain('/media/apres.mp4')
+    expect(video.hasAttribute('controls')).toBe(true)
+    expect(row.querySelector('.markdown-figure-caption')?.textContent).toBe('Même parcours, même données')
+    fireEvent.click(screen.getByRole('button', { name: 'Agrandir après' }))
+    expect(onOpen).toHaveBeenCalledWith(video.getAttribute('src'), 'Après')
+  })
+
+  test('laisse une image seule dans un paragraphe de texte hors de la rangée', () => {
+    const { container } = render(<Markdown>{'Voir ![capture](/media/a.png) ici.'}</Markdown>)
+    expect(container.querySelector('.markdown-media-row')).toBeNull()
+  })
+})
+
 describe('Markdown images', () => {
   test('sert les images importées par la route média du sidecar', () => {
     render(<Markdown>{'![Capture](/media/capture.png)'}</Markdown>)

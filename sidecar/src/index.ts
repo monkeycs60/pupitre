@@ -110,6 +110,8 @@ if (process.argv.includes("--pupitre-mcp")) {
     conversations,
     projects,
     events.broadcast,
+    undefined,
+    media,
   );
   htmlDocuments.sweepExpired();
   const quotas = new QuotaTracker(db);

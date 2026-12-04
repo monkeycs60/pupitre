@@ -15,7 +15,7 @@ import { ScoreGauge } from './ScoreGauge'
 import { PUPITRE_UI_LANGUAGE } from './pupitreUiSpec'
 
 /** GFM : tableaux, listes de tâches, barré, autolinks. */
-const REMARK_PLUGINS = [remarkGfm]
+const REMARK_PLUGINS = [remarkGfm, remarkDetails]
 
 interface TaskContextValue {
   checked: boolean
@@ -161,6 +161,53 @@ function rehypeActionPanel(sections: SectionRange[]) {
   }
 }
 
+const DETAILS_TOKEN = /<details(\s+open)?\s*>|<\/details\s*>|<summary>([\s\S]*?)<\/summary>/giu
+
+function plainHtmlText(value: string): string {
+  return value.replace(/<[^>]*>/gu, '').replace(/\s+/gu, ' ').trim()
+}
+
+function remarkDetails() {
+  const group = (parent: any) => {
+    if (!Array.isArray(parent?.children)) return
+    const out: any[] = []
+    const stack: any[] = []
+    const container = () => (stack.length > 0 ? stack[stack.length - 1].children : out)
+    const pushText = (value: string) => {
+      const text = plainHtmlText(value)
+      if (text) container().push({ type: 'paragraph', children: [{ type: 'text', value: text }] })
+    }
+    for (const child of parent.children) {
+      if (child.type !== 'html' || !/<\/?details\b/iu.test(child.value)) {
+        container().push(child)
+        continue
+      }
+      let last = 0
+      for (const match of child.value.matchAll(DETAILS_TOKEN)) {
+        pushText(child.value.slice(last, match.index))
+        last = match.index + match[0].length
+        if (match[0].startsWith('</')) {
+          stack.pop()
+        } else if (match[0].toLowerCase().startsWith('<details')) {
+          const details = {
+            type: 'details',
+            data: { hName: 'details', hProperties: { className: ['markdown-details'], ...(match[1] ? { open: true } : {}) } },
+            children: [{ type: 'summary', data: { hName: 'summary' }, children: [{ type: 'text', value: 'Détails' }] }],
+          }
+          container().push(details)
+          stack.push(details)
+        } else if (stack.length > 0) {
+          stack[stack.length - 1].children[0].children[0].value = plainHtmlText(match[2]) || 'Détails'
+        }
+      }
+      pushText(child.value.slice(last))
+    }
+    parent.children = out
+    for (const child of out) group(child)
+  }
+  return group
+}
+
 const CALLOUTS: Record<string, { tone: string; label: string }> = {
   NOTE: { tone: 'accent', label: 'Note' },
   TIP: { tone: 'good', label: 'Conseil' },
@@ -194,10 +241,19 @@ function rehypeCallouts() {
     for (const child of node.children) {
       if (child.type !== 'element') continue
       if (child.tagName === 'blockquote') toCallout(child)
+      if (child.tagName === 'p') markMediaRow(child)
       visit(child)
     }
   }
   return visit
+}
+
+function markMediaRow(paragraph: any): void {
+  const elements = paragraph.children.filter((child: any) => child.type === 'element')
+  const onlyMedia = elements.length > 1
+    && elements.every((child: any) => child.tagName === 'img')
+    && paragraph.children.every((child: any) => child.type === 'element' || !String(child.value ?? '').trim())
+  if (onlyMedia) paragraph.properties = { ...paragraph.properties, className: ['markdown-media-row'] }
 }
 
 /** Section d'appartenance d'un élément, d'après sa ligne dans la source. */
@@ -389,25 +445,40 @@ function MarkdownTaskInput({ node: _node, ...props }: any) {
   )
 }
 
-function MarkdownImage({ node: _node, src, alt, ...props }: any) {
+const VIDEO_SOURCE = /\.(?:mp4|m4v|mov|webm)(?:[?#]|$)/iu
+
+function MarkdownImage({ node: _node, src, alt, title, ...props }: any) {
   const { onOpen, onLoad } = useContext(MARKDOWN_IMAGE_CONTEXT)
   const mediaName = typeof src === 'string' && src.startsWith('/media/')
     ? decodeURIComponent(src.slice('/media/'.length))
     : null
   const resolvedSrc = mediaName === null ? src : mediaUrl(mediaName)
   const label = typeof alt === 'string' && alt.trim() ? alt.trim() : 'image'
-  const image = <img {...props} src={resolvedSrc} alt={alt} onLoad={onLoad} />
-  if (!onOpen || typeof resolvedSrc !== 'string') return image
-  return (
+  const caption = typeof title === 'string' && title.trim() ? title.trim() : null
+  const isVideo = typeof src === 'string' && VIDEO_SOURCE.test(src)
+  const zoom = onOpen && typeof resolvedSrc === 'string' ? () => onOpen(resolvedSrc, label) : null
+  const media = isVideo
+    ? <video className="markdown-media" src={resolvedSrc} aria-label={label} title={caption ?? label} controls muted playsInline preload="metadata" onLoadedData={onLoad} />
+    : <img {...props} className="markdown-media" src={resolvedSrc} alt={alt} onLoad={onLoad} />
+  const body = zoom === null ? media : isVideo ? (
+    <span className="markdown-video">
+      {media}
+      <button type="button" className="markdown-video-zoom" aria-label={`Agrandir ${label.toLocaleLowerCase('fr-FR')}`} title="Agrandir" onClick={zoom}>
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      </button>
+    </span>
+  ) : (
     <button
       type="button"
       className="event-image-button markdown-image-button"
       aria-label={`Agrandir ${label.toLocaleLowerCase('fr-FR')}`}
-      onClick={() => onOpen(resolvedSrc, label)}
+      onClick={zoom}
     >
-      {image}
+      {media}
     </button>
   )
+  if (caption === null) return body
+  return <span className="markdown-figure">{body}<span className="markdown-figure-caption">{caption}</span></span>
 }
 
 /** Texte brut d'un bloc ```<language>, ou null si ce n'en est pas un. */
