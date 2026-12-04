@@ -746,6 +746,10 @@ button.titlebar-instance {
   min-width: 0;
 }
 
+.conversation-archived-chip {
+  color: var(--warn);
+}
+
 .conversation-meta-ticket {
   flex: 0 1 auto;
   color: var(--text-muted);
@@ -872,7 +876,8 @@ button.titlebar-instance {
   background: var(--bg-hover);
 }
 
-.vscode-button {
+.vscode-button,
+.header-text-button {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -890,7 +895,8 @@ button.titlebar-instance {
   transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
 }
 
-.vscode-button:hover:not(:disabled) {
+.vscode-button:hover:not(:disabled),
+.header-text-button:hover {
   border-color: var(--border-strong);
   background: var(--bg-hover);
 }

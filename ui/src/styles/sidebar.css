@@ -1265,6 +1265,18 @@
   pointer-events: auto;
 }
 
+.sidebar-section.conversations .navigation-row:hover .conv-row-time,
+.sidebar-section.conversations .navigation-row:has(:focus-visible) .conv-row-time,
+.sidebar-section.conversations .navigation-row:has(.conversation-actions-menu) .conv-row-time {
+  visibility: hidden;
+}
+
+.sidebar-section.conversations .navigation-row:hover .conv-row-line1,
+.sidebar-section.conversations .navigation-row:has(:focus-visible) .conv-row-line1,
+.sidebar-section.conversations .navigation-row:has(.conversation-actions-menu) .conv-row-line1 {
+  padding-right: 42px;
+}
+
 .pin-button svg {
   display: block;
   margin: auto;

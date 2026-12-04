@@ -444,6 +444,22 @@
 
 .toast-close:hover { background: var(--bg-hover); color: var(--text); }
 
+.toast-action {
+  flex: none;
+  align-self: center;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-raised);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.toast-action:hover { border-color: var(--border-strong); }
+
 .toast-life {
   position: absolute;
   right: var(--space-3);

@@ -33,6 +33,7 @@ import { useConversationEvents } from './useConversationEvents'
 import { useQuotas } from './useQuotas'
 import {
   listProjectConversations,
+  setConversationArchived,
   listProjects,
   markConversationRead,
   markConversationViewed,
@@ -1046,6 +1047,20 @@ function App() {
     return true
   }
 
+  async function handleConversationUnarchive() {
+    if (selectedConversation === null) return
+    track('conversation.archive', { archived: false, from: 'header' }, selectedConversation.project_id)
+    const updated = await setConversationArchived(selectedConversation.id, false)
+    setSelectedConversation(updated)
+    setConversationListVersion((current) => current + 1)
+  }
+
+  function handleConversationResumed() {
+    if (!selectedConversation?.archived) return
+    setSelectedConversation({ ...selectedConversation, archived: false, archived_at: null, archived_by: null })
+    setConversationListVersion((current) => current + 1)
+  }
+
   async function handleGitConversationSelect(conversationId: string) {
     if (selectedProject === null) return
     const conversations = await listProjectConversations(selectedProject.id)
@@ -1287,6 +1302,7 @@ function App() {
               threadTools={threadTools}
               onOpenAppearance={handleAppearanceSelect}
               answeredCount={answeredCount}
+              onUnarchive={() => void handleConversationUnarchive()}
             />
             <ToolFileContext.Provider value={toolFileAccess}>
             <Chat
@@ -1300,6 +1316,7 @@ function App() {
               project={selectedProject}
               quotas={quotas.snapshot}
               onConversationCreated={handleConversationCreated}
+              onMessageSent={handleConversationResumed}
               onOpenConversation={openConversationFromVoice}
               focusEventId={focusEventId}
               highlightEventIds={jarvisHighlight !== null && jarvisHighlight.conversationId === selectedConversation?.id ? jarvisHighlight.eventIds : null}

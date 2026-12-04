@@ -80,6 +80,7 @@ interface ChatProps {
   project: Project
   quotas: QuotaSnapshot
   onConversationCreated: (conversation: Conversation) => void
+  onMessageSent?: () => void
   onOpenConversation: (projectId: string, conversationId: string) => void
   onConversationRead?: () => void
   /** Nombre de sous-tâches en cours dans ce fil (indicateur sidebar). */
@@ -233,6 +234,7 @@ export function Chat({
   project,
   quotas,
   onConversationCreated,
+  onMessageSent,
   onOpenConversation,
   focusEventId = null,
   highlightEventIds = null,
@@ -787,6 +789,7 @@ export function Chat({
             quotas={quotas}
             isRunning={isRunning}
             onConversationCreated={handleConversationCreated}
+            onMessageSent={onMessageSent}
             todoMode={todoMode}
             onTodoModeChange={onTodoModeChange}
             onTodoCreated={(todo) => {

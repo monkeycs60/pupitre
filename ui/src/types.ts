@@ -340,6 +340,8 @@ export interface Conversation {
   answered_turn?: number
   last_read_turn?: number
   archived: boolean
+  archived_at?: string | null
+  archived_by?: string | null
   deleted_at: string | null
   created_at: string
   updated_at: string

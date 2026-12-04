@@ -57,6 +57,7 @@ interface ComposerProps {
   quotas: QuotaSnapshot
   isRunning: boolean
   onConversationCreated: (conversation: Conversation) => void
+  onMessageSent?: () => void
   message: string
   onMessageChange: (message: string) => void
   focusRequest: number
@@ -234,6 +235,7 @@ export function Composer({
   quotas,
   isRunning,
   onConversationCreated,
+  onMessageSent,
   todoMode = false,
   onTodoModeChange,
   onTodoCreated,
@@ -649,6 +651,7 @@ export function Composer({
         setSidecarStalled(null)
         onMessageChange('')
         setAttachments([])
+        onMessageSent?.()
       }
     } catch (error: unknown) {
       if (restartingSidecarRef.current) return

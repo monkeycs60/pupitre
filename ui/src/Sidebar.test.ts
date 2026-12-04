@@ -765,3 +765,33 @@ test('le provider s’affiche sur la première ligne et la seconde n’existe qu
   expect(row('trunk').querySelector('.conv-row-line2')).toBeNull()
   expect(row('work').querySelector('.conv-row-line2')?.textContent).toBe('feature/agenda')
 })
+
+test('l’icône Archiver au survol range la ligne sans confirmation et « Annuler » la remet', async () => {
+  const { ToastHost } = await import('./ToastHost')
+  const conversation = { ...startedConversation, updated_at: new Date().toISOString() }
+  const archiveBodies: unknown[] = []
+  let archived = false
+  globalThis.fetch = mock((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const path = String(input)
+    if (path === `/api/projects/${project.id}/conversations?scope=active`) {
+      return Promise.resolve(jsonResponse(archived ? [] : [conversation]))
+    }
+    if (path === `/api/conversations/${conversation.id}/archive` && init?.method === 'POST') {
+      const body = JSON.parse(String(init.body)) as { archived: boolean }
+      archiveBodies.push(body)
+      archived = body.archived
+      return Promise.resolve(jsonResponse({ ...conversation, archived }))
+    }
+    return Promise.reject(new Error(`Requête inattendue : ${path}`))
+  }) as unknown as typeof fetch
+  render(createElement(ToastHost))
+  renderSidebar()
+
+  fireEvent.click(await screen.findByRole('button', { name: `Archiver ${conversation.title}` }))
+  await waitFor(() => expect(document.querySelector(`[data-conversation-id="${conversation.id}"]`)).toBeNull())
+  expect(archiveBodies).toEqual([{ archived: true }])
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Annuler' }))
+  await waitFor(() => expect(document.querySelector(`[data-conversation-id="${conversation.id}"]`)).not.toBeNull())
+  expect(archiveBodies).toEqual([{ archived: true }, { archived: false }])
+})

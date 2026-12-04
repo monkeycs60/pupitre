@@ -56,6 +56,18 @@ export function ToastHost({ children }: { children?: ReactNode }) {
             <strong>{toast.title}</strong>
             {toast.detail ? <span>{toast.detail}</span> : null}
           </button>
+          {toast.action ? (
+            <button
+              type="button"
+              className="toast-action"
+              onClick={() => {
+                toast.action?.run()
+                dismissToast(toast.id)
+              }}
+            >
+              {toast.action.label}
+            </button>
+          ) : null}
           <button type="button" className="toast-close" onClick={() => dismissToast(toast.id)} aria-label="Fermer la notification">×</button>
           <span
             className="toast-life"

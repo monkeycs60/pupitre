@@ -733,6 +733,8 @@ export function openDb(dir: string = dataDir()): Database {
   addColumn(db, "conversations", "origin_key TEXT NULL");
   addColumn(db, "conversations", "remote_control INTEGER NOT NULL DEFAULT 0");
   addColumn(db, "conversations", "remote_control_url TEXT NULL");
+  addColumn(db, "conversations", "archived_at TEXT NULL");
+  addColumn(db, "conversations", "archived_by TEXT NULL");
   migrateConversationMessageCounts(db);
   addColumn(db, "projects", "default_preset_id TEXT NULL");
   const addedDefaultScoutPreset = addColumn(db, "projects", "default_scout_preset_id TEXT NULL");

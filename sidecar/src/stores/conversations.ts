@@ -20,6 +20,8 @@ export interface Conversation {
   answered_turn: number;
   message_count: number; last_read_turn: number;
   archived: boolean; deleted_at: string | null;
+  archived_at?: string | null;
+  archived_by?: string | null;
   continued_from: string | null;
   handoff_pending: boolean;
   routine_id: string | null;
@@ -472,9 +474,9 @@ export class ConversationStore {
     return row ? (JSON.parse(row.payload) as { text: string }).text : null;
   }
 
-  setArchived(id: string, archived: boolean): Conversation | null {
-    this.db.query("UPDATE conversations SET archived = ?, updated_at = ? WHERE id = ?")
-      .run(archived ? 1 : 0, new Date().toISOString(), id);
+  setArchived(id: string, archived: boolean, by: "triage" | null = null): Conversation | null {
+    this.db.query("UPDATE conversations SET archived = ?, archived_at = ?, archived_by = ? WHERE id = ?")
+      .run(archived ? 1 : 0, archived ? new Date().toISOString() : null, archived ? by : null, id);
     return this.get(id);
   }
 
@@ -637,11 +639,15 @@ export class ConversationStore {
         .query("INSERT INTO events (conversation_id, payload, created_at) VALUES (?, ?, ?)")
         .run(conversationId, JSON.stringify(event), createdAt);
       const messageIncrement = messageCountIncrement(event.type, assistantResponseCounted);
+      const resumes = event.type === "user-message" ? 1 : 0;
       this.db.query(
         `UPDATE conversations
-         SET updated_at = ?, message_count = message_count + ?
+         SET updated_at = ?, message_count = message_count + ?,
+             archived = CASE WHEN ? THEN 0 ELSE archived END,
+             archived_at = CASE WHEN ? THEN NULL ELSE archived_at END,
+             archived_by = CASE WHEN ? THEN NULL ELSE archived_by END
          WHERE id = ?`,
-      ).run(createdAt, messageIncrement, conversationId);
+      ).run(createdAt, messageIncrement, resumes, resumes, resumes, conversationId);
       return Number(result.lastInsertRowid);
     });
     return append();

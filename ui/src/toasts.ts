@@ -8,6 +8,7 @@ export interface Toast {
   title: string
   detail?: string
   onOpen?: () => void
+  action?: { label: string; run: () => void }
   durationMs: number
   leaving: boolean
 }

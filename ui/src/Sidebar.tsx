@@ -408,6 +408,7 @@ export const Sidebar = memo(function Sidebar({
   const [renameDraft, setRenameDraft] = useState('')
   const [projectSettingsProject, setProjectSettingsProject] = useState<Project | null>(null)
   const [tidying, setTidying] = useState(false)
+  const [localListVersion, setLocalListVersion] = useState(0)
   const applications = useRunningApplications(15_000).items
   const selectedConversationRef = useRef(selectedConversation)
   selectedConversationRef.current = selectedConversation
@@ -531,7 +532,7 @@ export const Sidebar = memo(function Sidebar({
       ignore = true
       clearInterval(timer)
     }
-  }, [selectedProject, conversationListVersion, conversationScope, fleetMembership])
+  }, [selectedProject, conversationListVersion, localListVersion, conversationScope, fleetMembership])
 
   useEffect(() => {
     restoreProjectIdRef.current = selectedProject?.id ?? null
@@ -676,8 +677,8 @@ export const Sidebar = memo(function Sidebar({
     }
   }
 
-  async function handleArchiveToggle(conversation: Conversation) {
-    track('conversation.archive', { archived: !conversation.archived }, conversation.project_id)
+  async function handleArchiveToggle(conversation: Conversation, from: 'row' | 'menu') {
+    track('conversation.archive', { archived: !conversation.archived, from }, conversation.project_id)
     setError(null)
     try {
       const updated = await setConversationArchived(conversation.id, !conversation.archived)
@@ -686,10 +687,28 @@ export const Sidebar = memo(function Sidebar({
         : conversationScope === 'archived' && !updated.archived
           ? current.filter((item) => item.id !== updated.id)
           : current.map((item) => item.id === updated.id ? updated : item))
-      if (updated.archived && selectedConversation?.id === updated.id) onConversationClosed?.()
+      const wasOpen = selectedConversation?.id === updated.id
+      if (updated.archived && wasOpen) onConversationClosed?.()
       closeConversationMenu()
+      pushToast({
+        tone: 'ok',
+        title: updated.archived ? 'Conversation archivée' : 'Conversation désarchivée',
+        detail: updated.title,
+        action: { label: 'Annuler', run: () => void undoArchiveToggle(updated, wasOpen) },
+      })
     } catch (archiveError: unknown) {
       setError(errorMessage(archiveError))
+    }
+  }
+
+  async function undoArchiveToggle(conversation: Conversation, wasOpen: boolean) {
+    track('conversation.archive', { archived: !conversation.archived, from: 'undo' }, conversation.project_id)
+    try {
+      const restored = await setConversationArchived(conversation.id, !conversation.archived)
+      setLocalListVersion((version) => version + 1)
+      if (wasOpen && !restored.archived) onConversationSelect(restored)
+    } catch (undoError: unknown) {
+      setError(errorMessage(undoError))
     }
   }
 
@@ -1157,6 +1176,17 @@ export const Sidebar = memo(function Sidebar({
                   >
                     <Icon name="pin" size={14} />
                   </button>
+                  {conversationScope !== 'trash' ? (
+                    <button
+                      type="button"
+                      className="pin-button row-archive-button"
+                      onClick={() => void handleArchiveToggle(conversation, 'row')}
+                      aria-label={conversation.archived ? `Désarchiver ${conversation.title}` : `Archiver ${conversation.title}`}
+                      title={conversation.archived ? 'Désarchiver' : 'Archiver'}
+                    >
+                      <Icon name={conversation.archived ? 'unarchive' : 'archive'} size={14} />
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className="conversation-more-button"
@@ -1176,7 +1206,7 @@ export const Sidebar = memo(function Sidebar({
                           ? 'Désactiver YOLO'
                           : 'Activer YOLO'}
                       </button>
-                      <button type="button" role="menuitem" onClick={() => void handleArchiveToggle(conversation)}>
+                      <button type="button" role="menuitem" onClick={() => void handleArchiveToggle(conversation, 'menu')}>
                         {conversation.archived ? 'Désarchiver' : 'Archiver'}
                       </button>
                       {conversationScope === 'trash' ? (
