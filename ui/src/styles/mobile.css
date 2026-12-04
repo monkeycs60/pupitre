@@ -199,7 +199,7 @@
   .conversation-meta-item,
   .conversation-meta .port-chip,
   .header-actions .vscode-button,
-  .code-workspace-card-open.is-secondary,
+  .conversation-work-action.is-editor,
   .changes-file-open,
   .events-list .cited-files-action {
     display: none;
@@ -265,23 +265,8 @@
     width: 100%;
   }
 
-  /* Carte « Travail de la conversation » : le titre ne se replie plus mot par
-     mot sous les boutons, l'action passe à la ligne sous le texte. */
-  .code-workspace-card {
-    padding: 10px 12px;
-  }
-
-  .code-workspace-card-main {
-    flex-wrap: wrap;
-  }
-
-  .code-workspace-card-text {
-    flex-basis: calc(100% - 38px);
-  }
-
-  .code-workspace-card-open {
-    height: 36px;
-    margin-left: 38px;
+  .conversation-work-detail {
+    display: none;
   }
 
   /* --- Composer --------------------------------------------------------------- */

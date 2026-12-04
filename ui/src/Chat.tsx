@@ -43,8 +43,7 @@ import { parseSlashDirective } from './slashDirective'
 import { toggleAction, withTaskActions } from './taskDraft'
 import { newConversationDraftStorageKey } from './conversationDraft'
 import { ThreadSearch } from './ThreadSearch'
-import { PushTimeline } from './PushTimeline'
-import { ConversationWorkspaceCard } from './ConversationWorkspaceCard'
+import { ConversationWork } from './ConversationWork'
 import { collectConversationAssets } from './conversationAssets'
 import type { TodoFinish, TodoItem } from './todos'
 import { ConversationAssetsDrawer } from './ConversationAssetsDrawer'
@@ -773,8 +772,7 @@ export function Chat({
                       onSteer={providerCanSteer(conversation?.provider) ? handleSteer : undefined}
                       onAskAgain={conversation?.provider === 'claude' ? handleAskAgain : undefined}
                     />
-                    {conversation ? <PushTimeline projectId={project.id} conversationId={conversation.id} /> : null}
-                    {conversation ? <ConversationWorkspaceCard projectId={project.id} conversationId={conversation.id} onSendReview={addReviewToComposer} turnRunning={isRunning} /> : null}
+                    {conversation ? <ConversationWork projectId={project.id} conversationId={conversation.id} onSendReview={addReviewToComposer} turnRunning={isRunning} /> : null}
                   </ActionSendContext.Provider>
                   </TaskSelectionContext.Provider>
                   </TaskStashContext.Provider>
