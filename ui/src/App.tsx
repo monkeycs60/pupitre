@@ -52,6 +52,7 @@ import { ProjectSettingsDialog } from './ProjectSettingsDialog'
 import { branchOfWorktree } from './conversationBranch'
 import { ConversationHeader } from './ConversationHeader'
 import { Jarvis } from './Jarvis'
+import { findProjectConversation } from './projectConversation'
 import { VoiceCallPill } from './VoiceCallPill'
 import { isCalledAgent } from './voiceCall'
 import { isVoiceConversation } from './voiceDefaults'
@@ -1037,8 +1038,7 @@ function App() {
       : listProjects().then((items) => items.find((item) => item.id === projectId) ?? null)
     const resolvedProject = await project
     if (!resolvedProject) return false
-    const conversations = await listProjectConversations(projectId)
-    const conversation = conversations.find((item) => item.id === conversationId)
+    const conversation = await findProjectConversation(projectId, conversationId)
     if (!conversation) return false
     setSelectedProject(resolvedProject)
     handleConversationSelect(conversation)
