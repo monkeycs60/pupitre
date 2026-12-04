@@ -236,6 +236,7 @@ export function groupEvents(
   const tools = new Map<string, Extract<EventBlock, { kind: 'tool' }>>()
   const testInventories = new Map<string, TestInventoryBlock>()
   let assistant: Extract<EventBlock, { kind: 'assistant' }> | null = null
+  let lastReply: Extract<EventBlock, { kind: 'assistant' }> | null = null
   let turnNumber = initialTurnNumber
   let turnFooter: Extract<EventBlock, { kind: 'turn-footer' }> | null = null
   let turnFooterId: string | null = null
@@ -260,14 +261,15 @@ export function groupEvents(
     asides = []
   }
 
-  function placeAside(aside: SideQuestionBlock | ForkBlock, duringTurn: boolean) {
+  function placeAboveWork(block: StreamBlock) {
     const start = turnStart
-    if (start === null || !duringTurn) {
-      asides.push(aside)
-      return
-    }
-    const firstWork = blocks.findIndex((block, index) => index >= start && WORK_KINDS.has(block.kind))
-    blocks.splice(firstWork === -1 ? blocks.length : firstWork, 0, aside)
+    const firstWork = start === null ? -1 : blocks.findIndex((item, index) => index >= start && WORK_KINDS.has(item.kind))
+    blocks.splice(firstWork === -1 ? blocks.length : firstWork, 0, block)
+  }
+
+  function placeAside(aside: SideQuestionBlock | ForkBlock, duringTurn: boolean) {
+    if (turnStart === null || !duringTurn) asides.push(aside)
+    else placeAboveWork(aside)
   }
 
   const turnOpen = () => turnFooter?.status === undefined || turnFooter.status.state === 'running'
@@ -277,7 +279,7 @@ export function groupEvents(
     switch (event.type) {
       case 'session':
         break
-      case 'user-message':
+      case 'user-message': {
         if (!event.steering) {
           flushTurnFooter()
           turnNumber += 1
@@ -286,7 +288,8 @@ export function groupEvents(
           turnPrompt = { text: event.text, images: event.images, attachments: event.attachments ?? [] }
         }
         assistant = null
-        blocks.push({
+        lastReply = null
+        const userBlock: Extract<EventBlock, { kind: 'user' }> = {
           kind: 'user',
           id: `user-${eventKey}`,
           text: event.text,
@@ -296,9 +299,15 @@ export function groupEvents(
           ...(event.steering ? { steering: true } : {}),
           ...(event.queued ? { queued: true } : {}),
           ...(event.remote ? { remote: true } : {}),
-        })
-        if (!event.steering) turnStart = blocks.length
+        }
+        if (event.steering) {
+          placeAboveWork(userBlock)
+        } else {
+          blocks.push(userBlock)
+          turnStart = blocks.length
+        }
         break
+      }
       case 'reasoning-delta': {
         ensureTurnFooter().activity = 'thinking'
         assistant = null
@@ -329,6 +338,7 @@ export function groupEvents(
             streaming: true,
           }
           blocks.push(assistant)
+          lastReply = assistant
         }
         assistant.text += event.text
         assistant.streaming = true
@@ -342,6 +352,7 @@ export function groupEvents(
             streaming: false,
           }
           blocks.push(assistant)
+          lastReply = assistant
         } else {
           assistant.text = event.text
           assistant.streaming = false
@@ -350,8 +361,7 @@ export function groupEvents(
         break
       case 'reply-superseded': {
         assistant = null
-        const previous = blocks.findLast((block) => block.kind === 'assistant' || block.kind === 'user')
-        if (previous?.kind === 'assistant') previous.supersededReason = event.reason
+        if (lastReply !== null) lastReply.supersededReason = event.reason
         break
       }
       case 'tool-start': {
