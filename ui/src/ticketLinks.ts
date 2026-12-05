@@ -15,6 +15,9 @@ export interface TicketLinks {
   externalUrl: string | null
   mergeRequestUrl: string | null
   branch: string | null
+  /** Statut ClickUp tel qu'écrit par ClickUp (« code review », « in progress »…). */
+  status?: string | null
+  mergeRequestOpen?: boolean
 }
 
 /** Ce qu'il faut du tableau de bord pour viser le tableau GitLab plutôt qu'un
@@ -65,6 +68,8 @@ export function ticketLinksOf(ticket: TicketRow, gitlab?: GitLabContext): Ticket
       ? mergeRequestUrl
       : mergeRequestSearchUrl(ticket.key, gitlab) ?? mergeRequestUrl,
     branch: branch?.ref ?? null,
+    status: textValue(ticket.status),
+    mergeRequestOpen: ticket.refs.some((ref) => ref.kind === 'mr' && ref.payload.state === 'opened'),
   }
 }
 

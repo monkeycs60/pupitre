@@ -476,6 +476,26 @@ pre {
   --shadow-composer: 0 12px 32px -16px rgba(24, 23, 28, 0.25);
 }
 
+/* Barre latérale des conversations : cartes posées sur le fond papier
+   (conversations en cours ou à traiter, tickets) et rail du contrôle
+   segmenté des onglets. */
+:root {
+  --sidebar-card: #2c2f37;
+  --sidebar-card-ring: 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --sidebar-segment: #1c1e23;
+}
+
+:root[data-theme="night"] {
+  --sidebar-card: #1b1b20;
+  --sidebar-segment: #0a0a0c;
+}
+
+:root[data-theme="light"] {
+  --sidebar-card: #ffffff;
+  --sidebar-card-ring: 0 1px 2px rgba(24, 23, 28, 0.05);
+  --sidebar-segment: #e9e7e2;
+}
+
 :root[data-theme="light"] ::highlight(pupitre-search) {
   color: #0f0e14;
   background-color: rgba(214, 150, 20, 0.3);

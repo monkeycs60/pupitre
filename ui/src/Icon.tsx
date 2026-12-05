@@ -62,6 +62,9 @@ const PATHS = {
   swap: <path d="M5 8h13l-3-3M19 16H6l3 3" />,
   copy: <><rect x="8" y="8" width="12" height="12" rx="2.5" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></>,
   handoff: <path d="M4 12h12M12 6l6 6-6 6M20 5v14" />,
+  'corner-down-right': <path d="M5 4v9a3 3 0 0 0 3 3h11M15 12l4 4-4 4" />,
+  'play-filled': <path fill="currentColor" stroke="none" d="M8 5v14l11-7Z" />,
+  stack: <><rect x="3" y="4" width="18" height="6" rx="2" /><rect x="3" y="14" width="18" height="6" rx="2" /></>,
 } satisfies Record<string, ReactNode>
 
 export type IconName = keyof typeof PATHS

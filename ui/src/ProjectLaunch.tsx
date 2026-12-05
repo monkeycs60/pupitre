@@ -175,10 +175,7 @@ export function ProjectLiveLaunches({ project, conversations = [], onConversatio
         <span className="servers-dot" aria-hidden="true" />
         <strong>{serverCount} serveur{serverCount > 1 ? 's' : ''}</strong>
         <span>sur {branchCount} branche{branchCount > 1 ? 's' : ''}</span>
-        <span className="servers-toggle">
-          {expanded ? 'Réduire' : 'Voir'}
-          <Icon name={expanded ? 'chevron-up' : 'chevron-right'} size={13} />
-        </span>
+        <span className="servers-toggle">{expanded ? 'Réduire' : 'Voir'}</span>
       </button>
       {expanded ? (
         <div className="servers-list">
@@ -344,7 +341,7 @@ export function ProjectLaunch({
   return (
     <div style={settings ? { position: 'relative' } : undefined}>
       <button
-        className={`secondary-button${!settings && live ? ' launch-trigger is-live' : ''}`}
+        className={settings ? 'secondary-button' : `conv-sidebar-icon launch-trigger${live ? ' is-live' : ''}`}
         type="button"
         aria-label={
           settings ? 'Configurer le lancement' : `Lancer ${project.name}`
@@ -352,7 +349,7 @@ export function ProjectLaunch({
         title={!settings && live ? 'Une commande tourne' : undefined}
         onClick={() => (open ? setOpen(false) : void load())}
       >
-        {settings ? 'Lancement' : '▶'}
+        {settings ? 'Lancement' : <Icon name="play-filled" size={16} />}
       </button>
       {open && (
         <div

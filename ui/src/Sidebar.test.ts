@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { createElement } from 'react'
-import type { Conversation, FleetItem, Project, Workflow } from './types'
+import type { Conversation, ConversationNudge, FleetItem, Project, Workflow } from './types'
 import { formatActiveDuration } from './formatActiveDuration'
 
 if (typeof document === 'undefined') GlobalRegistrator.register()
 
 const { cleanup, fireEvent, render, screen, waitFor } = await import('@testing-library/react')
-const { Sidebar, compactGroupItems, compactPlainItems, compactWaitingItems, groupConversationsByStatus, revealedGroupItems, workBranchLabel } = await import('./Sidebar')
+const { Sidebar, compactGroupItems, compactPlainItems, compactWaitingItems, conversationSections, groupConversationsByDay, groupConversationsByStatus, revealedGroupItems, workBranchLabel } = await import('./Sidebar')
 const { WorkflowsView } = await import('./WorkflowsView')
 
 const project: Project = {
@@ -144,7 +144,8 @@ function renderSidebar(
   selectedConversation: Conversation | null = null,
   _unused?: number,
   onConversationCreateFromContext?: (seed: { branch: string | null; originType?: 'sentry' | null; originKey?: string | null }) => void,
-  ticketLinks?: Map<string, { ticketKey: string; externalUrl: string | null; mergeRequestUrl: string | null; branch: string | null }>,
+  ticketLinks?: Map<string, { ticketKey: string; externalUrl: string | null; mergeRequestUrl: string | null; branch: string | null; status?: string | null; mergeRequestOpen?: boolean }>,
+  nudges: ConversationNudge[] = [],
 ) {
   const onConversationSelect = mock(() => undefined)
   render(createElement(Sidebar, {
@@ -159,6 +160,7 @@ function renderSidebar(
     activeFleet,
     workspaceView: 'conversations',
     ticketLinks,
+    nudges,
   }))
   return onConversationSelect
 }
@@ -255,7 +257,7 @@ test('affiche le loading state sans infobulle de détail sur la conversation', a
   renderSidebar([activeItem])
 
   expect(await screen.findByText('écrit la réponse')).toBeTruthy()
-  expect(document.querySelectorAll('.conv-row-dots i')).toHaveLength(3)
+  expect(document.querySelector('.conv-card-step .shimmer-text')?.textContent).toBe('écrit la réponse')
   expect(screen.queryByText('appelle un outil')).toBeNull()
   expect(screen.queryByRole('tooltip')).toBeNull()
   expect(screen.queryByText('Aperçu de la conversation')).toBeNull()
@@ -302,8 +304,9 @@ test('une conversation en cours passe dans « En cours » avec son action du mom
 
   await waitFor(() => expect(document.querySelector('.navigation-main')).not.toBeNull())
   expect(document.querySelector('.conv-group-key')?.textContent).toBe('En cours')
-  expect(document.querySelector('.conv-group-count.is-live')?.textContent).toBe('1')
-  expect(document.querySelector('.conv-row-line2.is-live .conv-row-activity-label')?.textContent).toBe('écrit la réponse')
+  expect(document.querySelector('.conv-section.is-live .live-dot')).not.toBeNull()
+  expect(document.querySelectorAll(`[data-conversation-id="${conversation.id}"]`)).toHaveLength(1)
+  expect(document.querySelector('.conv-row-state-live .comet.no-glow .conv-card-step')?.textContent).toBe('écrit la réponse')
 })
 
 test('place « Sans ticket » en tête, puis les groupes ticket et Sentry selon leur dernière activité', async () => {
@@ -354,6 +357,8 @@ test('place « Sans ticket » en tête, puis les groupes ticket et Sentry selon 
     externalUrl: null,
     mergeRequestUrl: null,
     branch: 'feature/TECH-1',
+    status: 'code review',
+    mergeRequestOpen: true,
   }]]))
 
   await waitFor(() => expect(document.querySelectorAll('.conv-group-header').length).toBe(3))
@@ -364,13 +369,16 @@ test('place « Sans ticket » en tête, puis les groupes ticket et Sentry selon 
   expect(ticketTitle?.getAttribute('title')).toBe('Corriger les pipelines de déploiement')
   const ticketIcons = document.querySelector('.conv-group.is-context .ticket-link-icons')
   expect(ticketTitle?.compareDocumentPosition(ticketIcons!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+  expect(document.querySelector('.conv-ticket-state.is-review')?.textContent).toBe('MR en revue')
   const ticketGroup = () => [...document.querySelectorAll('.conv-group.is-context')].find((group) => group.querySelector('.conv-group-key')?.textContent === 'TECH-1')!
   expect(ticketGroup().querySelectorAll('.navigation-row')).toHaveLength(1)
-  fireEvent.click(screen.getByRole('button', { name: '1 autre' }))
+  fireEvent.click(screen.getByRole('button', { name: '+ 1 autre' }))
   expect(ticketGroup().querySelectorAll('.navigation-row')).toHaveLength(2)
   expect(ticketGroup().querySelectorAll('.conv-row-ticket')).toHaveLength(0)
   expect(screen.getByRole('button', { name: 'Réduire' }).getAttribute('aria-expanded')).toBe('true')
-  expect(document.querySelector('.conv-row-sentry .provider-mark.is-sentry')).not.toBeNull()
+  const sentryGroup = document.querySelector('[data-group-key="sentry-REACTOR-B4S"]')!
+  expect(sentryGroup.querySelector('.conv-group-toggle .provider-mark.is-sentry')).not.toBeNull()
+  expect(sentryGroup.querySelector('.conv-row-provider.is-sentry')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: /Nouvelle conversation dans Sentry/ }))
   expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({
     branch: null,
@@ -413,7 +421,8 @@ test('affiche toutes les conversations dans un flux strictement récent', async 
 
   fireEvent.click(await screen.findByRole('button', { name: 'Grouper par ticket', pressed: true }))
 
-  expect([...document.querySelectorAll('.conv-group-key')].map((element) => element.textContent)).toEqual(['Récentes'])
+  expect(document.querySelectorAll('.conv-ticket-card')).toHaveLength(0)
+  expect([...document.querySelectorAll('.conv-section')].every((section) => section.classList.contains('is-day'))).toBe(true)
   expect([...document.querySelectorAll('.conv-row-title')].map((element) => element.textContent)).toEqual([
     'Dernière sur ticket',
     'Sentry intermédiaire',
@@ -426,7 +435,7 @@ test('affiche toutes les conversations dans un flux strictement récent', async 
 test('le tri choisi reste propre à chaque projet', async () => {
   localStorage.setItem('pupitre:conversation-sort', 'recent')
   localStorage.setItem('pupitre:conversation-sort:pupitre', 'context')
-  installApi([], () => Promise.reject(new Error('aucun lancement attendu')), [startedConversation])
+  installApi([], () => Promise.reject(new Error('aucun lancement attendu')), [{ ...startedConversation, ticket_id: 'ticket-1', ticket_key: 'TECH-1' }])
   renderSidebar()
 
   expect((await screen.findByRole('button', { name: 'Grouper par ticket' })).getAttribute('aria-pressed')).toBe('true')
@@ -507,8 +516,8 @@ test('un tour qui quitte le flottant fait apparaître la conversation à lire', 
   await waitFor(() => {
     expect(document.querySelector('.navigation-row')?.className).toContain('conv-row-state-unread')
   })
-  expect(document.querySelector('.conv-group-key')?.textContent).toBe('À toi')
-  expect(document.querySelector('.conv-row-line2.is-unread')?.textContent).toContain('Réponse à lire')
+  expect(document.querySelector('.conv-group-key')?.textContent).toBe('À lire')
+  expect(document.querySelector('.conv-row-dot')?.getAttribute('title')).toBe('Réponse à lire')
 })
 
 test('revenir sur un projet rouvre sa dernière conversation', async () => {
@@ -539,7 +548,7 @@ test('aucune reprise quand la dernière conversation a quitté la liste active',
   expect(onConversationSelect).toHaveBeenCalledTimes(0)
 })
 
-test('une réponse non lue passe dans « À toi » et replier le groupe garde son compte', async () => {
+test('une réponse non lue passe dans « À lire » et replier le groupe garde son compte', async () => {
   const unreadTicket: Conversation = {
     ...startedConversation,
     id: 'conversation-unread-ticket',
@@ -553,12 +562,12 @@ test('une réponse non lue passe dans « À toi » et replier le groupe garde so
   renderSidebar()
 
   await waitFor(() => expect(document.querySelector('.navigation-row')).not.toBeNull())
-  expect(document.querySelector('.conv-group-key')?.textContent).toBe('À toi')
-  expect(document.querySelector('.conv-row-line2.is-unread')?.textContent).toBe('Réponse à lireTECH-1')
-  fireEvent.click(screen.getByRole('button', { name: 'Replier À toi' }))
+  expect(document.querySelector('.conv-group-key')?.textContent).toBe('À lire')
+  expect(document.querySelector('.conv-row-line2')?.textContent).toBe('TECH-1')
+  fireEvent.click(screen.getByRole('button', { name: 'Replier À lire' }))
   expect(document.querySelector('.navigation-row')).toBeNull()
   expect(document.querySelector('.conv-group-count.is-waiting')?.textContent).toBe('1')
-  fireEvent.click(screen.getByRole('button', { name: 'Déplier À toi' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Déplier À lire' }))
   expect(document.querySelector('.navigation-row')).not.toBeNull()
 })
 
@@ -700,7 +709,7 @@ test('un groupe de ticket se déplie par paliers, dans l’ordre du groupe, sans
   expect(ids(revealedGroupItems(items, compact, 8))).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'])
 })
 
-test('« À toi » garde chaque question d’agent et les cinq non-lues les plus récentes', () => {
+test('« À toi » garde chaque question d’agent, « À lire » les cinq non-lues les plus récentes', () => {
   const now = Date.parse('2026-10-02T12:00:00.000Z')
   const at = (id: string, hoursAgo: number): Conversation => ({
     ...startedConversation,
@@ -715,11 +724,14 @@ test('« À toi » garde chaque question d’agent et les cinq non-lues les plus
   expect(ids(compactWaitingItems(waiting.slice(0, 4), new Set(), null))).toEqual(['q-old', 'u1', 'u2', 'u3'])
 
   const since = new Map(waiting.map((item) => [item.id, Date.parse(item.updated_at)]))
-  const [toYou] = groupConversationsByStatus(waiting, since, new Map(), asking)
-  expect(ids(toYou!.items)).toEqual(['q-old', 'q-new', 'u1', 'u2', 'u3', 'u4', 'u5', 'u6', 'u7'])
+  const [toAnswer, toRead] = groupConversationsByStatus(waiting, since, new Map(), asking)
+  expect(toAnswer!.label).toBe('À toi')
+  expect(ids(toAnswer!.items)).toEqual(['q-old', 'q-new'])
+  expect(toRead!.label).toBe('À lire')
+  expect(ids(toRead!.items)).toEqual(['u1', 'u2', 'u3', 'u4', 'u5', 'u6', 'u7'])
 })
 
-test('une conversation non lue ancienne remonte dans « À toi » au-dessus de son ticket', async () => {
+test('une conversation non lue ancienne remonte dans « À lire » au-dessus de son ticket', async () => {
   const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString()
   const ticket = { ...startedConversation, ticket_id: 'ticket-9', ticket_key: 'TECH-9' }
   installApi([], () => Promise.reject(new Error('aucun lancement attendu')), [
@@ -730,9 +742,9 @@ test('une conversation non lue ancienne remonte dans « À toi » au-dessus de s
   renderSidebar()
 
   await waitFor(() => expect(document.querySelectorAll('.conv-row-title')).toHaveLength(2))
-  expect([...document.querySelectorAll('.conv-group-key')].map((element) => element.textContent)).toEqual(['À toi', 'TECH-9'])
+  expect([...document.querySelectorAll('.conv-group-key')].map((element) => element.textContent)).toEqual(['À lire', 'TECH-9'])
   expect([...document.querySelectorAll('.conv-row-title')].map((element) => element.textContent)).toEqual(['Ancienne non lue', 'Récente lue'])
-  expect(screen.getByRole('button', { name: '1 autre' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: '+ 1 autre' })).toBeTruthy()
 })
 
 test('raccourcit une clé de ticket à son numéro, sans toucher aux autres libellés', async () => {
@@ -752,16 +764,18 @@ test('le tronc n’est jamais affiché comme branche de travail, une branche de 
   expect(workBranchLabel({ ...base, worktree_path: '/w/a' }, 'develop')).toBeNull()
 })
 
-test('le provider s’affiche sur la première ligne et la seconde n’existe que pour une branche de travail', async () => {
+test('un provider autre que Claude s’affiche sur la première ligne et la seconde n’existe que pour une branche de travail', async () => {
   const now = new Date().toISOString()
   installApi([], () => Promise.reject(new Error('aucun lancement attendu')), [
     { ...startedConversation, id: 'trunk', title: 'Sur le tronc', created_on_branch: 'main', worktree_path: null, updated_at: now },
     { ...startedConversation, id: 'work', title: 'Sur une branche', created_on_branch: 'feature/agenda', worktree_path: null, updated_at: now },
+    { ...startedConversation, id: 'claude', title: 'Avec Claude', provider: 'claude', updated_at: now },
   ])
   renderSidebar()
-  await waitFor(() => expect(document.querySelectorAll('.conv-row-title')).toHaveLength(2))
+  await waitFor(() => expect(document.querySelectorAll('.conv-row-title')).toHaveLength(3))
   const row = (id: string) => document.querySelector(`[data-conversation-id="${id}"]`)!
-  expect(row('trunk').querySelector('.conv-row-line1 .conv-row-mark')).not.toBeNull()
+  expect(row('trunk').querySelector('.conv-row-line1 .conv-row-provider.is-codex')?.textContent).toBe('Codex')
+  expect(row('claude').querySelector('.conv-row-provider')).toBeNull()
   expect(row('trunk').querySelector('.conv-row-line2')).toBeNull()
   expect(row('work').querySelector('.conv-row-line2')?.textContent).toBe('feature/agenda')
 })
@@ -827,4 +841,72 @@ test('un filtre sans résultat actif propose les archives qui correspondent et l
 
   fireEvent.change(filter, { target: { value: 'introuvable' } })
   await screen.findByText('Aucune conversation ne correspond, archives comprises')
+})
+
+test('sans ticket, la liste se range par jour puis par mois, les plus récentes d’abord', () => {
+  const now = new Date(2026, 9, 2, 12).getTime()
+  const at = (id: string, date: Date): Conversation => ({ ...startedConversation, id, updated_at: date.toISOString() })
+  const groups = groupConversationsByDay([
+    at('last-year', new Date(2025, 7, 10, 9)),
+    at('today', new Date(2026, 9, 2, 8)),
+    at('september', new Date(2026, 8, 12, 9)),
+    at('yesterday', new Date(2026, 9, 1, 23)),
+    at('tuesday', new Date(2026, 8, 29, 9)),
+    at('today-late', new Date(2026, 9, 2, 11)),
+  ], now)
+  expect(groups.map((group) => group.label)).toEqual(['Aujourd’hui', 'Hier', 'Mardi', 'Septembre', 'Août 2025'])
+  expect(groups[0]!.items.map((item) => item.id)).toEqual(['today-late', 'today'])
+})
+
+test('par jour, les sections de statut restent en tête et ne répètent pas leurs conversations', () => {
+  const now = new Date(2026, 9, 2, 12).getTime()
+  const at = (id: string, hoursAgo: number, ticketKey: string | null = null): Conversation => ({
+    ...startedConversation,
+    id,
+    ticket_id: ticketKey,
+    ticket_key: ticketKey,
+    updated_at: new Date(now - hoursAgo * 3_600_000).toISOString(),
+  })
+  const items = [at('live', 1), at('unread', 2, 'TECH-1'), at('read', 3, 'TECH-1'), at('old', 30)]
+  const sections = conversationSections(items, new Map([['unread', now]]), new Map([['live', now]]), new Set(), 'days', now)
+  expect(sections.map((section) => [section.label, section.items.map((item) => item.id)])).toEqual([
+    ['En cours', ['live']],
+    ['À lire', ['unread']],
+    ['Aujourd’hui', ['read']],
+    ['Hier', ['old']],
+  ])
+})
+
+test('une question d’agent devient une carte « À toi » avec l’action attendue', async () => {
+  const conversation = { ...startedConversation, id: 'asking', title: 'Relance à faire', updated_at: new Date().toISOString() }
+  const nudge: ConversationNudge = {
+    id: 'nudge-1',
+    conversation_id: conversation.id,
+    project_id: project.id,
+    project_name: project.name,
+    conversation_title: conversation.title,
+    kind: 'relaunch',
+    title: 'Relancer Claude Desktop',
+    body: 'Quitter puis relancer Claude Desktop.',
+    actions: [],
+    created_at: new Date().toISOString(),
+    parked: null,
+    snoozed_until: null,
+  }
+  installApi([], () => Promise.reject(new Error('aucun lancement attendu')), [conversation])
+  renderSidebar([], null, undefined, undefined, undefined, [nudge])
+
+  await waitFor(() => expect(document.querySelector('.conv-card-row.is-waiting')).not.toBeNull())
+  expect(document.querySelector('.conv-section.is-asking .conv-group-key')?.textContent).toBe('À toi')
+  expect(document.querySelector('.conv-card-todo-text')?.textContent).toBe('Relancer Claude Desktop')
+  expect(document.querySelectorAll(`[data-conversation-id="${conversation.id}"]`)).toHaveLength(1)
+})
+
+test('sans conversation de ticket ni Sentry, la bascule « Grouper par ticket » n’apparaît pas', async () => {
+  installApi([], () => Promise.reject(new Error('aucun lancement attendu')), [{ ...startedConversation, updated_at: new Date().toISOString() }])
+  renderSidebar()
+
+  await waitFor(() => expect(document.querySelector('.navigation-row')).not.toBeNull())
+  expect(screen.queryByRole('button', { name: 'Grouper par ticket' })).toBeNull()
+  expect(document.querySelector('.conv-section.is-day .conv-section-total')?.textContent).toBe('1 au total')
 })
