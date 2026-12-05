@@ -57,11 +57,13 @@ export function ConversationHeader({
   const branch = conversation ? branchOfWorktree(conversation.worktree_path) : null
   const extraWorktrees = (conversation?.worktree_paths?.length ?? 0) > 1 ? conversation!.worktree_paths!.length - 1 : 0
   const ports = conversation ? applicationsForConversation(applications, conversation) : []
+  const canArchive = conversation !== null && !conversation.archived && conversation.deleted_at === null && onArchive !== undefined
+  const hasToolButtons = remote !== null || conversation !== null || canArchive
 
   return (
     <header className="conversation-header">
       <div className="conversation-title-block">
-        <h1>{conversation?.title ?? 'Nouvelle conversation'}</h1>
+        <h1 key={conversation?.id ?? 'new'}><RevealedWords text={conversation?.title ?? 'Nouvelle conversation'} /></h1>
         <div className="conversation-meta">
           {pendingContext}
           {shownTicketKey && links ? (
@@ -113,22 +115,45 @@ export function ConversationHeader({
             Désarchiver
           </button>
         ) : null}
-        {remote !== null ? <RemoteControlButton remote={remote} /> : null}
-        {conversation !== null ? <OpenInEditorButton conversationId={conversation.id} /> : null}
-        {conversation !== null && !conversation.archived && conversation.deleted_at === null && onArchive ? (
-          <button
-            type="button"
-            className="header-icon-button"
-            aria-label="Archiver la conversation"
-            title="Archiver la conversation"
-            onClick={onArchive}
-          >
-            <Icon name="archive" size={16} />
-          </button>
+        {hasToolButtons || threadTools !== null ? (
+          // Une seule capsule d'icônes de même taille : téléphone, éditeur,
+          // archive, puis le menu, séparé par un filet.
+          <div className="header-action-group" role="group" aria-label="Outils de la conversation">
+            {remote !== null ? <RemoteControlButton remote={remote} /> : null}
+            {conversation !== null ? <OpenInEditorButton conversationId={conversation.id} /> : null}
+            {canArchive ? (
+              <button
+                type="button"
+                className="header-icon-button"
+                aria-label="Archiver la conversation"
+                title="Archiver la conversation"
+                onClick={onArchive}
+              >
+                <Icon name="archive" size={16} />
+              </button>
+            ) : null}
+            {threadTools !== null ? (
+              <>
+                {hasToolButtons ? <span className="header-action-divider" aria-hidden="true" /> : null}
+                <ConversationMenu threadTools={threadTools} onOpenAppearance={onOpenAppearance} />
+              </>
+            ) : null}
+          </div>
         ) : null}
-        {threadTools !== null ? <ConversationMenu threadTools={threadTools} onOpenAppearance={onOpenAppearance} /> : null}
       </div>
     </header>
+  )
+}
+
+/** Au changement de conversation, le titre sort du flou mot à mot (le h1 est
+ *  remonté par sa clé) : le même effet que le texte qui s'écrit dans le fil. */
+function RevealedWords({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/(\s+)/u).map((part, index) => /^\s+$/u.test(part) || part === ''
+        ? part
+        : <span key={index} className="title-word" style={{ animationDelay: `${Math.min(index, 24) * 18}ms` }}>{part}</span>)}
+    </>
   )
 }
 

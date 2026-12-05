@@ -102,7 +102,7 @@ test('archiver un projet le range dans le groupe Archives, replié par défaut',
   expect(screen.getByRole('button', { name: 'affilae mono' })).toBeTruthy()
 })
 
-test('dessine une comète par conversation en cours, sur le projet courant aussi', async () => {
+test('montre un point par conversation en cours, trois au plus, sur le projet courant aussi', async () => {
   globalThis.fetch = mock(async (input: RequestInfo | URL) => {
     if (String(input).includes('unread')) return Response.json({})
     return Response.json([
@@ -117,15 +117,17 @@ test('dessine une comète par conversation en cours, sur le projet courant aussi
     workspaceView: 'conversations',
     onProjectSelect: () => {},
     onProjectCreated: () => {},
-    liveConversationsByProject: { p1: 3, p2: 1 },
+    liveConversationsByProject: { p1: 5, p2: 1 },
   }))
 
-  const current = await screen.findByRole('button', { name: 'affilae mono, 3 conversations en cours' })
-  const ring = current.querySelector<HTMLElement>('.rail-live-ring')
-  expect(ring?.dataset.count).toBe('3')
-  expect(ring?.style.getPropertyValue('--live-period')).toBe('120deg')
-  expect(screen.getByRole('button', { name: 'pupitre, 1 conversation en cours' }).querySelectorAll('.rail-live-ring')).toHaveLength(1)
-  expect(screen.getByRole('button', { name: 'vrac' }).querySelector('.rail-live-ring')).toBeNull()
+  const current = await screen.findByRole('button', { name: 'affilae mono, 5 conversations en cours' })
+  const dots = current.querySelector<HTMLElement>('.rail-live-dots')
+  expect(dots?.dataset.count).toBe('5')
+  expect(dots?.querySelectorAll('i')).toHaveLength(3)
+  const single = screen.getByRole('button', { name: 'pupitre, 1 conversation en cours' })
+  expect(single.querySelectorAll('.rail-live-dots')).toHaveLength(1)
+  expect(single.querySelectorAll('.rail-live-dots i')).toHaveLength(1)
+  expect(screen.getByRole('button', { name: 'vrac' }).querySelector('.rail-live-dots')).toBeNull()
 })
 
 const project = (id: string, group_id: string | null = null) => ({ id, name: id, path: `/tmp/${id}`, pinned: false, color: '#4f8cff', icon: 'initials' as const, archived_at: null, group_id, filesystem_scope: 'project-and-ai-roots' as const, created_at: '', default_preset_id: null, auto_rescan: false })

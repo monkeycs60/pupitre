@@ -376,6 +376,8 @@ function groupConversationsByLatest(items: Conversation[]): ConversationGroup[] 
   }]
 }
 
+const PROJECT_ENTER_MS = 1_200
+
 export const Sidebar = memo(function Sidebar({
   selectedProject,
   quotas,
@@ -835,6 +837,20 @@ export const Sidebar = memo(function Sidebar({
   // montrer dans la liste : on déplie son groupe puis on l'amène dans la vue,
   // une seule fois par sélection pour ne pas voler le défilement ensuite.
   const conversationListRef = useRef<HTMLElement>(null)
+  // Changement de projet : la liste arrive en cascade (lignes qui glissent en
+  // place l'une après l'autre), le temps que la nouvelle liste se charge.
+  const shownProjectId = selectedProject?.id ?? null
+  const [listProjectId, setListProjectId] = useState(shownProjectId)
+  const [enteringProjectId, setEnteringProjectId] = useState<string | null>(null)
+  if (listProjectId !== shownProjectId) {
+    setListProjectId(shownProjectId)
+    setEnteringProjectId(shownProjectId)
+  }
+  useEffect(() => {
+    if (enteringProjectId === null) return
+    const timer = window.setTimeout(() => setEnteringProjectId(null), PROJECT_ENTER_MS)
+    return () => window.clearTimeout(timer)
+  }, [enteringProjectId])
   const revealedConversationIdRef = useRef<string | null>(null)
   useEffect(() => {
     const id = selectedConversation?.id ?? null
@@ -862,7 +878,7 @@ export const Sidebar = memo(function Sidebar({
           <span className="conv-sidebar-avatar" aria-hidden="true">··</span>
         )}
         <div className="conv-sidebar-project" title={selectedProject ? shortenHomePath(selectedProject.path) : undefined}>
-          <div className="conv-sidebar-name">
+          <div className="conv-sidebar-name" key={selectedProject?.id ?? 'none'}>
             {selectedProject ? selectedProject.name : 'Aucun projet'}
           </div>
           {selectedProject ? null : <div className="conv-sidebar-path">Choisis un projet dans le rail</div>}
@@ -898,7 +914,7 @@ export const Sidebar = memo(function Sidebar({
         />
       )}
 
-      <section className="sidebar-section conversations" aria-label="Conversations du projet" ref={conversationListRef}>
+      <section className={`sidebar-section conversations${enteringProjectId !== null ? ' is-entering' : ''}`} aria-label="Conversations du projet" ref={conversationListRef}>
           <div id="sidebar-conversations-panel">
         <div className="conversation-search-row">
           <div className={`conversation-filter-input${aiMode ? ' is-ai' : ''}`}>

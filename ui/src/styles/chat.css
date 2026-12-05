@@ -600,6 +600,19 @@
   text-decoration: underline;
 }
 
+/* Commandes d'un message envoyé : même pastille que dans le composer. */
+.message-token {
+  --token: var(--accent);
+  padding: 0 4px;
+  color: color-mix(in srgb, var(--token) 70%, var(--text-strong));
+  font-weight: 600;
+  background: color-mix(in srgb, var(--token) 18%, transparent);
+  border-radius: var(--r-xs);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--token) 32%, transparent);
+}
+
+.message-token.is-tool { --token: var(--ok); }
+
 .conversation-mention.is-missing {
   color: var(--text-muted);
   background: var(--neutral-soft);
@@ -818,6 +831,24 @@
   white-space: pre;
   background: transparent;
 }
+
+/* Mots qui arrivent pendant l'écriture : chacun sort du flou à son tour
+   (rehypeRevealWords ne découpe que le bloc en cours). */
+.assistant-message.is-streaming .md-word {
+  animation: word-in 420ms var(--ease-out) both;
+}
+
+/* Changement de conversation : le fil monte en place, du haut de l'écran vers
+   le bas ; plus haut, hors de vue, les blocs apparaissent sans délai. */
+.events-list.is-entering > * {
+  animation: rise-in 420ms var(--ease-out) both;
+}
+
+.events-list.is-entering > :nth-last-child(5) { animation-delay: 40ms; }
+.events-list.is-entering > :nth-last-child(4) { animation-delay: 80ms; }
+.events-list.is-entering > :nth-last-child(3) { animation-delay: 120ms; }
+.events-list.is-entering > :nth-last-child(2) { animation-delay: 160ms; }
+.events-list.is-entering > :nth-last-child(1) { animation-delay: 200ms; }
 
 /* Caret de streaming : collé au dernier caractère écrit, où que le Markdown
    l'ait posé (paragraphe, liste, bloc de code). */
@@ -2519,6 +2550,8 @@ button.tool-activity.is-done.is-open .tool-activity-state::before { transform: r
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .assistant-message.is-streaming .md-word,
+  .events-list.is-entering > *,
   .assistant-message.is-streaming > :last-child::after,
   .pupitre-avatar.is-fresh,
   .pupitre-avatar.is-fresh i,

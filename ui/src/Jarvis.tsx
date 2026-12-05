@@ -1,5 +1,6 @@
 import { track } from './analytics'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { dollars } from './dollars'
 import { Icon, type IconName } from './Icon'
 import {
@@ -130,12 +131,22 @@ export function Jarvis({ open, onOpenChange, projectId, conversationId, context 
     const panel = panelRef.current
     const bubble = bubbleRef.current
     if (phase === 'closed' || !panel || !bubble) return
-    const animation = morphFromTrigger(panel, bubble, phase === 'open' ? 'in' : 'out')
+    // La bulle vit au centre de la barre du haut, à côté de l'île : le
+    // panneau s'ouvre juste dessous, centré sur elle (le mobile le pose en
+    // pleine largeur dans mobile.css).
+    const anchor = () => anchorPanelUnderBubble(panel, bubble)
+    anchor()
+    window.addEventListener('resize', anchor)
+    const centered = window.innerWidth > 700
+    const animation = morphFromTrigger(panel, bubble, phase === 'open' ? 'in' : 'out', centered ? 0.5 : 1)
     if (phase === 'closing') {
       if (animation) animation.addEventListener('finish', () => setPhase('closed'))
       else setPhase('closed')
     }
-    return () => animation?.cancel()
+    return () => {
+      window.removeEventListener('resize', anchor)
+      animation?.cancel()
+    }
   }, [phase])
 
   const lastExchange = exchanges.at(-1)
@@ -264,7 +275,7 @@ export function Jarvis({ open, onOpenChange, projectId, conversationId, context 
   return (
     <>
     {bubble}
-    <section ref={panelRef} className={`jarvis-panel${exchanges.length > 0 ? ' has-exchanges' : ''}${phase === 'closing' ? ' is-closing' : ''}`} aria-label="Jarvis" role="dialog">
+    {createPortal(<section ref={panelRef} className={`jarvis-panel${exchanges.length > 0 ? ' has-exchanges' : ''}${phase === 'closing' ? ' is-closing' : ''}`} aria-label="Jarvis" role="dialog">
       <header className="jarvis-top">
         <Icon name="spark" size={15} className="jarvis-spark" />
         <strong>Jarvis</strong>
@@ -332,9 +343,21 @@ export function Jarvis({ open, onOpenChange, projectId, conversationId, context 
           <Icon name="arrow-up" size={15} />
         </button>
       </footer>
-    </section>
+    </section>, document.body)}
     </>
   )
+}
+
+const PANEL_MARGIN = 12
+
+/** Centre le panneau sous la bulle sans qu'il sorte de la fenêtre. */
+function anchorPanelUnderBubble(panel: HTMLElement, bubble: HTMLElement) {
+  const box = bubble.getBoundingClientRect()
+  const width = panel.getBoundingClientRect().width
+  const centered = box.left + box.width / 2 - width / 2
+  const left = Math.max(PANEL_MARGIN, Math.min(centered, window.innerWidth - width - PANEL_MARGIN))
+  panel.style.setProperty('--jarvis-left', `${Math.round(left)}px`)
+  panel.style.setProperty('--jarvis-top', `${Math.round(box.bottom + 8)}px`)
 }
 
 function Certainty({ score }: { score: number | null }) {

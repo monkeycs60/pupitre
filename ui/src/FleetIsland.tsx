@@ -163,7 +163,7 @@ export function FleetIsland({ items, unread, recent, recentError = false, open, 
       <button
         ref={pillRef}
         type="button"
-        className={`fleet-island${lead ? '' : busy ? ' is-idle' : ' is-quiet'}`}
+        className={`fleet-island${lead ? ' is-running' : busy ? ' is-idle' : ' is-quiet'}`}
         onClick={() => onOpenChange(!open)}
         aria-expanded={open}
         aria-haspopup="dialog"
@@ -245,7 +245,7 @@ export function FleetIsland({ items, unread, recent, recentError = false, open, 
                     {group.map((item) => {
                       const tool = toolLine(item)
                       return (
-                        <button key={item.id} type="button" className="activity-board-row" onClick={() => { onOpenChange(false); onOpenRunning(item) }}>
+                        <button key={item.id} type="button" className="activity-board-row is-running" onClick={() => { onOpenChange(false); onOpenRunning(item) }}>
                           <ProviderMark provider={item.provider} className="activity-board-provider" />
                           <span className="activity-board-text">
                             <strong>{item.title}</strong>

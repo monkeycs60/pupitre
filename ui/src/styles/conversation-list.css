@@ -38,7 +38,21 @@
   letter-spacing: -0.01em;
   text-overflow: ellipsis;
   white-space: nowrap;
+  animation: word-in 420ms var(--ease-out) both;
 }
+
+/* Changement de projet : les lignes glissent en place l'une après l'autre. */
+.sidebar-section.conversations.is-entering .navigation-row {
+  animation: slide-in 360ms var(--ease-out) both;
+}
+
+.sidebar-section.conversations.is-entering .navigation-row:nth-child(2) { animation-delay: 25ms; }
+.sidebar-section.conversations.is-entering .navigation-row:nth-child(3) { animation-delay: 50ms; }
+.sidebar-section.conversations.is-entering .navigation-row:nth-child(4) { animation-delay: 75ms; }
+.sidebar-section.conversations.is-entering .navigation-row:nth-child(5) { animation-delay: 100ms; }
+.sidebar-section.conversations.is-entering .navigation-row:nth-child(6) { animation-delay: 125ms; }
+.sidebar-section.conversations.is-entering .navigation-row:nth-child(7) { animation-delay: 150ms; }
+.sidebar-section.conversations.is-entering .navigation-row:nth-child(n + 8) { animation-delay: 175ms; }
 
 .conv-sidebar-path {
   overflow: hidden;
@@ -563,16 +577,28 @@ a.port-chip:hover {
   content: '';
 }
 
+/* En cours : une comète fait le tour de la ligne, sur un contour à peine
+   teinté qui garde la forme lisible entre deux passages. */
 .navigation-row.conv-row-state-live::after {
+  --comet-angle: 0deg;
   position: absolute;
-  right: 10px;
-  bottom: 1px;
-  left: 10px;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, var(--live), transparent) no-repeat;
-  background-size: 40% 100%;
-  opacity: 0.55;
-  animation: conv-row-scan 2.4s linear infinite;
+  z-index: 2;
+  inset: 0;
+  padding: 1px;
+  background: conic-gradient(
+    from var(--comet-angle),
+    color-mix(in srgb, var(--live) 16%, transparent) 0deg 180deg,
+    color-mix(in srgb, var(--live) 45%, transparent) 260deg,
+    var(--live) 325deg,
+    var(--text-strong) 345deg,
+    color-mix(in srgb, var(--live) 16%, transparent) 360deg
+  );
+  border-radius: inherit;
+  -webkit-mask: linear-gradient(black 0 0) content-box, linear-gradient(black 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(black 0 0) content-box exclude, linear-gradient(black 0 0);
+  pointer-events: none;
+  animation: comet-orbit 3s linear infinite;
   content: '';
 }
 
@@ -946,11 +972,6 @@ a.port-chip:hover {
   padding: var(--space-3) var(--space-5) var(--space-5);
 }
 
-@keyframes conv-row-scan {
-  from { background-position: -40% 0; }
-  to { background-position: 140% 0; }
-}
-
 @keyframes conv-row-orbit {
   to { transform: rotate(360deg); }
 }
@@ -972,6 +993,8 @@ a.port-chip:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .conv-sidebar-name,
+  .sidebar-section.conversations.is-entering .navigation-row,
   .navigation-row.conv-row-state-live::after,
   .conv-row-state-live .conv-row-mark-wrap::before,
   .conv-row-state-live .conv-row-activity-label,

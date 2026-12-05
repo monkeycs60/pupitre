@@ -133,6 +133,7 @@ body.is-resizing-documents-list {
 .titlebar-center {
   display: flex;
   justify-content: center;
+  gap: var(--space-2);
   min-width: 0;
   height: 100%;
   align-items: center;
@@ -144,7 +145,7 @@ body.is-resizing-documents-list {
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
-  padding-right: 44px;
+  padding-right: var(--space-2);
 }
 
 .titlebar-nav {
@@ -489,17 +490,12 @@ button.titlebar-instance {
   background: var(--bg-raised);
 }
 
-/* Les comètes débordent de la tuile de 2 px : l'ombre étend le fond violet sous elles. */
 .rail-avatar.is-current,
 .rail.is-label-expanded .rail-avatar.is-current {
   color: var(--on-accent);
   background: var(--accent);
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent);
-}
-
-.rail-avatar.is-current .rail-live-ring {
-  --live-color: var(--on-accent);
 }
 
 .rail-avatar.is-current .rail-project-count {
@@ -517,35 +513,35 @@ button.titlebar-instance {
   margin: -1px;
 }
 
-.rail-live-ring {
-  --live-color: var(--accent);
+.rail-live-dots {
   position: absolute;
-  inset: -2px;
-  border-radius: 50%;
+  z-index: 1;
+  bottom: -6px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 20px;
+  height: 12px;
+  padding: 0 4px;
+  background: var(--bg-titlebar);
+  border-radius: var(--r-full);
+  box-shadow: 0 0 0 2px var(--bg-rail), inset 0 0 0 1px var(--border);
+  transform: translateX(-50%);
   pointer-events: none;
 }
 
-.rail-live-ring::before {
-  content: '';
-  position: absolute;
-  inset: 0;
+.rail-live-dots i {
+  width: 4px;
+  height: 4px;
+  background: var(--accent-bright);
   border-radius: 50%;
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3.5px), white calc(100% - 3px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 3.5px), white calc(100% - 3px));
-  background:
-    repeating-conic-gradient(
-      from 0deg,
-      transparent 0deg,
-      transparent calc(var(--live-period) - var(--live-arc)),
-      color-mix(in srgb, var(--live-color) 30%, transparent) calc(var(--live-period) - var(--live-arc)),
-      var(--live-color) calc(var(--live-period) - 6deg),
-      transparent calc(var(--live-period) - 6deg),
-      transparent var(--live-period)
-    ),
-    color-mix(in srgb, var(--live-color) 10%, transparent);
-  animation: rail-live-spin 1.6s linear infinite;
-  will-change: transform;
+  animation: rail-live-wave 1.2s ease-in-out infinite;
 }
+
+.rail-live-dots i:nth-child(2) { animation-delay: 0.15s; }
+.rail-live-dots i:nth-child(3) { animation-delay: 0.3s; }
 
 .rail-project-count {
   position: absolute;
@@ -651,12 +647,13 @@ button.titlebar-instance {
   opacity: 1;
 }
 
-@keyframes rail-live-spin {
-  to { transform: rotate(360deg); }
+@keyframes rail-live-wave {
+  0%, 60%, 100% { opacity: 0.45; transform: translateY(0); }
+  30% { opacity: 1; transform: translateY(-1.5px); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rail-live-ring::before { animation: none; }
+  .rail-live-dots i { animation: none; }
 }
 
 /* --- Zone de travail ----------------------------------------------------- */
@@ -876,7 +873,6 @@ button.titlebar-instance {
   background: var(--bg-hover);
 }
 
-.vscode-button,
 .header-text-button {
   display: inline-flex;
   flex: none;
@@ -895,15 +891,50 @@ button.titlebar-instance {
   transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
 }
 
-.vscode-button:hover:not(:disabled),
 .header-text-button:hover {
   border-color: var(--border-strong);
   background: var(--bg-hover);
 }
 
-.vscode-button:disabled {
+/* Téléphone, éditeur, archive et menu : une capsule d'icônes de même taille,
+   le menu à part derrière un filet. */
+/* Au changement de conversation, le titre sort du flou mot à mot. */
+.title-word {
+  animation: word-in 420ms var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .title-word { animation: none; }
+}
+
+.header-action-group {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-lg);
+}
+
+.header-action-group .header-icon-button {
+  width: 30px;
+  height: 28px;
+  border-radius: calc(var(--r-lg) - 3px);
+}
+
+.header-action-group .header-icon-button:disabled {
   opacity: 0.6;
   cursor: progress;
+}
+
+.header-action-divider {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--border);
 }
 
 .vscode-glyph {

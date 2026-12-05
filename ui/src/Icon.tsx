@@ -15,6 +15,7 @@ const PATHS = {
   'chevron-right': <path d="m9 6 6 6-6 6" />,
   'chevron-up': <path d="m18 15-6-6-6 6" />,
   close: <path d="M18 6 6 18M6 6l12 12" />,
+  code: <path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14" />,
   commit: <><circle cx="12" cy="12" r="3.5" /><path d="M3 12h5.5M15.5 12H21" /></>,
   conversation: <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z" />,
   external: <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />,

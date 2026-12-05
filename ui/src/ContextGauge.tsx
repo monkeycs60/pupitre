@@ -67,31 +67,39 @@ export const ContextGauge = memo(function ContextGauge({
   }
 
   return (
+    <>
+    {/* Au-delà du seuil, un bandeau s'accroche en haut du composer, sous
+        l'onglet de la jauge : les deux façons de passer la main y sont à
+        portée, sans survol. */}
+    {showWarning ? (
+      <div className="context-band" role="status">
+        <span className="context-band-dot" aria-hidden="true" />
+        <p>
+          <strong>Contexte à {estimate.percent} %</strong>
+          <span>Au-delà de {contextSaturationPercent(conversation.provider)} %, un fil neuf répond mieux.</span>
+        </p>
+        <button type="button" className="context-band-action" onClick={() => void copyDiscussion()} disabled={copying} title="Tout le fil en Markdown">
+          <CopyGlyph />
+          {copied ? 'Discussion copiée' : copying ? 'Copie…' : 'Copier la discussion'}
+        </button>
+        <button type="button" className="context-band-action is-primary" onClick={continueFromWarning} title="Id et consigne dans une nouvelle conversation">
+          <ContinueGlyph />
+          Continuer ailleurs
+        </button>
+        <button type="button" className="context-band-close" onClick={dismissWarning} aria-label="Masquer l’avertissement">
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+            <path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+          </svg>
+        </button>
+        {copyError !== null ? <p className="context-band-error" role="alert">{copyError}</p> : null}
+      </div>
+    ) : null}
     <div className={`context-gauge${estimate.nearSaturation ? ' is-near-limit' : ''}${showWarning ? ' has-warning' : ''}`}>
-      {showWarning ? (
-        <div className="context-gauge-warning" role="status">
-          <p>
-            <strong>Contexte à {estimate.percent} %</strong>
-            <span>Au-delà de {contextSaturationPercent(conversation.provider)} %, un fil neuf répond mieux.</span>
-          </p>
-          <button type="button" className="context-gauge-warning-action" onClick={continueFromWarning}>
-            Continuer ailleurs
-          </button>
-          <button type="button" className="context-gauge-warning-close" onClick={dismissWarning} aria-label="Masquer l’avertissement">
-            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-              <path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-            </svg>
-          </button>
-        </div>
-      ) : null}
       <div className="context-gauge-menu" role="group" aria-label="Passer la main">
         <div className="context-gauge-menu-card">
           <button type="button" onClick={() => void copyDiscussion()} disabled={copying}>
             <span className="context-gauge-menu-icon" aria-hidden="true">
-              <svg width="14" height="14" viewBox="0 0 16 16">
-                <rect x="5.5" y="5.5" width="8" height="8" rx="1.8" fill="none" stroke="currentColor" strokeWidth="1.4" />
-                <path d="M10.5 3.2V3a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-              </svg>
+              <CopyGlyph />
             </span>
             <span className="context-gauge-menu-label">
               {copied ? 'Discussion copiée' : copying ? 'Copie…' : 'Copier la discussion'}
@@ -100,10 +108,7 @@ export const ContextGauge = memo(function ContextGauge({
           </button>
           <button type="button" onClick={onContinueElsewhere}>
             <span className="context-gauge-menu-icon" aria-hidden="true">
-              <svg width="14" height="14" viewBox="0 0 16 16">
-                <path d="M2.5 8h9M8 4l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                <path d="M14 3v10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
+              <ContinueGlyph />
             </span>
             <span className="context-gauge-menu-label">Continuer ailleurs</span>
             <span className="context-gauge-menu-detail">Id et consigne dans une nouvelle conversation</span>
@@ -148,5 +153,24 @@ export const ContextGauge = memo(function ContextGauge({
         <span className="context-gauge-capacity" aria-hidden="true">· {formattedWindow}</span>
       </div>
     </div>
+    </>
   )
 })
+
+function CopyGlyph() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="5.5" y="5.5" width="8" height="8" rx="1.8" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M10.5 3.2V3a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function ContinueGlyph() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M2.5 8h9M8 4l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M14 3v10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  )
+}

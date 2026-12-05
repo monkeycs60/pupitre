@@ -1212,7 +1212,8 @@ function App() {
         call={<VoiceCallPill
           shownConversationId={workspaceView === 'conversations' && projectSurface?.layout !== 'full' ? selectedConversation?.id ?? null : null}
         />}
-        island={<FleetIsland
+        island={<>
+        <FleetIsland
           items={fleet.items}
           unread={attention.items}
           recent={recentConversations}
@@ -1229,7 +1230,20 @@ function App() {
             await attention.readAll()
             setRailReadVersion((current) => current + 1)
           }}
-        />}
+        />
+        {/* Jarvis vit à côté de l'île : les contrôles de fenêtre gardent le
+            bord droit, et son panneau s'ouvre sous lui. */}
+        <Jarvis
+          open={jarvisOpen}
+          onOpenChange={(open) => {
+            if (open) track('jarvis.open')
+            setJarvisOpen(open)
+          }}
+          projectId={selectedProject?.id ?? null}
+          conversationId={selectedConversation?.id ?? null}
+          context={jarvisContext}
+        />
+        </>}
       />
       <ToastHost>
         <NudgeStack
@@ -1442,16 +1456,6 @@ function App() {
         </div>
         </div>
       </section>
-      <Jarvis
-        open={jarvisOpen}
-        onOpenChange={(open) => {
-          if (open) track('jarvis.open')
-          setJarvisOpen(open)
-        }}
-        projectId={selectedProject?.id ?? null}
-        conversationId={selectedConversation?.id ?? null}
-        context={jarvisContext}
-      />
       <CommandPalette
         open={paletteOpen}
         onOpenChange={(open) => {

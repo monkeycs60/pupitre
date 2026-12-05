@@ -1,6 +1,6 @@
 import { openVoiceSetup } from './voiceCall'
 import { Icon } from './Icon'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { track } from './analytics'
 import type {
   ChangeEvent,
@@ -30,7 +30,10 @@ import { QuickTodo } from './QuickTodo'
 import { TodoFinishMenu } from './TodoFinishMenu'
 import { ConfigPanel, type ConversationConfig } from './ConfigPanel'
 import { ProviderMark } from './ProviderMark'
-import { ComposerPalette, conversationMention, paletteTrigger, useComposerPaletteItems } from './ComposerPalette'
+import { COMPOSER_TOOLS, ComposerPalette, conversationMention, paletteTrigger, useComposerPaletteItems } from './ComposerPalette'
+import { ComposerHighlights } from './ComposerHighlights'
+import { useKnownSkillInvocations } from './useKnownSkillInvocations'
+import { composerSegments, hasComposerToken } from './composerTokens'
 import type { ComposerAction, ComposerPaletteTrigger, ComposerSlashItem, ComposerToolItem } from './ComposerPalette'
 import type { Attachment, Conversation, ConversationContinuation, ConversationReference, Project, Provider, QuotaSnapshot, SkillSummary } from './types'
 import { PROVIDER_DEFAULTS, requiresLaunchConfirmation } from './modelOptions'
@@ -41,7 +44,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { parseContinueDirective } from './continueDirective'
 import { insertPaths } from './droppedPaths'
 import { askSideQuestion } from './sideQuestions'
-import { parseSlashDirective } from './slashDirective'
+import { parseSlashDirective, SLASH_DIRECTIVE_KINDS } from './slashDirective'
 
 interface ComposerProps {
   /** Mode tâche d'une nouvelle conversation : le même formulaire alimente la
@@ -93,6 +96,8 @@ interface UploadedAttachment {
 const IMAGE_EXTENSIONS = new Set(['.gif', '.jpeg', '.jpg', '.png', '.svg', '.webp'])
 const COMPOSER_MIN_HEIGHT = 56
 const COMPOSER_MAX_HEIGHT = 200
+
+const COMPOSER_TOOL_LABELS = COMPOSER_TOOLS.map((tool) => tool.label)
 
 function resizeComposerTextarea(area: HTMLTextAreaElement) {
   area.style.height = 'auto'
@@ -306,6 +311,13 @@ export function Composer({
     (!isRunning || canSteer) &&
     configReady
   const paletteItems = useComposerPaletteItems(trigger, project.id, conversationId, provider)
+  const knownSkills = useKnownSkillInvocations(project.id, message.includes('$'))
+  const tokenSegments = useMemo(() => composerSegments(message, {
+    skills: knownSkills,
+    tools: COMPOSER_TOOL_LABELS,
+    directives: SLASH_DIRECTIVE_KINDS,
+    actionPending: trigger?.mode === 'actions',
+  }), [message, knownSkills, trigger?.mode])
 
   useLayoutEffect(() => {
     const area = textareaRef.current
@@ -866,6 +878,7 @@ export function Composer({
               hasConversation={conversationId !== null}
             />
           ) : null}
+          {hasComposerToken(tokenSegments) ? <ComposerHighlights segments={tokenSegments} textareaRef={textareaRef} /> : null}
           <textarea
             key={`composer-message-${focusRequest}`}
             ref={textareaRef}

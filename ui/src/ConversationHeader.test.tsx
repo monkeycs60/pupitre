@@ -44,7 +44,7 @@ function renderHeader(shown: Conversation, onArchive?: () => void) {
   )
 }
 
-test('l’icône Archiver suit VS Code, archive la conversation ouverte et « Annuler » la rouvre', async () => {
+test('l’icône Archiver suit l’éditeur, archive la conversation ouverte et « Annuler » la rouvre', async () => {
   const bodies: unknown[] = []
   globalThis.fetch = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input) === `/api/conversations/${conversation.id}/archive` && init?.method === 'POST') {
@@ -60,7 +60,8 @@ test('l’icône Archiver suit VS Code, archive la conversation ouverte et « An
   renderHeader(conversation, () => void archiveWithUndo(conversation, { onArchived, onRestored }))
 
   const button = screen.getByRole('button', { name: 'Archiver la conversation' })
-  expect(button.previousElementSibling?.classList.contains('vscode-button')).toBe(true)
+  expect(button.previousElementSibling?.classList.contains('editor-button')).toBe(true)
+  expect(button.closest('.header-action-group')).not.toBeNull()
   fireEvent.click(button)
   await waitFor(() => expect(onArchived).toHaveBeenCalledWith(expect.objectContaining({ id: conversation.id, archived: true })))
   expect(screen.getAllByText('Conversation archivée').length).toBeGreaterThan(0)

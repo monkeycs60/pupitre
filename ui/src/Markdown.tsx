@@ -235,6 +235,37 @@ function toCallout(quote: any): void {
   })
 }
 
+/** Balises dont le texte doit rester un seul nœud (code, formules, images). */
+const NO_REVEAL = new Set(['code', 'pre', 'kbd', 'samp', 'svg', 'math', 'script', 'style', 'img'])
+
+/**
+ * Pendant l'écriture, chaque mot du bloc en cours naît dans son propre span
+ * et sort du flou à son arrivée (`.md-word`). Seul le dernier bloc est
+ * découpé : ceux déjà écrits restent du texte brut, et les clés des spans
+ * (`span-0`, `span-1`…) ne bougent pas quand un mot s'ajoute au bout, donc
+ * seuls les nouveaux mots s'animent.
+ */
+function rehypeRevealWords() {
+  const wrap = (node: any) => {
+    if (!Array.isArray(node?.children)) return
+    node.children = node.children.flatMap((child: any) => {
+      if (child?.type === 'element') {
+        if (!NO_REVEAL.has(child.tagName)) wrap(child)
+        return [child]
+      }
+      if (child?.type !== 'text' || typeof child.value !== 'string' || child.value.trim() === '') return [child]
+      return child.value.split(/(\s+)/u).filter(Boolean).map((part: string) => /^\s+$/u.test(part)
+        ? { type: 'text', value: part }
+        : { type: 'element', tagName: 'span', properties: { className: ['md-word'] }, children: [{ type: 'text', value: part }] })
+    })
+  }
+  return (tree: any) => {
+    const blocks = Array.isArray(tree?.children) ? tree.children.filter((child: any) => child?.type === 'element') : []
+    const last = blocks.at(-1)
+    if (last && !NO_REVEAL.has(last.tagName)) wrap(last)
+  }
+}
+
 function rehypeCallouts() {
   const visit = (node: any) => {
     if (!Array.isArray(node?.children)) return
@@ -711,8 +742,10 @@ function MarkdownImpl({
   const format = useContext(ActionFormatContext)
   const { source, sections, scores, rehypePlugins } = useMemo(() => {
     const normalized = normalizeActionChecklists(children, format)
-    return { ...normalized, rehypePlugins: [rehypeCallouts, [rehypeActionPanel, normalized.sections]] as any }
-  }, [children, format])
+    const plugins: any[] = [rehypeCallouts, [rehypeActionPanel, normalized.sections]]
+    if (streaming) plugins.push(rehypeRevealWords)
+    return { ...normalized, rehypePlugins: plugins as any }
+  }, [children, format, streaming])
   return (
     // `scope` identifie le message : l'état des cases survit alors à une
     // reformulation du texte, là où un hash du contenu le réinitialisait.

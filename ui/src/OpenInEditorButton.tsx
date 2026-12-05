@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { track } from './analytics'
 import { openConversationInEditor } from './api'
 import { pushToast } from './toasts'
-import { VscodeGlyph } from './Icon'
+import { Icon } from './Icon'
 
 export function OpenInEditorButton({ conversationId }: { conversationId: string }) {
   const [opening, setOpening] = useState(false)
@@ -32,16 +32,17 @@ export function OpenInEditorButton({ conversationId }: { conversationId: string 
   }
 
   return (
+    // Icône seule, comme ses voisines de l'en-tête : le nom de l'éditeur vit
+    // dans l'infobulle, pas dans un bouton plus large que les autres.
     <button
       type="button"
-      className="vscode-button"
+      className="header-icon-button editor-button"
       onClick={() => void open()}
       disabled={opening}
       title="Ouvrir le worktree de la conversation dans une nouvelle fenêtre VS Code"
       aria-label="Ouvrir dans VS Code"
     >
-      <VscodeGlyph />
-      VS Code
+      <Icon name="code" size={16} />
     </button>
   )
 }
