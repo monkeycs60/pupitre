@@ -17,23 +17,29 @@ export function SideQuestionCard({ block, onAskAgain, onDismiss }: {
 
   return (
     <section className="side-question" aria-label="By the way, question à part">
-      <header className="side-question-head">
-        <span className="side-question-tag">/btw</span>
-        <strong>By the way</strong>
-        <span className="side-question-note">L’agent n’en garde rien</span>
-        {action}
-      </header>
-      <p className="side-question-asked">{block.question}</p>
-      {block.state === 'failed' ? (
-        <p className="side-question-failed" role="alert">{block.answer}</p>
-      ) : block.state === 'pending' ? (
-        <p className="side-question-pending" role="status">
-          <span className="running-dots" aria-hidden="true"><i /><i /><i /></span>
-          Claude répond…
+      <div className="message-stack side-question-ask">
+        <p className="side-question-bubble">
+          <span className="token"><Icon name="btw" size={13} />btw</span>
+          {' '}
+          <span className="side-question-asked">{block.question}</span>
         </p>
-      ) : (
-        <div className="side-question-answer assistant-message"><Markdown scope={block.id}>{block.answer}</Markdown></div>
-      )}
+        <span className="message-caption">{block.duringTurn ? 'Envoyé pendant le tour · ' : ''}L’agent n’en garde rien</span>
+      </div>
+      <div className="side-question-reply">
+        <header className="side-question-head">
+          <strong>By the way</strong>
+          {action}
+        </header>
+        {block.state === 'failed' ? (
+          <p className="side-question-failed" role="alert">{block.answer}</p>
+        ) : block.state === 'pending' ? (
+          <p className="side-question-pending" role="status">
+            <span className="shimmer-text is-soft">Claude répond…</span>
+          </p>
+        ) : (
+          <div className="side-question-answer assistant-message"><Markdown scope={block.id}>{block.answer}</Markdown></div>
+        )}
+      </div>
     </section>
   )
 }

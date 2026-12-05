@@ -78,3 +78,29 @@ test('une conversation déjà archivée montre « Désarchiver » à la place de
   expect(screen.queryByRole('button', { name: 'Archiver la conversation' })).toBeNull()
   expect(screen.getByRole('button', { name: /Désarchiver/ })).toBeTruthy()
 })
+
+test('au repos, la ligne d’état donne le modèle, l’ancienneté et les tours ; en cours, la durée du tour la remplace', () => {
+  globalThis.fetch = mock(async () => new Response('[]', { status: 404 })) as unknown as typeof fetch
+  const shown = { ...conversation, answered_turn: 3, effort: 'xhigh', updated_at: new Date(Date.now() - 2 * 3_600_000 - 60_000).toISOString() } as Conversation
+  const header = (liveSince: string | null) => (
+    <ConversationHeader
+      project={project}
+      conversation={shown}
+      ticketLinks={new Map()}
+      sentryLinks={new Map()}
+      threadTools={{ assetCount: 0, openAssets: () => {}, openSearch: () => {}, liveSince }}
+      onOpenAppearance={() => {}}
+      onUnarchive={() => {}}
+    />
+  )
+  const { container, rerender } = render(header(null))
+  const meta = container.querySelector('.conversation-meta')!
+  expect(meta.querySelector('.conversation-meta-chip')?.textContent).toContain('xhigh')
+  expect(meta.textContent).toContain('il y a 2 h')
+  expect(meta.textContent).toContain('3 tours')
+  expect(meta.querySelector('.conversation-meta-live')).toBeNull()
+
+  rerender(header(new Date(Date.now() - 9 * 60_000 - 20_000).toISOString()))
+  expect(meta.querySelector('.conversation-meta-live')?.textContent).toBe('En cours · 9 min')
+  expect(meta.textContent).not.toContain('tours')
+})

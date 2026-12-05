@@ -306,7 +306,7 @@ const TOOL_ELAPSED_VISIBLE_MS = 3000
 
 const TOOL_OUTPUT_TAIL_LINES = 20
 
-function ToolOutput({ output }: { output: string }) {
+export function ToolOutput({ output }: { output: string }) {
   const [full, setFull] = useState(false)
   const lines = output.replace(/\x1b\[[0-9;]*m/g, '').replace(/\s+$/, '').split('\n')
   const hidden = full ? 0 : Math.max(0, lines.length - TOOL_OUTPUT_TAIL_LINES)
@@ -323,7 +323,7 @@ function ToolOutput({ output }: { output: string }) {
   )
 }
 
-function readableOutput(output: string | undefined): string {
+export function readableOutput(output: string | undefined): string {
   const trimmed = output?.trim() ?? ''
   if (!trimmed.startsWith('[{')) return trimmed
   try {
@@ -425,34 +425,41 @@ export const EventView = memo(EventViewImpl)
 
 function EventViewImpl({ block, live = false, onImageOpen, onImageLoad, turnFooterAction, resendConversationId, turnFolded = false }: EventViewProps) {
   switch (block.kind) {
-    case 'user':
+    case 'user': {
       if (block.kickoff) return null
+      const caption = block.remote
+        ? (block.steering ? 'Depuis l’app Claude · envoyé pendant le tour' : 'Depuis l’app Claude')
+        : block.steering ? (block.queued ? 'En file : traité après l’étape en cours' : 'Envoyé pendant le tour') : null
       return (
         <article className={`message-row message-row-user${isFreshMessage(block.createdAt) ? ' is-fresh' : ''}`} data-event-id={eventIdOfBlock(block.id)}>
-          <div className="message-bubble user-message">
-            {block.createdAt ? <MessageTime iso={block.createdAt} /> : null}
-            {block.remote ? (
-              <span className="message-steering-label message-remote-label" title="Envoyé depuis claude.ai ou l’app mobile Claude">
-                <Icon name="phone" size={12} />
-                {block.steering ? 'Depuis l’app Claude · ajouté au tour en cours' : 'Depuis l’app Claude'}
-              </span>
-            ) : block.steering ? (
-              <span className="message-steering-label">
-                {block.queued ? 'En file : traité après l’étape en cours' : 'Ajouté au tour en cours'}
+          <div className="message-stack">
+            <div className="message-bubble user-message">
+              {block.createdAt && caption === null ? <MessageTime iso={block.createdAt} /> : null}
+              {block.text ? <ConversationMentionText text={block.text} /> : null}
+              <ImageGallery
+                images={block.images}
+                label="Image jointe"
+                onImageOpen={onImageOpen}
+                onImageLoad={onImageLoad}
+              />
+              <AttachmentList attachments={block.attachments} />
+            </div>
+            {caption !== null ? (
+              <span className="message-caption">
+                {block.createdAt ? <MessageTime iso={block.createdAt} /> : null}
+                {block.remote ? (
+                  <span className="message-remote-label" title="Envoyé depuis claude.ai ou l’app mobile Claude">
+                    <Icon name="phone" size={12} />
+                    {caption}
+                  </span>
+                ) : <span>{caption}</span>}
               </span>
             ) : null}
-            {block.text ? <ConversationMentionText text={block.text} /> : null}
-            <ImageGallery
-              images={block.images}
-              label="Image jointe"
-              onImageOpen={onImageOpen}
-              onImageLoad={onImageLoad}
-            />
-            <AttachmentList attachments={block.attachments} />
           </div>
           <UserAvatar />
         </article>
       )
+    }
 
     case 'assistant':
       if (block.supersededReason !== undefined) {

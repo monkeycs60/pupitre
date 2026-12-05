@@ -3,12 +3,14 @@ import { track } from './analytics'
 import type { ThreadTools } from './Chat'
 import { branchOfWorktree } from './conversationBranch'
 import { ConversationInstruction } from './ConversationInstruction'
+import { formatShortDuration } from './formatActiveDuration'
 import { Icon } from './Icon'
 import { modelLabel } from './modelOptions'
 import { OpenInEditorButton } from './OpenInEditorButton'
 import { applicationsForConversation, PortChip } from './PortChip'
 import { ProviderMark } from './ProviderMark'
 import { RemoteControlButton, RemoteControlChip } from './RemoteControl'
+import { useNow } from './useNow'
 import { useRemoteControl } from './useRemoteControl'
 import { useRunningApplications } from './runningApplicationsStore'
 import { ticketTitleWithoutKey } from './Sidebar'
@@ -59,13 +61,24 @@ export function ConversationHeader({
   const ports = conversation ? applicationsForConversation(applications, conversation) : []
   const canArchive = conversation !== null && !conversation.archived && conversation.deleted_at === null && onArchive !== undefined
   const hasToolButtons = remote !== null || conversation !== null || canArchive
+  const liveSince = threadTools?.liveSince ?? null
+  const turns = Math.max(answeredCount, conversation?.answered_turn ?? 0)
 
   return (
     <header className="conversation-header">
       <div className="conversation-title-block">
         <h1 key={conversation?.id ?? 'new'}><RevealedWords text={conversation?.title ?? 'Nouvelle conversation'} /></h1>
-        <div className="conversation-meta">
+        <div className="conversation-meta" key={`meta-${conversation?.id ?? 'new'}`}>
           {pendingContext}
+          {conversation !== null && liveSince !== null ? <LiveChip since={liveSince} /> : null}
+          {conversation ? (
+            <span className={`conversation-meta-chip is-${conversation.provider}`}>
+              <ProviderMark provider={conversation.provider} className="conversation-meta-mark" />
+              {modelLabel(conversation.model)}
+              {conversation.effort ? ` · ${conversation.effort}` : ''}
+            </span>
+          ) : null}
+          {conversation !== null && liveSince === null ? <RestMeta updatedAt={conversation.updated_at} turns={turns} /> : null}
           {shownTicketKey && links ? (
             <span className="conversation-meta-ticket">
               <TicketLinkIcons links={links} ticketKey={shownTicketKey} />
@@ -92,12 +105,6 @@ export function ConversationHeader({
           {ports.map((application) => (
             <PortChip key={application.port} application={application} projectName={project.name} />
           ))}
-          {conversation ? (
-            <span className="conversation-meta-item">
-              <ProviderMark provider={conversation.provider} className="conversation-meta-mark" />
-              {modelLabel(conversation.model)}
-            </span>
-          ) : null}
           {remote !== null ? <RemoteControlChip remote={remote} /> : null}
           {conversation?.archived ? (
             <span className="conversation-meta-item conversation-archived-chip">
@@ -116,9 +123,7 @@ export function ConversationHeader({
           </button>
         ) : null}
         {hasToolButtons || threadTools !== null ? (
-          // Une seule capsule d'icônes de même taille : téléphone, éditeur,
-          // archive, puis le menu, séparé par un filet.
-          <div className="header-action-group" role="group" aria-label="Outils de la conversation">
+          <div className="header-action-group" role="toolbar" aria-label="Outils de la conversation">
             {remote !== null ? <RemoteControlButton remote={remote} /> : null}
             {conversation !== null ? <OpenInEditorButton conversationId={conversation.id} /> : null}
             {canArchive ? (
@@ -129,7 +134,7 @@ export function ConversationHeader({
                 title="Archiver la conversation"
                 onClick={onArchive}
               >
-                <Icon name="archive" size={16} />
+                <Icon name="archive" size={17} />
               </button>
             ) : null}
             {threadTools !== null ? (
@@ -148,13 +153,49 @@ export function ConversationHeader({
 /** Au changement de conversation, le titre sort du flou mot à mot (le h1 est
  *  remonté par sa clé) : le même effet que le texte qui s'écrit dans le fil. */
 function RevealedWords({ text }: { text: string }) {
+  let word = 0
   return (
     <>
-      {text.split(/(\s+)/u).map((part, index) => /^\s+$/u.test(part) || part === ''
-        ? part
-        : <span key={index} className="title-word" style={{ animationDelay: `${Math.min(index, 24) * 18}ms` }}>{part}</span>)}
+      {text.split(/(\s+)/u).map((part, index) => {
+        if (/^\s+$/u.test(part) || part === '') return part
+        const delay = Math.min(word, 16) * 40
+        word += 1
+        return <span key={index} className="title-word" style={{ animationDelay: `${delay}ms` }}>{part}</span>
+      })}
     </>
   )
+}
+
+function LiveChip({ since }: { since: string }) {
+  const now = useNow(1_000)
+  const startedAt = Date.parse(since)
+  return (
+    <span className="conversation-meta-live" role="status">
+      <span className="live-dot" aria-hidden="true" />
+      En cours{Number.isFinite(startedAt) ? ` · ${formatShortDuration(now - startedAt)}` : ''}
+    </span>
+  )
+}
+
+function sinceLabel(iso: string, now: number): string | null {
+  const at = Date.parse(iso)
+  if (!Number.isFinite(at)) return null
+  const minutes = Math.floor(Math.max(0, now - at) / 60_000)
+  if (minutes < 1) return 'à l’instant'
+  if (minutes < 60) return `il y a ${minutes} min`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `il y a ${hours} h`
+  const days = Math.floor(hours / 24)
+  return days < 60 ? `il y a ${days} j` : `il y a ${Math.floor(days / 30)} mois`
+}
+
+function RestMeta({ updatedAt, turns }: { updatedAt: string; turns: number }) {
+  const since = sinceLabel(updatedAt, useNow())
+  const parts = [since, turns > 0 ? `${turns} tour${turns > 1 ? 's' : ''}` : null].filter((part) => part !== null)
+  return parts.flatMap((part, index) => [
+    ...(index > 0 ? [<span key={`sep-${part}`} aria-hidden="true">·</span>] : []),
+    <span key={part}>{part}</span>,
+  ])
 }
 
 function ConversationMenu({ threadTools, onOpenAppearance }: { threadTools: ThreadTools; onOpenAppearance: () => void }) {
@@ -196,12 +237,12 @@ function ConversationMenu({ threadTools, onOpenAppearance }: { threadTools: Thre
           setOpen((current) => !current)
         }}
       >
-        <Icon name="more" />
+        <Icon name="more" size={17} />
       </button>
       {open ? (
         <div className="conversation-menu-list" role="menu">
           <button type="button" role="menuitem" onClick={() => { track('thread.search'); run(threadTools.openSearch) }}>
-            <Icon name="search" size={15} />
+            <Icon name="search" size={17} />
             <span>Rechercher dans le fil</span>
             <kbd>Ctrl F</kbd>
           </button>
@@ -211,12 +252,12 @@ function ConversationMenu({ threadTools, onOpenAppearance }: { threadTools: Thre
             disabled={threadTools.assetCount === 0}
             onClick={() => { track('thread.attachments'); run(threadTools.openAssets) }}
           >
-            <Icon name="attachment" size={15} />
+            <Icon name="attachment" size={17} />
             <span>Pièces jointes</span>
-            <kbd>{threadTools.assetCount}</kbd>
+            <span className="conversation-menu-count">{threadTools.assetCount}</span>
           </button>
           <button type="button" role="menuitem" onClick={() => run(onOpenAppearance)}>
-            <Icon name="text" size={15} />
+            <Icon name="text" size={17} />
             <span>Taille du texte</span>
             <kbd>Ctrl + / −</kbd>
           </button>

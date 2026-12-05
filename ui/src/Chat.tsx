@@ -55,6 +55,8 @@ export interface ThreadTools {
   assetCount: number
   openAssets: () => void
   openSearch: () => void
+  /** Début du tour en cours (ISO, vide si inconnu) ; null au repos. */
+  liveSince: string | null
 }
 
 interface ChatProps {
@@ -166,6 +168,15 @@ function lastStatusIsRunning(events: AppEvent[]): boolean {
   return false
 }
 
+function runningTurnStart(events: AppEvent[]): string {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]
+    if (event.type === 'turn-timing') return event.startedAt
+    if (event.type === 'status' && event.state !== 'running') return ''
+  }
+  return ''
+}
+
 /** Des réponses sont arrivées depuis le dernier résumé de session. */
 export function hasUnsummarizedWork(events: AppEvent[]): boolean {
   let lastSummary = -1
@@ -202,12 +213,7 @@ function SessionSummaryAction({ conversationId, unsummarized }: {
       disabled={isCreating}
       title="Résumer la session dans le fil"
     >
-      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <g stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M4 2.5h6.5L13 5v8.5H4v-11Z" />
-          <path d="M6 7h5M6 9.5h5" />
-        </g>
-      </svg>
+      <Icon name="file" size={15} />
       {isCreating ? 'Résumé en cours…' : 'Résumé de session'}
       </button>
     </span>
@@ -272,6 +278,7 @@ export function Chat({
   )
   const blocks = useGroupedEvents(conversation?.id ?? null, streamEvents)
   const isRunning = lastStatusIsRunning(events)
+  const liveSince = isRunning ? runningTurnStart(events) : null
   const inCall = useVoiceCall(callConversationId) === (conversation?.id ?? '')
   const unsummarized = useMemo(() => hasUnsummarizedWork(events), [events])
   const viewportRef = useRef<HTMLDivElement>(null)
@@ -461,9 +468,10 @@ export function Chat({
       assetCount: conversationAssets.length,
       openAssets: () => setAssetsOpen(true),
       openSearch: () => setSearchOpen(true),
+      liveSince,
     })
     return () => onThreadToolsChange?.(null)
-  }, [conversationAssets.length, onThreadToolsChange])
+  }, [conversationAssets.length, liveSince, onThreadToolsChange])
 
   /**
    * WebKitGTK n'ancre pas le défilement : quand un bloc au-dessus de l'écran
@@ -780,6 +788,7 @@ export function Chat({
                       conversationId={conversation?.id}
                       onSteer={providerCanSteer(conversation?.provider) ? handleSteer : undefined}
                       onAskAgain={conversation?.provider === 'claude' ? handleAskAgain : undefined}
+                      provider={conversation?.provider}
                     />
                     {conversation ? <ConversationWork projectId={project.id} conversationId={conversation.id} onSendReview={addReviewToComposer} turnRunning={isRunning} /> : null}
                   </ActionSendContext.Provider>

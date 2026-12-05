@@ -61,6 +61,8 @@ export interface SideQuestionBlock {
   question: string
   answer: string
   state?: 'pending' | 'failed'
+  /** Posée pendant un tour : la bulle le signale. */
+  duringTurn?: boolean
 }
 
 export interface ForkBlock {
@@ -422,7 +424,8 @@ export function groupEvents(
         })
         break
       }
-      case 'side-question':
+      case 'side-question': {
+        const duringTurn = event.duringTurn ?? turnOpen()
         placeAside({
           kind: 'side-question',
           id: `side-question-${event.questionId}`,
@@ -430,8 +433,10 @@ export function groupEvents(
           question: event.question,
           answer: event.answer,
           ...(event.state === undefined ? {} : { state: event.state }),
-        }, event.duringTurn ?? turnOpen())
+          ...(duringTurn && turnStart !== null ? { duringTurn: true } : {}),
+        }, duringTurn)
         break
+      }
       case 'fork-ref':
         placeAside({
           kind: 'fork',

@@ -13,6 +13,7 @@ import PupitreUi from './PupitreUi'
 import { OptionMark } from './OptionMark'
 import { ScoreGauge } from './ScoreGauge'
 import { PUPITRE_UI_LANGUAGE } from './pupitreUiSpec'
+import { Icon } from './Icon'
 
 /** GFM : tableaux, listes de tâches, barré, autolinks. */
 const REMARK_PLUGINS = [remarkGfm, remarkDetails]
@@ -39,6 +40,8 @@ const MARKDOWN_IMAGE_CONTEXT = createContext<{
 const TASK_CONTEXT = createContext<TaskContextValue | null>(null)
 /** Rang de l'élément dans sa liste, fourni par NumberedList. */
 const TASK_INDEX = createContext(1)
+/** Nombre d'éléments de la liste, fourni par NumberedList. */
+const TASK_COUNT = createContext(1)
 const SECTIONS = createContext<SectionRange[]>([])
 const STREAMING = createContext(false)
 /** Note sur 10 retirée de la fin d'une ligne d'action, par numéro de ligne source. */
@@ -342,6 +345,7 @@ function Star() {
 function MarkdownTaskItem({ node, children, props }: { node: any; children: any; props: any }) {
   const scope = useContext(MARKDOWN_SCOPE)
   const index = useContext(TASK_INDEX)
+  const single = useContext(TASK_COUNT) === 1
   const kind = sectionAt(useContext(SECTIONS), node?.position?.start?.line ?? 0)
   const label = nodeText(node).trim()
   const choiceGroup = taskChoices(label, kind)
@@ -408,7 +412,7 @@ function MarkdownTaskItem({ node, children, props }: { node: any; children: any;
     <TASK_CONTEXT.Provider value={{ checked, label, toggle }}>
       <li
         {...props}
-        className={`${props.className ?? ''} markdown-task-item${recommended ? ' is-recommended' : ''}${itemScore !== undefined ? ' has-score' : ''}${checked ? ' is-checked' : ''}`.trim()}
+        className={`${props.className ?? ''} markdown-task-item${single ? ' is-single' : ''}${recommended ? ' is-recommended' : ''}${itemScore !== undefined ? ' has-score' : ''}${checked ? ' is-checked' : ''}`.trim()}
         // Toute la ligne est cliquable ; la case garde son propre onChange, d'où
         // le filtre sur la cible pour ne pas basculer deux fois.
         onClick={(event: any) => {
@@ -417,7 +421,7 @@ function MarkdownTaskItem({ node, children, props }: { node: any; children: any;
         }}
       >
         {checkbox}
-        <span className="markdown-task-number" aria-hidden="true">{index}</span>
+        {single ? null : <span className="markdown-task-number" aria-hidden="true">{index}</span>}
         <span className="markdown-task-body">{body}</span>
         {itemScore !== undefined ? <ScoreGauge value={itemScore} emphasis={recommended} /> : null}
         {kind === 'follow-up' && stash ? <StashButton state={stash.states[stashKey({ scope, index, kind })]} label={label} onStash={() => stash.stash({ scope, index, label, kind })} /> : null}
@@ -453,12 +457,17 @@ function StashButton({ state, label, onStash }: { state: StashState | undefined;
  */
 function NumberedList({ ordered, children, props }: { ordered: boolean; children: any; props: any }) {
   let position = 0
+  const count = Children.toArray(children).filter(isValidElement).length
   const items = Children.map(children, (child) => {
     if (!isValidElement(child)) return child
     position += 1
     return <TASK_INDEX.Provider value={position}>{child}</TASK_INDEX.Provider>
   })
-  return ordered ? <ol {...props}>{items}</ol> : <ul {...props}>{items}</ul>
+  return (
+    <TASK_COUNT.Provider value={count}>
+      {ordered ? <ol {...props}>{items}</ol> : <ul {...props}>{items}</ul>}
+    </TASK_COUNT.Provider>
+  )
 }
 
 function MarkdownTaskInput({ node: _node, ...props }: any) {
@@ -620,14 +629,21 @@ function countItems(node: any): number {
   ), 0)
 }
 
+function columnCount(kind: SectionKind, count: number): string {
+  const s = count > 1 ? 's' : ''
+  if (kind === 'do-this') return `${count} action${s} pour finir`
+  if (kind === 'follow-up') return `${count} piste${s}`
+  return `${count} réponse${s}`
+}
+
 function ActionColumnHead({ kind, count }: { kind: SectionKind; count: number }) {
   return (
     <header className={`action-column-head is-${kind}`}>
-      {kind === 'do-this'
-        ? <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
-        : <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>}
-      <span>{COLUMN_LABELS[kind]}</span>
-      {count > 0 ? <b>{count}</b> : null}
+      <span className="action-column-mark" aria-hidden="true">
+        <Icon name={kind === 'do-this' ? 'exclamation' : 'arrow-right'} size={15} />
+      </span>
+      <span className="action-column-title">{COLUMN_LABELS[kind]}</span>
+      {count > 0 ? <span className="action-column-count">{columnCount(kind, count)}</span> : null}
     </header>
   )
 }
@@ -652,11 +668,11 @@ function ActionPanel({ node, children }: { node: any; children: any }) {
     ideas ? `${ideas} piste${ideas > 1 ? 's' : ''}` : null,
   ].filter(Boolean).join(' · ')
   return (
-    <div className={`action-panel${kinds.size > 1 ? ' is-split' : ''}`}>
+    <div className={`action-panel${kinds.size > 1 ? ' is-split' : ''}${kinds.has('do-this') ? ' has-do-this' : ''}`}>
       <div className="action-panel-columns">{children}</div>
       {onToggle ? (
         <footer className="action-panel-foot">
-          <span>{summary ? `${summary} dans le message` : 'Coche ou choisis : le message se compose tout seul'}</span>
+          <span>{summary ? `${summary} dans le message` : 'Coche ou choisis : le message se compose tout seul.'}</span>
           {summary && send ? <button type="button" className="action-panel-send" onClick={send}>Envoyer la sélection</button> : null}
         </footer>
       ) : null}

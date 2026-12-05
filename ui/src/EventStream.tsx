@@ -4,7 +4,7 @@ import { ToolActivityGroup } from './ToolActivityGroup'
 import { DebriefCard } from './DebriefCard'
 import { SessionSummaryCard } from './SessionSummaryCard'
 import type { DebriefBlock, StreamBlock } from './groupEvents'
-import type { SubtaskStatus } from './types'
+import type { Provider, SubtaskStatus } from './types'
 import { TestInventoryCard } from './TestInventoryCard'
 import { CodeExcerptCard } from './CodeExcerptCard'
 import { ForkCard } from './ForkCard'
@@ -29,6 +29,7 @@ interface EventStreamProps {
   /** Présent quand l'agent accepte une consigne en cours de tour. */
   onSteer?: () => void
   onAskAgain?: () => void
+  provider?: Provider
 }
 
 /**
@@ -48,6 +49,7 @@ function EventStreamImpl({
   conversationId,
   onSteer,
   onAskAgain,
+  provider,
 }: EventStreamProps) {
   const rendered: ReactNode[] = []
   const blocks = foldTurns(streamBlocks)
@@ -67,7 +69,17 @@ function EventStreamImpl({
     const block = blocks[index]
     if (block.kind === 'turn-work') {
       turnFolded = true
-      rendered.push(<TurnWorkGroup key={block.id} work={block} onImageOpen={onImageOpen} onImageLoad={onImageLoad} onSteer={onSteer} />)
+      rendered.push(
+        <TurnWorkGroup
+          key={block.id}
+          work={block}
+          onImageOpen={onImageOpen}
+          onImageLoad={onImageLoad}
+          onSteer={onSteer}
+          conversationId={conversationId}
+          provider={provider}
+        />,
+      )
       index += 1
       continue
     }

@@ -160,7 +160,7 @@ test('le tour en cours tient sur une ligne qui devient, sur place, le résumé d
   expect(line?.textContent).toContain('9 s · 2 lectures')
   expect(line?.textContent).toContain('1 en échec')
   expect(container.querySelector('.done-indicator')).toBeNull()
-  expect(container.querySelector('.pupitre-avatar.is-fresh')).not.toBeNull()
+  expect(container.querySelector('.turn-done-mark.is-fresh')).not.toBeNull()
   cleanup()
 })
 
@@ -172,8 +172,8 @@ test('le dernier message intermédiaire sert de narration à la ligne vivante', 
     user, note, edit, { kind: 'turn-footer', id: 'f', status: { type: 'status', state: 'running' } },
   ]} />)
 
-  expect(container.querySelector('.turn-live-narration')?.textContent).toBe('« Le slug a changé, je corrige. »')
-  expect(container.querySelector('.turn-live-act')?.textContent).toBe('Modificationsrc/Help.tsx')
+  expect(container.querySelector('.turn-live-narration')?.textContent).toBe('Le slug a changé, je corrige.')
+  expect(container.querySelector('.turn-step.is-running .turn-step-line')?.textContent).toBe('Modificationsrc/Help.tsx')
   expect(container.querySelectorAll('.message-row')).toHaveLength(1)
   cleanup()
 })
@@ -319,7 +319,7 @@ test('un rapport Markdown se lit dans le fil comme une réponse, sans cadre de d
   cleanup()
 })
 
-test('les fichiers modifiés rejoignent la ligne du tour, avec l’avatar de Pupitre, et quittent le pied', () => {
+test('les fichiers modifiés rejoignent la ligne du tour, avec sa coche, et quittent le pied', () => {
   const user = { kind: 'user' as const, id: 'u', text: 'corrige', images: [], attachments: [] }
   const edit = { kind: 'tool' as const, id: 'e', toolId: 'e', toolName: 'Edit', input: { file_path: '/repo/src/Help.tsx', old_string: 'a', new_string: 'b\nc' }, output: 'ok', images: [] }
   const answer = { kind: 'assistant' as const, id: 'r', text: 'Corrigé.', streaming: false }
@@ -331,8 +331,8 @@ test('les fichiers modifiés rejoignent la ligne du tour, avec l’avatar de Pup
   const { container } = render(<EventStream {...callbacks} blocks={[user, edit, answer, footer]} />)
 
   const line = container.querySelector('.turn-work')
-  expect(line?.querySelector('.pupitre-avatar')).not.toBeNull()
-  expect(line?.querySelector('.pupitre-avatar.is-fresh')).toBeNull()
+  expect(line?.querySelector('.turn-done-mark')).not.toBeNull()
+  expect(line?.querySelector('.turn-done-mark.is-fresh')).toBeNull()
   expect(line?.querySelector('.turn-work-files')?.textContent).toBe('2 fichiers+7−1')
   expect(line?.querySelector('.turn-work-files')?.getAttribute('title')).toBe('Help.tsx +2 −1\nchat.css +5 −0')
   expect(line?.textContent).not.toContain('modification')

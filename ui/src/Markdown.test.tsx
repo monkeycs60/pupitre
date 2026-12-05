@@ -296,7 +296,7 @@ describe('panneau de fin de réponse', () => {
     render(<Markdown scope="message-panel">{source}</Markdown>)
     const panel = document.querySelector('.action-panel')!
     expect(panel.classList.contains('is-split')).toBe(true)
-    expect([...panel.querySelectorAll('.action-column-head')].map((head) => head.textContent)).toEqual(['À toi2', 'L’agent peut enchaîner2'.replace('’', "'")])
+    expect([...panel.querySelectorAll('.action-column-head')].map((head) => head.textContent)).toEqual(['À toi2 actions pour finir', 'L’agent peut enchaîner2 pistes'.replace('’', "'")])
     expect(panel.querySelectorAll('.action-column.is-do-this .markdown-task-item')).toHaveLength(2)
     expect(panel.querySelectorAll('.action-column.is-follow-up .markdown-task-item')).toHaveLength(2)
     expect(document.querySelector('p')?.textContent).toBe('Fait.')
