@@ -1164,8 +1164,8 @@ function App() {
   }
 
   const destinations: TitlebarDestination[] = [
-    { icon: 'chart', label: 'Rapport', view: 'activity-report', onClick: handleActivityReportSelect },
-    { icon: 'settings', label: 'Réglages', view: 'settings', onClick: handleSettingsSelect },
+    { icon: 'stats', label: 'Rapport', view: 'activity-report', onClick: handleActivityReportSelect },
+    { icon: 'sliders', label: 'Réglages', view: 'settings', onClick: handleSettingsSelect },
   ]
 
   const pendingContextBadge = selectedConversation !== null ? null
@@ -1226,6 +1226,10 @@ function App() {
           onOpenRunning={(item) => void handleRoutineConversationSelect(item.projectId, item.conversationId)}
           onOpenUnread={(item) => void handleAttentionOpen(item)}
           onOpenViewed={handleRecentOpen}
+          onRead={async (item) => {
+            await attention.read(item)
+            setRailReadVersion((current) => current + 1)
+          }}
           onReadAll={async () => {
             await attention.readAll()
             setRailReadVersion((current) => current + 1)
