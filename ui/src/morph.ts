@@ -6,6 +6,7 @@ export function morphFromTrigger(
   trigger: HTMLElement,
   direction: 'in' | 'out',
   originX = 1,
+  cascadeContent = true,
 ): Animation | null {
   if (typeof panel.animate !== 'function' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return null
   const from = trigger.getBoundingClientRect()
@@ -22,14 +23,14 @@ export function morphFromTrigger(
   const panelFrame = { transform: 'translate(0px, 0px)', clipPath: `inset(-60px -60px -60px -60px round ${radius})`, opacity: 1 }
   // Le contenu arrive en cascade derrière la forme qui se déplie : chaque
   // bloc descend d'un cran et apparaît un peu après le précédent.
-  const content = [...panel.children].map((child, index) => child.animate(
+  const content = cascadeContent ? [...panel.children].map((child, index) => child.animate(
     direction === 'in'
       ? [{ opacity: 0, transform: 'translateY(-6px)' }, { opacity: 1, transform: 'none' }]
       : [{ opacity: 1 }, { opacity: 0 }],
     direction === 'in'
       ? { duration: 260, delay: 110 + Math.min(index, 6) * 40, easing: MORPH_IN.easing, fill: 'backwards' }
       : { duration: 120, fill: 'forwards' },
-  ))
+  )) : []
   const frame = direction === 'in'
     ? panel.animate([triggerFrame, panelFrame], MORPH_IN)
     : panel.animate([panelFrame, triggerFrame], { ...MORPH_OUT, fill: 'forwards' })

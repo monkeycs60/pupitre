@@ -36,13 +36,15 @@ const running: FleetItem = {
   title: 'Conversation 1', provider: 'claude', model: 'opus', startedAt: minutesAgo(1), lastEvent: 'Lecture',
 }
 
-function Harness({ items = [], unread = [], recent, switchIndex = null, onOpenViewed = () => {}, onRecentRefresh = () => {} }: {
+function Harness({ items = [], unread = [], recent, switchIndex = null, onOpenViewed = () => {}, onRecentRefresh = () => {}, onOpenUnread = () => {}, onRead }: {
   items?: FleetItem[]
   unread?: UnreadConversation[]
   recent: ViewedConversation[] | null
   switchIndex?: number | null
   onOpenViewed?: (item: ViewedConversation) => void
   onRecentRefresh?: () => void
+  onOpenUnread?: (item: UnreadConversation) => void
+  onRead?: (item: UnreadConversation) => Promise<void>
 }) {
   const [open, setOpen] = useState(false)
   const [requestedTab, setRequestedTab] = useState<BoardTab | null>(null)
@@ -59,14 +61,16 @@ function Harness({ items = [], unread = [], recent, switchIndex = null, onOpenVi
     onOpenChange: (next: boolean) => { setOpen(next); if (!next) setRequestedTab(null) },
     onRecentRefresh,
     onOpenRunning: () => {},
-    onOpenUnread: () => {},
+    onOpenUnread,
     onOpenViewed,
+    onRead,
     onReadAll: async () => {},
   }))
 }
 
 const recentRows = () => within(screen.getByRole('region', { name: 'Lues récemment' })).queryAllByRole('button')
 const rowTitles = () => recentRows().map((row) => row.querySelector('strong')?.textContent)
+const pill = () => document.querySelector<HTMLButtonElement>('.fleet-island')!
 
 test("sans activité, l'île reste visible et s'ouvre directement sur les lues récemment", () => {
   const opened: string[] = []
@@ -77,7 +81,7 @@ test("sans activité, l'île reste visible et s'ouvre directement sur les lues r
     onRecentRefresh: () => { refreshes += 1 },
   }))
 
-  fireEvent.click(screen.getByRole('button', { name: /Lues récemment/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Activité : lues récemment' }))
 
   expect(screen.getByRole('tab', { name: /Lues récemment/ }).getAttribute('aria-selected')).toBe('true')
   expect(rowTitles()).toEqual(['Conversation 1', 'Conversation 2', 'Conversation 3'])
@@ -92,7 +96,7 @@ test("avec de l'activité, l'île s'ouvre sur l'activité et l'onglet des lues s
   const unread: UnreadConversation = { ...viewed(2), answered_turn: 2, last_read_turn: 1 }
   render(createElement(Harness, { items: [running], unread: [unread], recent: [viewed(1), viewed(2), viewed(3)] }))
 
-  fireEvent.click(screen.getByRole('button', { name: /pupitre/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Activité : 1 en cours, 1 à lire' }))
   expect(screen.getByRole('tab', { name: /Activité/ }).getAttribute('aria-selected')).toBe('true')
   expect(screen.getByText('En cours')).toBeTruthy()
 
@@ -130,4 +134,80 @@ test("pendant Ctrl Tab, l'île affiche les lues récemment avec la cible surlign
 
   rerender(createElement(Harness, { items: [running], recent: [viewed(1), viewed(2), viewed(3)], switchIndex: null }))
   expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test("la pilule d'un agent au travail suit la maquette : point vivant, projet, titre, durée, badge à lire, comète", () => {
+  const unread: UnreadConversation = { ...viewed(2), answered_turn: 2, last_read_turn: 1 }
+  render(createElement(Harness, { items: [running], unread: [unread], recent: [] }))
+
+  expect([...pill().children].map((child) => child.getAttribute('class'))).toEqual([
+    'live-dot', 'fleet-island-project', 'fleet-island-title', 'fleet-island-time', 'fleet-island-badge',
+  ])
+  expect(pill().querySelector('.fleet-island-project')?.textContent).toBe('pupitre')
+  expect(pill().querySelector('.fleet-island-title')?.textContent).toBe('Conversation 1')
+  expect(pill().querySelector('.fleet-island-badge')?.textContent).toBe('1 à lire')
+  expect(pill().parentElement?.className).toBe('fleet-island-shell comet is-ink')
+})
+
+test("sans agent au travail, la pilule montre la dernière réponse à lire, sans comète", () => {
+  const older: UnreadConversation = { ...viewed(3, { title: 'Ancienne' }), answered_turn: 2, last_read_turn: 1, updated_at: minutesAgo(30) }
+  const latest: UnreadConversation = { ...viewed(4, { title: 'Récente' }), answered_turn: 2, last_read_turn: 1, updated_at: minutesAgo(2) }
+  render(createElement(Harness, { unread: [older, latest], recent: [] }))
+
+  expect(pill().getAttribute('aria-label')).toBe('Activité : 2 à lire')
+  expect(pill().querySelector('.live-dot')).toBeNull()
+  expect(pill().querySelector('.fleet-island-title')?.textContent).toBe('Récente')
+  expect(pill().querySelector('.fleet-island-badge')?.textContent).toBe('2 à lire')
+  expect(pill().parentElement?.className).toBe('fleet-island-shell')
+})
+
+test("l'île dépliée reprend la pilule en tête et la referme, avec onglets, raccourcis et cartes", () => {
+  const unread: UnreadConversation = { ...viewed(2), answered_turn: 2, last_read_turn: 1 }
+  render(createElement(Harness, { items: [running], unread: [unread], recent: [] }))
+
+  fireEvent.click(pill())
+  const board = screen.getByRole('dialog', { name: 'Activité' })
+  const head = within(board).getByRole('button', { name: 'Activité : 1 en cours, 1 à lire' })
+  expect(head.getAttribute('aria-expanded')).toBe('true')
+  expect(head.querySelector('.activity-board-chevron')).not.toBeNull()
+  expect(within(board).getByRole('tab', { name: 'Activité 2' }).getAttribute('aria-selected')).toBe('true')
+  expect(board.querySelector('.activity-board-shortcut')?.textContent).toBe('Ctrl Maj L')
+  expect([...board.querySelectorAll('.activity-board-label')].map((label) => label.textContent)).toEqual(['En cours', 'Terminé, à lire'])
+  expect(board.querySelector('.activity-card-shell')?.className).toContain('comet is-ink no-glow')
+  expect(board.querySelector('.activity-board-foot')?.textContent).toBe('Ctrl Tab conversation précédenteCtrl maintenu pour parcourir')
+  const steps = [...board.querySelectorAll<HTMLElement>('.activity-board-cascade')].map((element) => element.style.getPropertyValue('--cascade-step'))
+  expect(steps).toEqual(['0', '1', '2', '3', '4', '5'])
+
+  fireEvent.click(head)
+  expect(pill().getAttribute('aria-expanded')).toBe('false')
+})
+
+test("une carte à lire s'ouvre par « Lire » et se marque lue sans l'ouvrir", async () => {
+  const unread: UnreadConversation = { ...viewed(2), answered_turn: 2, last_read_turn: 1 }
+  const opened: string[] = []
+  const read: string[] = []
+  render(createElement(Harness, {
+    unread: [unread],
+    recent: [],
+    onOpenUnread: (item) => opened.push(item.id),
+    onRead: async (item) => { read.push(item.id) },
+  }))
+
+  fireEvent.click(pill())
+  fireEvent.click(screen.getByRole('button', { name: 'Marquer lu' }))
+  await waitFor(() => expect(read).toEqual(['c2']))
+  expect(opened).toEqual([])
+  expect(screen.getByRole('dialog', { name: 'Activité' })).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Lire' }))
+  expect(opened).toEqual(['c2'])
+})
+
+test("sans gestionnaire de lecture, la carte à lire ne propose que « Lire »", () => {
+  const unread: UnreadConversation = { ...viewed(2), answered_turn: 2, last_read_turn: 1 }
+  render(createElement(Harness, { unread: [unread], recent: [] }))
+
+  fireEvent.click(pill())
+  expect(screen.getByRole('button', { name: 'Lire' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Marquer lu' })).toBeNull()
 })

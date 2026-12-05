@@ -225,6 +225,11 @@
   --r-2xl: 20px;
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25), 0 8px 24px -12px rgba(0, 0, 0, 0.6);
   --shadow-accent: 0 6px 16px -6px rgba(139, 124, 255, 0.55);
+  /* Bulle Jarvis de la barre du haut. */
+  --orb-hi: #5a50b4;
+  --orb-mid: #3a3474;
+  --orb-lo: #2a2552;
+  --orb-ring: rgba(156, 143, 255, 0.4);
   --spring: linear(0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%, 1.003 76.9%, 1.004 83.8%, 1);
 }
 
@@ -438,6 +443,10 @@ pre {
   --gauge-track: #e2dff0;
   --shadow-card: 0 1px 2px rgba(24, 23, 28, 0.06), 0 8px 24px -12px rgba(24, 23, 28, 0.18);
   --shadow-accent: 0 6px 16px -6px rgba(91, 71, 245, 0.6);
+  --orb-hi: #ffffff;
+  --orb-mid: #ece9ff;
+  --orb-lo: #c9c2ff;
+  --orb-ring: #d6d0ff;
 
   --code-keyword: #5a3ccf;
   --code-builtin: #0b7482;

@@ -78,7 +78,7 @@ export function Titlebar({
           aria-expanded={navigationOpen}
           onClick={onNavigationToggle}
         >
-          <Icon name={navigationOpen ? 'close' : 'menu'} />
+          <Icon name={navigationOpen ? 'close' : 'menu'} size={18} />
           {navigationBadge > 0 && !navigationOpen ? <span className="mobile-navigation-badge" aria-hidden="true">
             {navigationBadge > 9 ? '9+' : navigationBadge}
           </span> : null}
@@ -98,7 +98,7 @@ export function Titlebar({
       <div className="titlebar-right">
         {controlUrl ? <a className="titlebar-icon-button" href={controlUrl}
           target="_blank" rel="noopener noreferrer" title="Mises à jour et secours"
-          aria-label="Mises à jour et secours"><Icon name="server" /></a> : null}
+          aria-label="Mises à jour et secours"><Icon name="server" size={18} /></a> : null}
         {destinations.length > 0 ? (
           <nav className="titlebar-nav" aria-label="Navigation">
             {destinations.map((destination) => {
@@ -113,7 +113,7 @@ export function Titlebar({
                   aria-label={destination.label}
                   aria-current={active ? 'page' : undefined}
                 >
-                  <Icon name={destination.icon} />
+                  <Icon name={destination.icon} size={18} />
                 </button>
               )
             })}
@@ -122,6 +122,7 @@ export function Titlebar({
         {showInstance ? <InstanceBadge health={instance} onRestart={onRestart} /> : null}
         {IS_TAURI ? (
           <div className="titlebar-controls">
+            <span className="titlebar-separator" aria-hidden="true" />
             <button
               type="button"
               className="titlebar-button"
@@ -174,7 +175,7 @@ function MaximizeButton() {
       aria-label={isMaximized ? 'Restaurer la fenêtre' : 'Agrandir la fenêtre'}
       onClick={() => void getCurrentWindow().toggleMaximize()}
     >
-      <Icon name={isMaximized ? 'restore' : 'maximize'} size={14} />
+      <Icon name={isMaximized ? 'restore' : 'maximize'} size={13} />
     </button>
   )
 }

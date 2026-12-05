@@ -8,32 +8,24 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  height: 28px;
-  padding: 0 5px;
-  color: var(--accent-bright);
+  min-width: 36px;
+  height: 36px;
+  padding: 0 9px;
+  color: var(--accent-hover);
   font: inherit;
   font-size: var(--text-xs);
   font-weight: 600;
-  background: radial-gradient(
-    circle at 32% 28%,
-    color-mix(in srgb, var(--accent-bright) 42%, var(--bg-titlebar)) 0,
-    color-mix(in srgb, var(--accent) 22%, var(--bg-titlebar)) 72%
-  );
-  border: 1px solid var(--accent-border);
+  background: radial-gradient(circle at 32% 28%, var(--orb-hi) 0, var(--orb-mid) 45%, var(--orb-lo) 100%);
+  border: 0;
   border-radius: var(--r-full);
+  box-shadow: 0 0 0 1px var(--orb-ring), 0 8px 18px -10px color-mix(in srgb, var(--accent) 80%, transparent);
   cursor: pointer;
   animation: jarvis-breathe 3.6s ease-in-out infinite;
-  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), transform var(--dur) var(--ease-out);
+  transition: color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), transform var(--dur) var(--ease-out);
 }
 
 .jarvis-bubble:hover {
-  background: radial-gradient(
-    circle at 32% 28%,
-    color-mix(in srgb, var(--accent-bright) 55%, var(--bg-titlebar)) 0,
-    color-mix(in srgb, var(--accent) 32%, var(--bg-titlebar)) 72%
-  );
-  transform: scale(1.06);
+  color: var(--accent-bright);
 }
 
 .jarvis-bubble:active {
@@ -43,7 +35,7 @@
 .jarvis-bubble.is-open {
   color: var(--on-accent);
   background: var(--accent);
-  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 8px 18px -10px color-mix(in srgb, var(--accent) 80%, transparent);
   animation: none;
 }
 
@@ -52,13 +44,26 @@
 }
 
 @keyframes jarvis-breathe {
-  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent); }
-  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent); }
+  0%, 100% {
+    box-shadow:
+      0 0 0 1px var(--orb-ring),
+      0 0 0 0 color-mix(in srgb, var(--live) 0%, transparent),
+      0 8px 18px -10px color-mix(in srgb, var(--accent) 80%, transparent);
+  }
+  50% {
+    box-shadow:
+      0 0 0 1px var(--orb-ring),
+      0 0 0 6px color-mix(in srgb, var(--live) 14%, transparent),
+      0 8px 18px -10px color-mix(in srgb, var(--accent) 80%, transparent);
+  }
 }
 
 .jarvis-bubble .jarvis-spark {
   flex: none;
+  width: 18px;
+  height: 18px;
   color: inherit;
+  stroke-width: 2.2;
 }
 
 .jarvis-bubble.is-running::before {
