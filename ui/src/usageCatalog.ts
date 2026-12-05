@@ -23,6 +23,7 @@ const CATALOG = [
   { feature: 'project.tab.tickets', event: 'project.tab', match: { prop: 'tab', value: 'tickets' }, label: 'Onglet Tickets', area: 'Projet' },
   { feature: 'project.tab.tasks', event: 'project.tab', match: { prop: 'tab', value: 'tasks' }, label: 'Onglet Tâches', area: 'Projet' },
   { feature: 'project.tab.sentry', event: 'project.tab', match: { prop: 'tab', value: 'sentry' }, label: 'Onglet Sentry', area: 'Projet' },
+  { feature: 'maison.interview', event: 'maison.interview', label: 'Interview d’accueil de la Maison', area: 'Projet' },
   { feature: 'conversation.open', event: 'conversation.open', label: 'Ouvrir une conversation', area: 'Liste' },
   { feature: 'conversation.new', event: 'conversation.new', label: 'Nouvelle conversation', area: 'Liste' },
   { feature: 'conversation.pin', event: 'conversation.pin', label: 'Épingler une conversation', area: 'Liste' },
