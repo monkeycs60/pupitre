@@ -1,7 +1,7 @@
 import { afterEach, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { createElement, useState } from 'react'
-import type { Project, QuotaSnapshot } from './types'
+import type { Conversation, Project, QuotaSnapshot } from './types'
 
 if (typeof document === 'undefined') GlobalRegistrator.register()
 
@@ -71,8 +71,8 @@ test('ne superpose pas le faux placeholder avec celui du tour orientable', () =>
 test('affiche le faux placeholder quand aucun tour ne court', () => {
   renderComposer(false)
 
-  expect(document.querySelector('.composer-placeholder')?.textContent).toContain('Écris ton message, ou')
-  expect(document.querySelector('.composer-placeholder')?.textContent).toContain('@ pour un outil')
+  expect(document.querySelector('.composer-placeholder')?.textContent).toBe('Réponds, ou lance la suite…')
+  expect(document.querySelector('.composer-hints')?.textContent).toBe('/ action$ skill@ outil')
   expect(screen.getByRole('textbox').getAttribute('placeholder')).toBe('')
 })
 
@@ -349,7 +349,8 @@ test('/ propose btw et fork dans une conversation Claude seulement et l’insèr
   const area = screen.getByLabelText('Message') as HTMLTextAreaElement
   for (const command of ['/btw', '/fork']) {
     fireEvent.change(area, { target: { value: command, selectionStart: command.length, selectionEnd: command.length } })
-    expect((await screen.findByRole('option')).textContent).toContain(command)
+    const option = await screen.findByRole('option')
+    expect(option.querySelector('.token')?.textContent).toBe(command.slice(1))
     fireEvent.keyDown(area, { key: 'Enter' })
     expect(area.value).toBe(`${command} `)
   }
@@ -362,4 +363,52 @@ test('/ propose btw et fork dans une conversation Claude seulement et l’insèr
     fireEvent.change(codexArea, { target: { value: command, selectionStart: command.length, selectionEnd: command.length } })
     expect(screen.queryByRole('option')).toBeNull()
   }
+})
+
+test('le bouton d’envoi écrit la directive en tête du message et la nomme', () => {
+  render(createElement(Composer, { ...composerProps(false, '/btw quel port ?'), provider: 'claude' }))
+  expect(screen.getByRole('button', { name: 'Demander à part avec /btw' }).textContent).toBe('/btw')
+  expect(document.querySelector('.composer-hints')).toBeNull()
+  cleanup()
+
+  render(createElement(Composer, { ...composerProps(false, 'Relis le diff'), provider: 'claude' }))
+  expect(screen.getByRole('button', { name: 'Envoyer' }).textContent).toBe('')
+})
+
+test('Tab choisit l’option active de la palette', async () => {
+  const { fireEvent } = await import('@testing-library/react')
+  function Harness() {
+    const [message, setMessage] = useState('')
+    return createElement(Composer, { ...composerProps(false), provider: 'claude', message, onMessageChange: setMessage })
+  }
+  render(createElement(Harness))
+  const area = screen.getByLabelText('Message') as HTMLTextAreaElement
+  fireEvent.change(area, { target: { value: '/bt', selectionStart: 3, selectionEnd: 3 } })
+  await screen.findByRole('option')
+  fireEvent.keyDown(area, { key: 'Tab' })
+  expect(area.value).toBe('/btw ')
+})
+
+test('« Passer la main » et la puce du modèle lancent leurs actions', async () => {
+  const { fireEvent } = await import('@testing-library/react')
+  const actions: string[] = []
+  render(createElement(Composer, { ...composerProps(false), onAction: (action) => { actions.push(action) } }))
+  fireEvent.click(screen.getByRole('button', { name: 'Passer la main' }))
+  fireEvent.click(screen.getByTitle('Changer de provider, de modèle ou d’effort'))
+  expect(actions).toEqual(['handoff', 'switch-model'])
+})
+
+test('le bandeau de contexte se pose en haut de la carte, la jauge dans la barre d’outils', async () => {
+  const { ContextGauge } = await import('./ContextGauge')
+  const contextGauge = createElement(ContextGauge, {
+    conversation: { id: 'conversation-1', title: 'Long fil', provider: 'claude', model: 'opus-5.5' } as Conversation,
+    events: [{ type: 'usage', inputTokens: 1, outputTokens: 1, contextTokens: 330_000, contextWindowTokens: 1_000_000 }],
+    onContinueElsewhere: () => {},
+  })
+  render(createElement(Composer, { ...composerProps(false), provider: 'claude', contextGauge }))
+  const band = await screen.findByRole('status')
+  expect(band.parentElement?.className).toBe('composer-band-slot')
+  expect(band.textContent).toContain('Contexte à 33 %')
+  expect(document.querySelectorAll('.context-band')).toHaveLength(1)
+  expect(document.querySelector('.composer-send-group .context-gauge-chip')?.textContent).toBe('33 % · 1M')
 })

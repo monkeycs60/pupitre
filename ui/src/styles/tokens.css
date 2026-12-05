@@ -221,6 +221,8 @@
   --todo-border: rgba(255, 138, 61, 0.26);
   --todo-text: #ffb27d;
   --gauge-track: rgba(255, 255, 255, 0.12);
+  --send-idle-bg: rgba(139, 124, 255, 0.22);
+  --send-idle-fg: rgba(255, 255, 255, 0.55);
   --r-xl: 14px;
   --r-2xl: 20px;
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25), 0 8px 24px -12px rgba(0, 0, 0, 0.6);
@@ -441,6 +443,8 @@ pre {
   --todo-border: #fbdcc4;
   --todo-text: #8a3a0c;
   --gauge-track: #e2dff0;
+  --send-idle-bg: #dad6f5;
+  --send-idle-fg: #ffffff;
   --shadow-card: 0 1px 2px rgba(24, 23, 28, 0.06), 0 8px 24px -12px rgba(24, 23, 28, 0.18);
   --shadow-accent: 0 6px 16px -6px rgba(91, 71, 245, 0.6);
   --orb-hi: #ffffff;

@@ -10,7 +10,7 @@ const { ContextGauge } = await import('./ContextGauge')
 const { formatContextWindow } = await import('./contextEstimate')
 const { continueElsewhereDraft, conversationReferenceText } = await import('./conversationDraft')
 
-test('affiche le compteur, puis propose au survol les deux façons de passer la main', async () => {
+test('affiche le compteur, puis propose au clic les deux façons de passer la main', async () => {
   let opened = 0
   render(createElement(ContextGauge, {
     conversation: { id: 'conv-1', title: 'Jauge de contexte', provider: 'codex', model: 'gpt-5.6-sol' } as Conversation,
@@ -18,12 +18,39 @@ test('affiche le compteur, puis propose au survol les deux façons de passer la 
     onContinueElsewhere: () => { opened += 1 },
   }))
 
-  expect(screen.getByRole('progressbar', { name: 'Contexte 10 %, fenêtre 400k' })).toBeTruthy()
-  expect(document.body.textContent).toContain('10 %· 400k')
-  expect(screen.getAllByRole('button')).toHaveLength(2)
-  expect(screen.queryByRole('button', { name: /handoff/ })).toBeNull()
+  const chip = screen.getByRole('button', { name: 'Contexte 10 %, fenêtre 400k : options' })
+  expect(chip.textContent).toBe('10 % · 400k')
+  expect(screen.getAllByRole('button')).toHaveLength(1)
+  expect(screen.queryByRole('dialog')).toBeNull()
+
+  fireEvent.click(chip)
+  expect(chip.getAttribute('aria-expanded')).toBe('true')
+  const menu = screen.getByRole('dialog', { name: 'Contexte de la conversation' })
+  expect(menu.textContent).toContain('40 k / 400k')
+  expect(menu.textContent).toContain('seuil 70 %')
+  expect(screen.getByRole('progressbar', { name: 'Contexte 10 %, fenêtre 400k' }).getAttribute('aria-valuenow')).toBe('10')
+  expect(screen.getAllByRole('button')).toHaveLength(3)
+
   fireEvent.click(screen.getByRole('button', { name: /Continuer ailleurs/ }))
   expect(opened).toBe(1)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  cleanup()
+})
+
+test('le menu de la jauge se ferme sur Échap et au clic dehors', () => {
+  render(createElement(ContextGauge, {
+    conversation: { id: 'conv-5', title: 'Jauge', provider: 'claude', model: 'opus-5.5' } as Conversation,
+    events: [{ type: 'usage', inputTokens: 1, outputTokens: 1, contextTokens: 60_000, contextWindowTokens: 1_000_000 }],
+    onContinueElsewhere: () => {},
+  }))
+  const chip = screen.getByRole('button', { name: /^Contexte 6 %/ })
+  fireEvent.click(chip)
+  fireEvent.keyDown(document, { key: 'Escape' })
+  expect(screen.queryByRole('dialog')).toBeNull()
+
+  fireEvent.click(chip)
+  fireEvent.pointerDown(document.body)
+  expect(screen.queryByRole('dialog')).toBeNull()
   cleanup()
 })
 
@@ -39,7 +66,7 @@ test('avertit au-delà de 30 % sur Claude, et retient la fermeture pour la conve
   expect(warning.textContent).toContain('Contexte à 32 %')
   expect(document.querySelector('.context-gauge.has-warning')).toBeTruthy()
 
-  fireEvent.click(screen.getByRole('button', { name: 'Masquer l’avertissement' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Masquer l’alerte de contexte' }))
   expect(screen.queryByRole('status')).toBeNull()
   expect(document.querySelector('.context-gauge.has-warning')).toBeNull()
   view.unmount()

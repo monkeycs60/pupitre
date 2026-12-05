@@ -54,6 +54,12 @@ const PATHS = {
   ticket: <><path d="M3 8a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v8a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2Z" /><path d="M14 6v12" /></>,
   trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" />,
   undo: <><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></>,
+  'slash-square': <g strokeWidth="2.2"><rect x="3" y="3" width="18" height="18" rx="5" /><path d="M14.5 7.5l-5 9" /></g>,
+  sparkle: <path fill="currentColor" stroke="none" d="M12 2.5l2.1 6.1 6.4 1.9-6.4 1.9L12 18.5l-2.1-6.1-6.4-1.9 6.4-1.9z" />,
+  wrench: <path strokeWidth="2.2" d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z" />,
+  swap: <path d="M5 8h13l-3-3M19 16H6l3 3" />,
+  copy: <><rect x="8" y="8" width="12" height="12" rx="2.5" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></>,
+  handoff: <path d="M4 12h12M12 6l6 6-6 6M20 5v14" />,
 } satisfies Record<string, ReactNode>
 
 export type IconName = keyof typeof PATHS
