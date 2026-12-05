@@ -59,7 +59,7 @@ import { findProjectConversation } from './projectConversation'
 import { VoiceCallPill } from './VoiceCallPill'
 import { isCalledAgent } from './voiceCall'
 import { isVoiceConversation } from './voiceDefaults'
-import type { JarvisActionContext } from './jarvisActions'
+import { startConversationInProject, type JarvisActionContext } from './jarvisActions'
 import { LevelCard } from './LevelCard'
 import { useSentryLinks, useTicketLinks } from './ticketLinks'
 import { isAppRestartShortcut, restartApp } from './appRestart'
@@ -92,6 +92,8 @@ const RoutinesView = lazy(() => import('./RoutinesView').then((module) => ({ def
 const MemoryView = lazy(() => import('./MemoryView').then((module) => ({ default: module.MemoryView })))
 const SettingsShell = lazy(() => import('./SettingsShell').then((module) => ({ default: module.SettingsShell })))
 const DesignView = lazy(() => import('./DesignView').then((module) => ({ default: module.DesignView })))
+
+const MAISON_INTERVIEW_KICKOFF = "Lance l'interview d'accueil décrite dans le CLAUDE.md de la Maison : une phrase d'accueil, puis la première question."
 const DashboardView = lazy(() => import('./DashboardView').then((module) => ({ default: module.DashboardView })))
 const ActivityReportView = lazy(() => import('./ActivityReportView').then((module) => ({ default: module.ActivityReportView })))
 
@@ -782,9 +784,17 @@ function App() {
     setWorkspaceView('conversations')
   }
 
-  function handleMaisonInterview() {
-    handleConversationCreate()
-    setNewConversationDraft('Faisons connaissance.')
+  async function handleMaisonInterview() {
+    if (selectedProject === null || !confirmLeaveMemory()) return
+    track('maison.interview', {}, selectedProject.id)
+    try {
+      const conversation = await startConversationInProject(selectedProject.id, MAISON_INTERVIEW_KICKOFF, null, { kickoff: true, title: 'Faire connaissance' })
+      closeProjectSurface()
+      setWorkspaceView('conversations')
+      handleConversationCreated(conversation)
+    } catch (error) {
+      pushToast({ tone: 'danger', title: 'Interview impossible à lancer', detail: error instanceof Error ? error.message : String(error) })
+    }
   }
 
   function handleStartFromTicket(seed: { ticketId: string; branch: string | null; ticketKey: string }) {
@@ -1322,7 +1332,7 @@ function App() {
           <div className="empty-state">
             <div className="workspace-welcome"><h1>{selectedProject.name}</h1>{selectedProject.maison
               ? <p>Le point de départ des demandes qui ne relèvent d’aucun projet. Tes agents y notent ce qu’ils apprennent sur toi, dans le dossier wiki, pour ne pas te le redemander.</p>
-              : <p>Retrouve les tâches et le suivi dans le panneau projet.</p>}<div className="todo-detail-actions">{selectedProject.maison ? <button className="primary-button" onClick={handleMaisonInterview} title="Cinq questions, chacune peut être passée">Faire connaissance</button> : null}<button className={selectedProject.maison ? 'secondary-button' : 'primary-button'} onClick={handleConversationCreate}>Nouvelle conversation</button>{selectedProject.maison ? null : <button className="secondary-button" onClick={() => openInspector('dashboard')}>Tâches du projet</button>}</div><InactiveProjectResume key={selectedProject.id} projectId={selectedProject.id} onResume={(conversationId) => void handleGitConversationSelect(conversationId)} /></div>
+              : <p>Retrouve les tâches et le suivi dans le panneau projet.</p>}<div className="todo-detail-actions">{selectedProject.maison ? <button className="primary-button" onClick={() => void handleMaisonInterview()} title="Cinq questions, chacune peut être passée">Faire connaissance</button> : null}<button className={selectedProject.maison ? 'secondary-button' : 'primary-button'} onClick={handleConversationCreate}>Nouvelle conversation</button>{selectedProject.maison ? null : <button className="secondary-button" onClick={() => openInspector('dashboard')}>Tâches du projet</button>}</div><InactiveProjectResume key={selectedProject.id} projectId={selectedProject.id} onResume={(conversationId) => void handleGitConversationSelect(conversationId)} /></div>
           </div>
         ) : (
           <>

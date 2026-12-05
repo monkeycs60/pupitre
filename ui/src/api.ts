@@ -101,6 +101,10 @@ export interface CreateConversationInput {
   message: string
   images?: string[]
   attachments?: Attachment[]
+  /** Le message lance l'agent sans s'afficher : il parle le premier. */
+  kickoff?: boolean
+  /** Titre de la conversation quand le message n'est pas affiché. */
+  title?: string
 }
 
 export interface SendMessageInput {

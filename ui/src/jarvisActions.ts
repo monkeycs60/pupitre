@@ -4,6 +4,7 @@ import {
   sendMessage,
   setConversationArchived,
   setConversationPinned,
+  type CreateConversationInput,
 } from './api'
 import { readLaunchConfig } from './configMemory'
 import { openExternal } from './externalLink'
@@ -40,7 +41,12 @@ export interface JarvisActionContext {
 }
 
 /** Démarre une conversation avec la dernière configuration retenue pour ce projet. */
-export function startConversationInProject(projectId: string, prompt: string, ticketId: string | null = null) {
+export function startConversationInProject(
+  projectId: string,
+  prompt: string,
+  ticketId: string | null = null,
+  launch: Pick<CreateConversationInput, 'kickoff' | 'title'> = {},
+) {
   const remembered = readLaunchConfig(projectId)
   return createConversation({
     projectId,
@@ -52,6 +58,7 @@ export function startConversationInProject(projectId: string, prompt: string, ti
     speed: remembered?.speed,
     permissionMode: remembered?.permissionMode ?? null,
     message: prompt,
+    ...launch,
   })
 }
 

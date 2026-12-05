@@ -2419,6 +2419,70 @@ test("note_maison : un fait appris dans un autre projet attend dans wiki/a-range
   }
 });
 
+test("une conversation lancée par Pupitre fait parler l'agent le premier, sans message de l'utilisateur", async () => {
+  if (!current) throw new Error("serveur de test non démarré");
+  const project = await createProject(tmpdir());
+  const created = await postJson("/api/conversations", {
+    projectId: project.id,
+    provider: "claude",
+    model: "haiku",
+    message: "Lance l'interview d'accueil décrite dans le CLAUDE.md.",
+    kickoff: true,
+    title: "Faire connaissance",
+  });
+  expect(created.status).toBe(201);
+  const conversation = await created.json() as { id: string; title: string };
+  expect(conversation.title).toBe("Faire connaissance");
+  const first = await waitForPersistedEvent(conversation.id, (event) => event.type === "user-message");
+  expect(first).toMatchObject({ type: "user-message", text: "Lance l'interview d'accueil décrite dans le CLAUDE.md.", kickoff: true });
+  await waitForRunnerIdle(conversation.id);
+});
+
+test("ask_maison_questions : la Maison ouvre une conversation où l'agent pose les questions en suspens", async () => {
+  const { deps, server } = current!;
+  const root = mkdtempSync(join(tmpdir(), "pupitre-maison-questions-"));
+  try {
+    const code = deps.projects.create({ name: "site", path: join(root, "site") });
+    const source = deps.conversations.create({ projectId: code.id, provider: "claude", model: "haiku", effort: "low", firstMessage: "Revue du soir" });
+    const ask = (conversationId: string, questions: string) => postJson("/api/maison/questions", { conversationId, questions });
+    expect((await ask(source.id, "Le voyage de décembre ?")).status).toBe(404);
+
+    mkdirSync(join(root, "maison"));
+    const maison = deps.projects.create({ name: "Maison", path: join(root, "maison") });
+    deps.projects.markMaison(maison.id);
+    expect((await ask(source.id, "   ")).status).toBe(400);
+    expect((await ask("inconnue", "Une question ?")).status).toBe(404);
+
+    const mcp = createPupitreServer({ conversationId: source.id, port: server.port! });
+    const client = new Client({ name: "maison-questions", version: "1" });
+    const [left, right] = InMemoryTransport.createLinkedPair();
+    await Promise.all([mcp.connect(left), client.connect(right)]);
+    try {
+      expect(client.getInstructions()).toContain("ask_maison_questions");
+      const result = await client.callTool({ name: "ask_maison_questions", arguments: { questions: "L'hôtel Paris Nation du 15/12 : voyage en couple ou déplacement de Solenn ?" } });
+      expect(result.isError).not.toBe(true);
+      expect((result.content as Array<{ text: string }>)[0]!.text).toContain("Questions posées");
+    } finally {
+      await client.close();
+    }
+
+    const opened = deps.conversations.listByProject(maison.id);
+    expect(opened).toHaveLength(1);
+    expect(opened[0]).toMatchObject({ title: "Questions de la Maison", provider: "claude", model: "haiku", effort: "low" });
+    const first = await waitForPersistedEvent(opened[0]!.id, (event) => event.type === "user-message");
+    expect(first).toMatchObject({ type: "user-message", kickoff: true });
+    const prompt = (first as { text: string }).text;
+    expect(prompt).toContain("« Revue du soir »");
+    expect(prompt).toContain("L'hôtel Paris Nation du 15/12");
+    expect(prompt).toContain("bloc TODO");
+    await waitForRunnerIdle(opened[0]!.id);
+    expect(await waitFor(() => deps.notifications.listAfter(0).some((notification) =>
+      notification.title === "La Maison a des questions" && notification.conversation_id === opened[0]!.id))).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("la boîte de tâches range un ajout manuel dans le backlog du projet du dossier", async () => {
   const { TodoStore } = await import("../src/stores/todos");
   const { TodoService } = await import("../src/todos");

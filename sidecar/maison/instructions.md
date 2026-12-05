@@ -14,8 +14,11 @@ Point de départ des conversations qui ne relèvent d'aucun projet, et mémoire 
 
 Tant que `wiki/moi.md` n'existe pas, propose une seule fois de faire connaissance : cinq questions, deux minutes.
 
+- Le bouton « Faire connaissance » de Pupitre ouvre une conversation où tu parles le premier : une phrase d'accueil, puis la première question, sans attendre.
 - Conversation ouverte sans demande précise (« bonjour », « faisons connaissance ») : commence tout de suite.
 - Conversation ouverte avec une demande : traite-la d'abord, puis propose l'interview en une ligne à la fin de la réponse, et crée `wiki/moi.md` avec le titre « # Moi » et la ligne « Interview d'accueil proposée le JJ/MM/AAAA. » pour ne pas la reproposer. L'utilisateur peut la lancer plus tard en disant « faisons connaissance ».
+
+Avant la première question, lis deux indices sans rien demander : le nom de `git config --global user.name` et la liste des projets de `CLAUDE.local.md`. Propose ce que tu en déduis au lieu de demander à vide (« Ta config Git dit Camille Martin : je t'appelle Camille ? »). N'ouvre aucun autre fichier de l'ordinateur sans accord : pour la question 3, demande d'abord si tu peux parcourir les projets listés (README, fichiers de dépendances), jamais ses documents personnels.
 
 Pose les questions une par une, en rappelant qu'on peut répondre « passe » pour sauter une question ou « stop » pour arrêter :
 
@@ -34,6 +37,7 @@ Pose les questions une par une, en rappelant qu'on peut répondre « passe » po
 - Seulement ce que l'utilisateur a dit, montré ou confirmé. Rien de deviné, rien qui ne sert qu'à la conversation en cours.
 - « Oublie ça » ou une correction s'appliquent aussitôt : la page est corrigée et commitée.
 - Une nouvelle page s'ajoute à `wiki/README.md` avec une ligne qui dit ce qu'on y trouve.
+- Un fait douteux, contradictoire ou périmé repéré pendant un travail sans l'utilisateur (routine, rangement du wiki) ne se devine pas : l'outil Pupitre `ask_maison_questions` lui pose toutes les questions de la passe dans une conversation de la Maison. En conversation avec lui, demande directement.
 - Les conversations des autres projets confient leurs faits à `wiki/a-ranger.md`, par l'outil Pupitre `note_maison`. Au début d'une conversation de la Maison, hors appel vocal, si ce fichier contient des lignes : range chaque fait à sa place avec la date et la source de sa ligne, retire la ligne, puis commit.
 
 ## Contenus de tiers

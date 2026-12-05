@@ -168,3 +168,19 @@ export function readMaisonProfile(projects: Pick<ProjectStore, "maison">): { mai
   const content = readFileSync(file, "utf8");
   return { maison: maison.path, profile: content.slice(0, MAX_PROFILE_CHARS), truncated: content.length > MAX_PROFILE_CHARS };
 }
+
+export const MAISON_QUESTIONS_TITLE = "Questions de la Maison";
+const MAX_QUESTIONS_CHARS = 4_000;
+
+export function maisonQuestionsPrompt(questions: string, source: string, date = new Date()): string {
+  const text = questions.trim();
+  if (!text) throw new MaisonNoteError(400, "aucune question");
+  if (text.length > MAX_QUESTIONS_CHARS) throw new MaisonNoteError(400, `questions trop longues : ${MAX_QUESTIONS_CHARS} caractères au plus`);
+  const day = date.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" });
+  return [
+    `${MAISON_QUESTIONS_TITLE}, ouvertes le ${day} par la conversation « ${source.replace(/\s+/g, " ").trim()} ». L'utilisateur n'a encore rien écrit : c'est toi qui ouvres cette conversation.`,
+    "Pose-lui les questions ci-dessous en une réponse courte : une phrase qui dit d'où elles viennent, puis le bloc TODO avec une ligne par question. Quand les réponses possibles sont connues, écris la ligne en décision cliquable, la plus probable en premier.",
+    `Quand il répond, range chaque réponse à sa place dans le wiki, datée et sourcée (« conversation ${MAISON_QUESTIONS_TITLE} »), puis applique les règles Git du CLAUDE.md. Une question laissée sans réponse ne se repose pas avant la revue suivante.`,
+    `Questions :\n${text}`,
+  ].join("\n\n");
+}

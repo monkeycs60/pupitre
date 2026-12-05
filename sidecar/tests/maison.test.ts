@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "../src/db";
-import { ensureMaison, MAISON_FILES, MAISON_SETTING, maisonUserName } from "../src/maison";
+import { ensureMaison, MAISON_FILES, MAISON_SETTING, maisonQuestionsPrompt, maisonUserName } from "../src/maison";
 import { syncProjectPointers } from "../src/project-pointers";
 import { ProjectStore } from "../src/stores/projects";
 import { SettingsStore } from "../src/stores/settings";
@@ -129,4 +129,12 @@ test("le prénom vient du titre de wiki/moi.md, « # Moi » ne compte pas", () =
   expect(maisonUserName(projects)).toBeNull();
   writeFileSync(profile, "Notes\n\n# Camille\n\n## Travail\n");
   expect(maisonUserName(projects)).toBe("Camille");
+});
+
+test("les questions de la Maison disent d'où elles viennent et refusent le vide", () => {
+  const prompt = maisonQuestionsPrompt("Le voyage du 15/12 : en couple ?", "Revue\ndu soir", new Date("2026-12-06T19:00:00"));
+  expect(prompt).toStartWith("Questions de la Maison, ouvertes le 06/12/2026 par la conversation « Revue du soir ».");
+  expect(prompt).toEndWith("Questions :\nLe voyage du 15/12 : en couple ?");
+  expect(() => maisonQuestionsPrompt("  ", "Revue")).toThrow("aucune question");
+  expect(() => maisonQuestionsPrompt("x".repeat(4_001), "Revue")).toThrow("trop longues");
 });

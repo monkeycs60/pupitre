@@ -426,6 +426,7 @@ export const EventView = memo(EventViewImpl)
 function EventViewImpl({ block, live = false, onImageOpen, onImageLoad, turnFooterAction, resendConversationId, turnFolded = false }: EventViewProps) {
   switch (block.kind) {
     case 'user':
+      if (block.kickoff) return null
       return (
         <article className={`message-row message-row-user${isFreshMessage(block.createdAt) ? ' is-fresh' : ''}`} data-event-id={eventIdOfBlock(block.id)}>
           <div className="message-bubble user-message">

@@ -285,7 +285,7 @@ export function groupEvents(
           turnNumber += 1
           turnFooterId = null
           turnFiles = new Map()
-          turnPrompt = { text: event.text, images: event.images, attachments: event.attachments ?? [] }
+          turnPrompt = event.kickoff ? null : { text: event.text, images: event.images, attachments: event.attachments ?? [] }
         }
         assistant = null
         lastReply = null
@@ -299,6 +299,7 @@ export function groupEvents(
           ...(event.steering ? { steering: true } : {}),
           ...(event.queued ? { queued: true } : {}),
           ...(event.remote ? { remote: true } : {}),
+          ...(event.kickoff ? { kickoff: true } : {}),
         }
         if (event.steering) {
           placeAboveWork(userBlock)

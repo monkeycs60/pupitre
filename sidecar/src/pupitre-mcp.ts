@@ -106,7 +106,8 @@ export const MAISON_INSTRUCTION =
   "Mémoire de l'utilisateur, sa Maison : read_maison_profile lit sa fiche (prénom, travail, outils, préférences) quand une préférence personnelle compte pour la tâche. "
   + "Hors de la Maison, un fait durable sur lui appris dans la conversation et qui dépasse ce projet "
   + "(préférence générale, personne, échéance, outil, décision) se confie à la Maison avec l'outil note_maison, "
-  + "puis se signale en une ligne dans la réponse, avant les blocs TODO et FOLLOW-UP. Jamais un fait sur le code du projet, jamais un secret.";
+  + "puis se signale en une ligne dans la réponse, avant les blocs TODO et FOLLOW-UP. Jamais un fait sur le code du projet, jamais un secret. "
+  + "Pendant un travail sans l'utilisateur (routine, revue), un fait douteux de sa mémoire devient une question avec ask_maison_questions.";
 
 export interface PupitreServerContext {
   conversationId: string;
@@ -333,6 +334,28 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
       return text(`Noté dans ${noted.file} de la Maison (${noted.maison}). Elle le rangera à sa place.`);
     } catch (error) {
       return text(`Note impossible : ${error instanceof Error ? error.message : String(error)}`, true);
+    }
+  });
+  server.registerTool("ask_maison_questions", {
+    title: "Poser des questions à l'utilisateur depuis la Maison",
+    description: "Ouvre une conversation de la Maison où l'agent pose lui-même ces questions à l'utilisateur ; il y répondra quand il voudra, et la Maison rangera ses réponses dans son wiki. "
+      + "Pour un travail mené sans lui (routine, revue, rangement du wiki) qui bute sur un fait douteux, contradictoire ou périmé : ne devine pas, demande. "
+      + "Toutes les questions d'une même passe en un seul appel, chacune compréhensible seule, avec ce que tu sais déjà et les réponses probables. En conversation avec lui, pose la question dans ta réponse plutôt qu'avec cet outil.",
+    inputSchema: {
+      questions: z.string().min(1).max(4000).describe("Une question par ligne, chacune avec son contexte (date, source, réponses probables)."),
+    },
+  }, async (args: { questions: string }) => {
+    try {
+      const response = await fetch(`${baseUrl()}/api/maison/questions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ conversationId: conversationId(), questions: args.questions }),
+      });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      const opened = await response.json() as { conversationId: string };
+      return text(`Questions posées dans une conversation de la Maison (${opened.conversationId}). L'utilisateur y répondra ; ne les repose pas ailleurs.`);
+    } catch (error) {
+      return text(`Questions impossibles à poser : ${error instanceof Error ? error.message : String(error)}`, true);
     }
   });
   server.registerTool("add_todo", {

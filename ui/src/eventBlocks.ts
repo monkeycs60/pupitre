@@ -10,6 +10,8 @@ interface UserBlock {
   steering?: boolean
   queued?: boolean
   remote?: boolean
+  /** Consigne de Pupitre qui fait parler l'agent le premier : jamais affichée. */
+  kickoff?: boolean
 }
 
 interface AssistantBlock {

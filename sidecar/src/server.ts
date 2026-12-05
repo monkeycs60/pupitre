@@ -142,7 +142,7 @@ import { UI_EVENT_RETENTION_DAYS, validUiEvents, type UiEventStore } from "./sto
 import type { JarvisService } from "./jarvis";
 import type { VoiceDiffere } from "./voice-differe";
 import { refreshProjectPointers } from "./project-pointers";
-import { appendMaisonNote, MaisonNoteError, readMaisonProfile } from "./maison";
+import { appendMaisonNote, MAISON_QUESTIONS_TITLE, maisonQuestionsPrompt, MaisonNoteError, readMaisonProfile } from "./maison";
 import { handleImageSearch } from "./image-search";
 
 type EventListener = (conversationId: string, event: StoredEvent) => void;
@@ -2854,6 +2854,44 @@ export function createServer(deps: ServerDeps) {
           }
         }
 
+        if (request.method === "POST" && pathname === "/api/maison/questions") {
+          const body = await readObject(request);
+          const source = typeof body.conversationId === "string" ? deps.conversations.get(body.conversationId) : null;
+          if (!source) throw new HttpError(404, "conversation Pupitre introuvable");
+          const maison = deps.projects.maison();
+          if (!maison) throw new HttpError(404, "aucune Maison dans Pupitre : pose la question dans ta réponse");
+          let prompt: string;
+          try {
+            prompt = maisonQuestionsPrompt(typeof body.questions === "string" ? body.questions : "", source.title);
+          } catch (error) {
+            if (error instanceof MaisonNoteError) throw new HttpError(error.status, error.message);
+            throw error;
+          }
+          const conversation = deps.conversations.create({
+            projectId: maison.id,
+            provider: source.provider,
+            model: source.model,
+            presetId: source.preset_id,
+            effort: source.effort,
+            speed: source.speed,
+            permissionMode: source.permission_mode,
+            createdOnBranch: deps.git.snapshot(maison.id).currentBranch,
+            firstMessage: MAISON_QUESTIONS_TITLE,
+          });
+          void deps.runner.runTurn(conversation.id, prompt, [], [], { kickoff: true })
+            .then((outcome) => {
+              if (outcome.state !== "done") return;
+              deps.notifications.create({
+                kind: "external",
+                title: "La Maison a des questions",
+                body: `Ouvertes par « ${source.title} »`,
+                conversation_id: conversation.id,
+              });
+            })
+            .catch((error) => console.error("Échec des questions de la Maison", error));
+          return json({ conversationId: conversation.id, maison: maison.path }, 201);
+        }
+
         if (request.method === "POST" && pathname === "/api/todo-inbox") {
           if (!deps.todos) throw new HttpError(503, "Service TODO indisponible");
           const body = await readObject(request);
@@ -3243,6 +3281,7 @@ export function createServer(deps: ServerDeps) {
             throw new HttpError(404, "preset inconnu");
           }
           const { message, images, attachments } = messageWithAttachments(body, deps.media);
+          const kickoff = body.kickoff === true;
           // Une conversation peut naître sur sa propre branche : Pupitre lui
           // crée alors un worktree, où tous ses agents travailleront (ADR 0001).
           const branch = optionalTrimmed(body, "branch");
@@ -3453,7 +3492,7 @@ export function createServer(deps: ServerDeps) {
             ticketInstruction: ticket?.instruction ?? null,
             originType: originType as "sentry" | "problem" | null,
             originKey,
-            firstMessage: message.trim() || "Image jointe",
+            firstMessage: (kickoff ? optionalTrimmed(body, "title") : null) ?? (message.trim() || "Image jointe"),
           });
           if (missionProblems !== null) {
             const mission = deps.problemMissions!.create({
@@ -3492,7 +3531,7 @@ export function createServer(deps: ServerDeps) {
             message,
             images,
             attachments,
-            { preamble, ...(ticket ? { preamblePhase: "ticket_context" } : {}) },
+            { preamble, ...(ticket ? { preamblePhase: "ticket_context" } : {}), ...(kickoff ? { kickoff } : {}) },
           )
             .catch((error) => console.error("Échec du tour", error));
           return json(conversation, 201);

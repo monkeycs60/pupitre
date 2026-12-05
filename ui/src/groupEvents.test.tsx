@@ -75,3 +75,15 @@ test('une réponse remplacée par un hook reste marquée, pas celle qui précèd
   expect(superseded([user('q'), running, { type: 'text-final', text: 'a' }, steer('autre chose'), { type: 'reply-superseded', reason: 'tests rouges' }]))
     .toEqual([false])
 })
+
+test('la consigne qui fait parler l’agent le premier ne s’affiche pas et ne se renvoie pas', () => {
+  const kickoff: AppEvent = { type: 'user-message', text: 'Lance l’interview d’accueil.', images: [], kickoff: true }
+  const reply: AppEvent = { type: 'text-final', text: 'Bonjour ! Comment veux-tu que je t’appelle ?' }
+  const blocks = groupEvents(numbered([kickoff, running, timing('started'), reply, timing('completed'), done]))
+  expect(blocks.find((block) => block.kind === 'user')).toMatchObject({ kickoff: true })
+  expect(blocks.find((block) => block.kind === 'turn-footer')).not.toHaveProperty('prompt')
+  const { container } = render(<EventStream {...callbacks} blocks={blocks} />)
+  expect(container.querySelectorAll('.user-message')).toHaveLength(0)
+  expect(container.textContent).not.toContain('Lance l’interview')
+  expect(container.querySelector('.assistant-message')?.textContent).toContain('Comment veux-tu que je t’appelle ?')
+})

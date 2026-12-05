@@ -13,6 +13,8 @@ export type AppEvent =
       queued?: boolean;
       /** Envoyé depuis claude.ai ou l'app mobile Claude (Remote Control). */
       remote?: boolean;
+      /** Consigne écrite par Pupitre pour que l'agent parle le premier ; l'interface ne l'affiche pas. */
+      kickoff?: boolean;
     }
   | { type: "text-delta"; text: string }
   | { type: "text-final"; text: string }
