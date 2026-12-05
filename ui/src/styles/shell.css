@@ -5,8 +5,8 @@
 
 .app-shell {
   display: grid;
-  grid-template-rows: 38px minmax(0, 1fr);
-  grid-template-columns: 56px var(--sidebar-width, 296px) minmax(0, 1fr);
+  grid-template-rows: 52px minmax(0, 1fr);
+  grid-template-columns: 68px var(--sidebar-width, 300px) minmax(0, 1fr);
   width: 100%;
   height: 100vh;
   overflow: hidden;
@@ -16,7 +16,7 @@
 /* Vues plein cadre (progression, fleet…) : pas de sidebar
    conversations, la vue s'étend juste après le rail. */
 .app-shell--no-sidebar {
-  grid-template-columns: 56px minmax(0, 1fr);
+  grid-template-columns: 68px minmax(0, 1fr);
 }
 
 .app-shell--no-sidebar .workspace {
@@ -70,10 +70,9 @@ body.is-resizing-documents-list {
   grid-column: 1 / -1;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  height: 40px;
+  height: 52px;
   overflow: hidden;
   background: var(--bg-titlebar);
-  border-bottom: 1px solid var(--border-subtle);
   user-select: none;
   -webkit-user-select: none;
 }
@@ -319,14 +318,13 @@ button.titlebar-instance {
   grid-column: 1;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
-  padding: 10px 0 8px;
+  gap: 10px;
+  padding: 6px 0 16px;
   min-height: 0;
   overflow: hidden;
   background: var(--bg-rail);
-  border-right: 1px solid var(--border-subtle);
   justify-self: start;
-  width: 56px;
+  width: 68px;
   transition: width 140ms var(--ease), box-shadow 140ms var(--ease);
 }
 
@@ -667,6 +665,8 @@ button.titlebar-instance {
   min-height: 0;
   overflow: hidden;
   background: var(--bg-workspace);
+  border-radius: var(--r-2xl) 0 0 0;
+  box-shadow: 0 0 0 1px var(--border-subtle);
 }
 
 .empty-state {
@@ -1159,11 +1159,11 @@ button.titlebar-instance {
    liste plafonne pour laisser au fil la largeur d'un téléphone au moins. */
 @media (max-width: 900px) {
   .app-shell {
-    grid-template-columns: 56px min(var(--sidebar-width, 296px), 248px) minmax(0, 1fr);
+    grid-template-columns: 68px min(var(--sidebar-width, 300px), 248px) minmax(0, 1fr);
   }
 
   .app-shell--no-sidebar {
-    grid-template-columns: 56px minmax(0, 1fr);
+    grid-template-columns: 68px minmax(0, 1fr);
   }
 
   .app-shell--pinned-rail {

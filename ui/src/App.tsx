@@ -97,7 +97,7 @@ const MAISON_INTERVIEW_KICKOFF = "Lance l'interview d'accueil décrite dans le C
 const DashboardView = lazy(() => import('./DashboardView').then((module) => ({ default: module.DashboardView })))
 const ActivityReportView = lazy(() => import('./ActivityReportView').then((module) => ({ default: module.ActivityReportView })))
 
-const DEFAULT_SIDEBAR_WIDTH = 296
+const DEFAULT_SIDEBAR_WIDTH = 300
 const MIN_SIDEBAR_WIDTH = 200
 /* La borne haute suit la fenêtre au lieu d'un palier fixe : sur un grand
    écran la liste peut occuper la moitié de la surface, la conversation
