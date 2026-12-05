@@ -319,7 +319,7 @@ button.titlebar-instance {
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  padding: 6px 0 16px;
+  padding: 0 0 16px;
   min-height: 0;
   overflow: hidden;
   background: var(--bg-rail);
@@ -353,9 +353,9 @@ button.titlebar-instance {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   width: 100%;
-  padding-block: 4px;
+  padding-block: 6px 10px;
   min-height: 0;
   overflow-y: auto;
   scrollbar-width: none;
@@ -369,7 +369,7 @@ button.titlebar-instance {
   position: relative;
   display: grid;
   place-items: center;
-  width: 56px;
+  width: 100%;
   flex: none;
   transition: transform 160ms var(--ease);
 }
@@ -378,39 +378,27 @@ button.titlebar-instance {
   position: absolute;
   left: 0;
   top: 50%;
-  width: 3px;
-  height: 0;
+  width: 4px;
+  height: 22px;
+  margin-top: -11px;
   background: var(--accent);
   border-radius: 0 3px 3px 0;
-  opacity: 0;
-  transform: translateY(-50%);
-  transition: height var(--dur) var(--ease), opacity var(--dur) var(--ease);
-}
-
-.rail-project-bar.is-active {
-  height: 22px;
-  opacity: 1;
-}
-
-.rail-project-bar.is-unread {
-  height: 12px;
-  opacity: 1;
-  background: var(--unread);
+  animation: rail-bar-in 380ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 .rail-avatar {
   display: grid;
-  grid-template-columns: 36px minmax(0, 0fr);
+  grid-template-columns: 40px minmax(0, 0fr);
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   padding: 0;
   color: var(--text-muted);
   background: transparent;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: 12px;
   cursor: pointer;
-  transition: width 140ms var(--ease), grid-template-columns 140ms var(--ease), gap 140ms var(--ease), padding 140ms var(--ease), color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+  transition: width 140ms var(--ease), grid-template-columns 140ms var(--ease), gap 140ms var(--ease), padding 140ms var(--ease), color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
 }
 
 .project-avatar {
@@ -455,12 +443,43 @@ button.titlebar-instance {
   font-size: 15px;
 }
 
-.rail-avatar:hover .project-avatar {
-  background: color-mix(in srgb, var(--project-color) 34%, var(--bg-raised));
+.rail-avatar .project-avatar {
+  width: 40px;
+  height: 40px;
+  color: color-mix(in srgb, var(--project-color) 75%, var(--text-strong));
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: lowercase;
+  background: color-mix(in srgb, var(--project-color) 20%, var(--bg-workspace));
+  border-radius: 12px;
+  box-shadow: none;
 }
 
-.rail-avatar.is-current .project-avatar {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--project-color) 60%, transparent);
+.rail-avatar .project-avatar img {
+  inset: 10px;
+  width: calc(100% - 20px);
+  height: calc(100% - 20px);
+}
+
+.rail-avatar .project-avatar.is-filled img {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.rail-avatar:hover .project-avatar {
+  background: color-mix(in srgb, var(--project-color) 30%, var(--bg-workspace));
+}
+
+.rail-avatar-ring {
+  position: absolute;
+  inset: -2px;
+  border-radius: 14px;
+  box-shadow: 0 0 0 2px var(--live);
+  pointer-events: none;
+  animation: rail-ring-in 380ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 .rail-project-label {
@@ -479,63 +498,49 @@ button.titlebar-instance {
   transition: max-width 120ms var(--ease), opacity 100ms var(--ease);
 }
 
-.rail-avatar:hover {
+.rail-avatar:hover,
+.rail-avatar.is-current {
   color: var(--text-strong);
 }
 
 .rail.is-label-expanded .rail-avatar:hover,
 .rail.is-label-expanded .rail-project.is-menu-open .rail-avatar {
-  background: var(--bg-raised);
+  background: var(--bg-hover);
 }
 
-.rail-avatar.is-current,
-.rail.is-label-expanded .rail-avatar.is-current {
-  color: var(--on-accent);
-  background: var(--accent);
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent);
-}
-
-.rail-avatar.is-current .rail-project-count {
-  box-shadow: 0 0 0 2px var(--accent);
-}
-
-/* La bordure de 1 px de .rail-avatar ne laisse que 36 px d'intérieur, d'où sa
-   colonne de 36 px : la marge négative recentre ces 38 px sur la tuile. */
 .rail-avatar-slot {
   position: relative;
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
-  margin: -1px;
+  width: 40px;
+  height: 40px;
 }
 
 .rail-live-dots {
   position: absolute;
-  z-index: 1;
-  bottom: -6px;
+  z-index: 2;
+  bottom: -7px;
   left: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 2px;
-  min-width: 20px;
-  height: 12px;
-  padding: 0 4px;
-  background: var(--bg-titlebar);
-  border-radius: var(--r-full);
-  box-shadow: 0 0 0 2px var(--bg-rail), inset 0 0 0 1px var(--border);
-  transform: translateX(-50%);
+  width: 28px;
+  height: 14px;
+  margin-left: -14px;
+  background: var(--ink);
+  border: 2px solid var(--bg-rail);
+  border-radius: 7px;
   pointer-events: none;
+  animation: rail-run-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 .rail-live-dots i {
   width: 4px;
   height: 4px;
-  background: var(--accent-bright);
+  background: var(--live-bright);
   border-radius: 50%;
-  animation: rail-live-wave 1.2s ease-in-out infinite;
+  animation: rail-run-dot 1.2s ease-in-out infinite;
 }
 
 .rail-live-dots i:nth-child(2) { animation-delay: 0.15s; }
@@ -543,23 +548,23 @@ button.titlebar-instance {
 
 .rail-project-count {
   position: absolute;
-  top: -4px;
-  right: -4px;
-  z-index: 1;
+  top: -6px;
+  right: -6px;
+  z-index: 2;
   display: grid;
   place-items: center;
-  min-width: 18px;
-  height: 18px;
+  min-width: 22px;
+  height: 22px;
   padding: 0 4px;
-  color: var(--on-accent);
+  color: var(--on-unread);
   font-family: var(--font-sans);
   font-size: 11px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 1;
-  background: var(--unread);
+  background: var(--unread-strong);
+  border: 2px solid var(--bg-rail);
   border-radius: var(--r-full);
-  box-shadow: 0 0 0 2px var(--bg-rail);
   pointer-events: none;
 }
 
@@ -568,14 +573,13 @@ button.titlebar-instance {
   align-items: center;
   justify-content: center;
   gap: 0;
-  width: 38px;
-  height: 32px;
-  margin-top: 2px;
-  color: var(--text-muted);
-  font-size: 16px;
+  width: 40px;
+  height: 40px;
+  color: var(--text-faint);
+  font-size: 18px;
   background: transparent;
-  border: 1px dashed var(--border);
-  border-radius: 11px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: 12px;
   cursor: pointer;
   flex: none;
   transition: all var(--dur-fast) var(--ease);
@@ -608,14 +612,17 @@ button.titlebar-instance {
   justify-items: stretch;
 }
 
+/* 6 px de marge et 8 px de retrait gardent la tuile à 14 px du bord, comme
+   dans le rail replié : le déploiement ne la décale pas. */
 .rail.is-label-expanded .rail-avatar {
-  grid-template-columns: 36px minmax(0, 1fr);
+  grid-template-columns: 40px minmax(0, 1fr);
   justify-items: stretch;
   justify-content: start;
-  gap: 8px;
-  width: calc(100% - 16px);
-  margin: 0 8px;
+  gap: 10px;
+  width: calc(100% - 12px);
+  margin: 0 6px;
   padding: 0 8px;
+  border-radius: var(--r-xl);
 }
 
 .rail.is-label-expanded .rail-avatar .rail-avatar-slot {
@@ -634,9 +641,9 @@ button.titlebar-instance {
 .rail.is-label-expanded .rail-add {
   justify-content: center;
   gap: 8px;
-  width: calc(100% - 16px);
-  margin-right: 8px;
-  margin-left: 8px;
+  width: calc(100% - 28px);
+  margin-right: 14px;
+  margin-left: 14px;
   padding: 0 12px;
 }
 
@@ -645,13 +652,163 @@ button.titlebar-instance {
   opacity: 1;
 }
 
-@keyframes rail-live-wave {
-  0%, 60%, 100% { opacity: 0.45; transform: translateY(0); }
-  30% { opacity: 1; transform: translateY(-1.5px); }
+.rail-footer {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 100%;
+  margin-top: auto;
+}
+
+.rail-quotas {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 16 px de retrait centrent l'anneau de 36 px dans les 68 px du rail replié. */
+.quota-ring-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 16px;
+}
+
+.quota-ring {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  color: var(--text);
+  background: conic-gradient(var(--quota-fill, var(--accent)) var(--quota-used), var(--gauge-track) 0);
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: opacity var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
+}
+
+.quota-ring:hover {
+  transform: scale(1.06);
+}
+
+.quota-ring:disabled {
+  cursor: progress;
+}
+
+.quota-ring-value {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  background: var(--bg-rail);
+  border-radius: 50%;
+}
+
+.quota-ring.is-empty .quota-ring-value,
+.quota-ring.is-unknown .quota-ring-value {
+  color: var(--text-faint);
+}
+
+.quota-ring.is-critical,
+.quota-ring.is-last-hour {
+  --quota-fill: var(--danger);
+}
+
+.quota-ring.is-weekly-ending:not(.is-last-hour) {
+  --quota-fill: var(--warn);
+}
+
+.quota-ring.is-last-hour {
+  animation: quota-last-hour-pulse 1.15s var(--ease) infinite;
+}
+
+.quota-ring.is-stale {
+  opacity: 0.45;
+}
+
+.quota-ring.is-running {
+  animation: rail-ring-busy 1s ease-in-out infinite;
+}
+
+.quota-ring-label {
+  display: grid;
+  min-width: 0;
+  max-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.3;
+  white-space: nowrap;
+  opacity: 0;
+  transition: max-width 120ms var(--ease), opacity 100ms var(--ease);
+}
+
+.quota-ring-label strong {
+  color: var(--text-strong);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.quota-ring-label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rail.is-label-expanded .quota-ring-label {
+  max-width: 120px;
+  opacity: 1;
+}
+
+.quota-status-tooltip.quota-ring-tooltip {
+  right: auto;
+  bottom: 0;
+  left: calc(100% + 8px);
+  width: 280px;
+}
+
+.quota-ring-row:hover .quota-ring-tooltip,
+.quota-ring-row:focus-within .quota-ring-tooltip {
+  visibility: visible;
+  opacity: 1;
+}
+
+@keyframes rail-bar-in {
+  from { opacity: 0; transform: scaleY(0); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes rail-ring-in {
+  from { opacity: 0; transform: scale(0.82); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes rail-run-in {
+  from { opacity: 0; transform: translateY(4px) scale(0.6); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes rail-run-dot {
+  0%, 60%, 100% { opacity: 0.5; transform: translateY(0); }
+  30% { opacity: 1; transform: translateY(-2px); }
+}
+
+@keyframes rail-ring-busy {
+  50% { opacity: 0.5; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rail-live-dots i { animation: none; }
+  .rail-live-dots,
+  .rail-live-dots i,
+  .rail-project-bar,
+  .rail-avatar-ring,
+  .quota-ring { animation: none; }
 }
 
 /* --- Zone de travail ----------------------------------------------------- */

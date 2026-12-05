@@ -1262,6 +1262,8 @@ function App() {
         onProjectRemoved={handleRailProjectRemoved}
         workspaceView={railView}
         liveConversationsByProject={liveConversationsByProject}
+        quotas={quotas.snapshot}
+        quotaProviders={quotas.visibleProviders}
       />
       {showSidebar ? (
       <>

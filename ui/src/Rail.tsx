@@ -2,12 +2,13 @@ import { memo, type CSSProperties, useEffect, useLayoutEffect, useRef, useState 
 import { createPortal } from 'react-dom'
 import { open } from '@tauri-apps/plugin-dialog'
 import { createProject, createProjectGroup, deleteProjectGroup, getUnreadConversationCounts, listProjectGroups, listProjects, reorderProjects, removeProject, updateProject, updateProjectGroup, type ProjectAppearancePatch } from './api'
-import type { Project, ProjectGroup, WorkspaceView } from './types'
+import type { Project, ProjectGroup, Provider, QuotaSnapshot, WorkspaceView } from './types'
 import { retryUntilAvailable } from './startupRetry'
 import { ProjectAvatar } from './ProjectAvatar'
 import { ProjectAppearancePanel, ProjectGroupMenu, ProjectMenu } from './ProjectActions'
+import { QuotaRings } from './QuotaBar'
 
-/** Rail vertical (56 px) : bascule de projet. Les destinations globales
+/** Rail vertical (68 px) : bascule de projet. Les destinations globales
  *  vivent dans la barre de titre. */
 
 interface RailProps {
@@ -21,6 +22,8 @@ interface RailProps {
   workspaceView: WorkspaceView
   /** Nombre de conversations en cours par projet, d'après Fleet. */
   liveConversationsByProject?: Record<string, number>
+  quotas?: QuotaSnapshot
+  quotaProviders?: readonly Provider[]
 }
 
 function pathBasename(path: string): string {
@@ -79,15 +82,12 @@ function readFoldedGroups(): Set<string> {
 const isGroup = (value: unknown): value is ProjectGroup => typeof value === 'object' && value !== null
   && typeof (value as ProjectGroup).id === 'string' && typeof (value as ProjectGroup).name === 'string' && typeof (value as ProjectGroup).color === 'string'
 
-const LIVE_DOTS_MAX = 3
-
-/** Une pastille sombre sous l'avatar, un point par conversation en cours
- *  (trois au plus) qui ondule. Le compte exact reste dans le titre de la tuile. */
+/** Pastille encre sous la tuile, trois points qui rebondissent tant qu'une
+ *  conversation tourne. Le compte exact vit dans le titre de la tuile. */
 function LiveDots({ count }: { count: number }) {
-  const shown = Math.min(count, LIVE_DOTS_MAX)
   return (
     <span className="rail-live-dots" data-count={count} aria-hidden="true">
-      {Array.from({ length: shown }, (_, index) => <i key={index} />)}
+      <i /><i /><i />
     </span>
   )
 }
@@ -108,6 +108,8 @@ export const Rail = memo(function Rail({
   onProjectUpdated,
   workspaceView,
   liveConversationsByProject = {},
+  quotas,
+  quotaProviders,
 }: RailProps) {
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const [preview, setPreview] = useState<{ order: string[]; group: string | null } | null>(null)
@@ -349,10 +351,7 @@ export const Rail = memo(function Rail({
         }}
         onDragEnd={archived ? undefined : endDrag}
       >
-        <span
-          className={`rail-project-bar ${active ? 'is-active' : ''} ${!active && unread > 0 ? 'is-unread' : ''}`}
-          aria-hidden="true"
-        />
+        {active ? <span className="rail-project-bar" aria-hidden="true" /> : null}
         {renaming ? (
           <form
             className="rail-avatar rail-rename"
@@ -390,6 +389,7 @@ export const Rail = memo(function Rail({
           >
             <span className="rail-avatar-slot">
               <ProjectAvatar project={project} />
+              {current ? <span className="rail-avatar-ring" aria-hidden="true" /> : null}
               {liveCount > 0 ? <LiveDots count={liveCount} /> : null}
               {unread > 0 ? (
                 <span className="rail-project-count" aria-hidden="true">{unread > 9 ? '9+' : unread}</span>
@@ -567,6 +567,7 @@ export const Rail = memo(function Rail({
         ) : null}
         {error ? <p role="alert" className="rail-error">{error}</p> : null}
       </div>
+      {quotas ? <div className="rail-footer"><QuotaRings snapshot={quotas} providers={quotaProviders} /></div> : null}
       {popup?.kind === 'menu' && popupProject ? (
         <ProjectMenu
           project={popupProject}

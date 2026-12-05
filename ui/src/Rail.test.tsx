@@ -102,7 +102,7 @@ test('archiver un projet le range dans le groupe Archives, replié par défaut',
   expect(screen.getByRole('button', { name: 'affilae mono' })).toBeTruthy()
 })
 
-test('montre un point par conversation en cours, trois au plus, sur le projet courant aussi', async () => {
+test('montre la pastille en cours à trois points sur chaque projet actif, courant compris', async () => {
   globalThis.fetch = mock(async (input: RequestInfo | URL) => {
     if (String(input).includes('unread')) return Response.json({})
     return Response.json([
@@ -126,7 +126,10 @@ test('montre un point par conversation en cours, trois au plus, sur le projet co
   expect(dots?.querySelectorAll('i')).toHaveLength(3)
   const single = screen.getByRole('button', { name: 'pupitre, 1 conversation en cours' })
   expect(single.querySelectorAll('.rail-live-dots')).toHaveLength(1)
-  expect(single.querySelectorAll('.rail-live-dots i')).toHaveLength(1)
+  expect(single.querySelectorAll('.rail-live-dots i')).toHaveLength(3)
+  expect(single.querySelector<HTMLElement>('.rail-live-dots')?.dataset.count).toBe('1')
+  expect(current.querySelectorAll('.rail-avatar-ring')).toHaveLength(1)
+  expect(single.querySelector('.rail-avatar-ring')).toBeNull()
   expect(screen.getByRole('button', { name: 'vrac' }).querySelector('.rail-live-dots')).toBeNull()
 })
 

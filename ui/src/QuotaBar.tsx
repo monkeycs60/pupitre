@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { authenticateQuotaProvider, refreshQuotas } from './api'
 import {
   describeWindow,
@@ -101,6 +101,69 @@ function ProviderQuota({ provider, state, now }: {
   )
 }
 
+function QuotaTooltip({ provider, state, now, id, className = '' }: {
+  provider: Provider
+  state: QuotaState | null
+  now: number
+  id: string
+  className?: string
+}) {
+  const summary = quotaSummary(provider, state, now)
+  const stale = state !== null && quotaStateFreshness(state, now).stale
+  const freshness = quotaStateFreshness(state, now)
+  const signals = quotaStateSignals(provider, state, now)
+
+  function resetLabel(window: QuotaWindow): string {
+    const remaining = msUntilReset(window, now)
+    const clock = formatResetClock(window.resetsAt)
+    if (remaining === null) return 'reset non publié'
+    const countdown = remaining <= 0 ? 'imminent' : `dans ${formatCountdown(remaining)}`
+    return clock === null ? countdown : `${countdown} · ${clock}`
+  }
+
+  return (
+    <div className={`quota-status-tooltip${className ? ` ${className}` : ''}`} id={id} role="tooltip">
+      <div className="quota-status-tooltip-header">
+        <strong>{PROVIDER_NAMES[provider]}</strong>
+        <span>{stale ? `Dernier relevé ${freshness.label}` : 'Usage et réinitialisation'}</span>
+      </div>
+      {state === null || state.windows.length === 0 ? (
+        <p>{summary.headline}</p>
+      ) : (
+        <div className="quota-status-tooltip-list">
+          {state.windows.map((window) => {
+            const windowSignals = quotaWindowSignals(provider, window, now)
+            const windowClassName = [
+              'quota-status-tooltip-row',
+              windowSignals.weeklyEnding ? 'is-weekly-ending' : '',
+              windowSignals.lastHour ? 'is-last-hour' : '',
+            ].filter(Boolean).join(' ')
+            return (
+              <div className={windowClassName} key={window.label}>
+                <span>{windowTitle(window)}</span>
+                <strong>
+                  {window.usedPercent === null
+                    ? 'usage non publié'
+                    : stale
+                      ? `${Math.round(window.usedPercent)} % au dernier relevé`
+                      : `${Math.round(window.usedPercent)} % utilisé`}
+                </strong>
+                <span>{resetLabel(window)}</span>
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {signals.lastHour || signals.weeklyEnding ? (
+        <div className="quota-status-tooltip-alerts">
+          {signals.lastHour ? <span className="is-last-hour">5 h · dernière heure</span> : null}
+          {signals.weeklyEnding ? <span className="is-weekly-ending">Hebdo · moins de 2 jours</span> : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 function CompactProviderQuota({ provider, state, now, onAuthenticate, authentication }: {
   provider: Provider
   state: QuotaState | null
@@ -124,14 +187,6 @@ function CompactProviderQuota({ provider, state, now, onAuthenticate, authentica
     signals.weeklyEnding ? 'is-weekly-ending' : '',
     signals.lastHour ? 'is-last-hour' : '',
   ].filter(Boolean).join(' ')
-
-  function resetLabel(window: QuotaWindow): string {
-    const remaining = msUntilReset(window, now)
-    const clock = formatResetClock(window.resetsAt)
-    if (remaining === null) return 'reset non publié'
-    const countdown = remaining <= 0 ? 'imminent' : `dans ${formatCountdown(remaining)}`
-    return clock === null ? countdown : `${countdown} · ${clock}`
-  }
 
   return (
     <div
@@ -179,45 +234,109 @@ function CompactProviderQuota({ provider, state, now, onAuthenticate, authentica
         />
       ) : null}
 
-      <div className="quota-status-tooltip" id={tooltipId} role="tooltip">
-        <div className="quota-status-tooltip-header">
-          <strong>{PROVIDER_NAMES[provider]}</strong>
-          <span>{stale ? `Dernier relevé ${freshness.label}` : 'Usage et réinitialisation'}</span>
-        </div>
-        {state === null || state.windows.length === 0 ? (
-          <p>{summary.headline}</p>
-        ) : (
-          <div className="quota-status-tooltip-list">
-            {state.windows.map((window) => {
-              const windowSignals = quotaWindowSignals(provider, window, now)
-              const windowClassName = [
-                'quota-status-tooltip-row',
-                windowSignals.weeklyEnding ? 'is-weekly-ending' : '',
-                windowSignals.lastHour ? 'is-last-hour' : '',
-              ].filter(Boolean).join(' ')
-              return (
-                <div className={windowClassName} key={window.label}>
-                  <span>{windowTitle(window)}</span>
-                  <strong>
-                    {window.usedPercent === null
-                      ? 'usage non publié'
-                      : stale
-                        ? `${Math.round(window.usedPercent)} % au dernier relevé`
-                        : `${Math.round(window.usedPercent)} % utilisé`}
-                  </strong>
-                  <span>{resetLabel(window)}</span>
-                </div>
-              )
-            })}
-          </div>
-        )}
-        {signals.lastHour || signals.weeklyEnding ? (
-          <div className="quota-status-tooltip-alerts">
-            {signals.lastHour ? <span className="is-last-hour">5 h · dernière heure</span> : null}
-            {signals.weeklyEnding ? <span className="is-weekly-ending">Hebdo · moins de 2 jours</span> : null}
-          </div>
-        ) : null}
-      </div>
+      <QuotaTooltip provider={provider} state={state} now={now} id={tooltipId} />
+    </div>
+  )
+}
+
+function QuotaRing({ provider, state, now, status, onActivate }: {
+  provider: Provider
+  state: QuotaState | null
+  now: number
+  status: 'idle' | 'running' | 'error'
+  onActivate: (reconnect: boolean) => void
+}) {
+  const summary = quotaSummary(provider, state, now)
+  const freshness = quotaStateFreshness(state, now)
+  const stale = state !== null && freshness.stale
+  const signals = quotaStateSignals(provider, state, now)
+  const used = summary.usedPercent === null ? null : Math.min(100, Math.max(0, summary.usedPercent))
+  const tooltipId = `quota-ring-${provider}`
+  const name = PROVIDER_NAMES[provider]
+  const className = [
+    'quota-ring',
+    used === null ? 'is-unknown' : '',
+    used === 0 ? 'is-empty' : '',
+    used !== null && used >= CRITICAL_PERCENT ? 'is-critical' : '',
+    stale ? 'is-stale' : '',
+    signals.weeklyEnding ? 'is-weekly-ending' : '',
+    signals.lastHour ? 'is-last-hour' : '',
+    status === 'running' ? 'is-running' : '',
+  ].filter(Boolean).join(' ')
+  const reading = stale
+    ? `données périmées, dernier relevé ${freshness.label}`
+    : used === null ? summary.headline : `${Math.round(used)} % utilisé`
+  const action = freshness.stale ? `reconnecter ${name}` : 'actualiser les quotas'
+  const detail = status === 'running'
+    ? (freshness.stale ? 'connexion…' : 'relève…')
+    : status === 'error'
+      ? (freshness.stale ? 'connexion requise' : 'relève impossible')
+      : stale ? `relevé ${freshness.label}` : summary.headline
+
+  return (
+    <div className="quota-ring-row">
+      <button
+        type="button"
+        className={className}
+        style={{ '--quota-used': `${used ?? 0}%` } as CSSProperties}
+        onClick={() => onActivate(freshness.stale)}
+        disabled={status === 'running'}
+        aria-describedby={tooltipId}
+        aria-label={`${name} — ${reading}. Cliquer pour ${action}`}
+      >
+        <span className="quota-ring-value" aria-hidden="true">{used === null ? '–' : Math.round(used)}</span>
+      </button>
+      <span className="quota-ring-label" aria-hidden="true">
+        <strong>{PROVIDER_SHORT_LABELS[provider]}</strong>
+        <span>{detail}</span>
+      </span>
+      <QuotaTooltip provider={provider} state={state} now={now} id={tooltipId} className="quota-ring-tooltip" />
+    </div>
+  )
+}
+
+/** Anneaux d'usage en pied du rail : un clic relève les quotas, ou relance
+ *  la connexion d'un provider dont les données sont périmées. */
+export function QuotaRings({
+  snapshot,
+  providers = QUOTA_PROVIDERS,
+  onRefresh = refreshQuotas,
+  onAuthenticate = authenticateQuotaProvider,
+}: {
+  snapshot: QuotaSnapshot
+  providers?: readonly Provider[]
+  onRefresh?: () => Promise<QuotaSnapshot>
+  onAuthenticate?: (provider: Provider) => Promise<QuotaSnapshot>
+}) {
+  const now = useNow()
+  const [running, setRunning] = useState<Provider | null>(null)
+  const [failed, setFailed] = useState<Provider | null>(null)
+
+  async function activate(provider: Provider, reconnect: boolean) {
+    if (running !== null) return
+    setRunning(provider)
+    setFailed(null)
+    try {
+      await (reconnect ? onAuthenticate(provider) : onRefresh())
+    } catch {
+      setFailed(provider)
+    } finally {
+      setRunning(null)
+    }
+  }
+
+  return (
+    <div className="rail-quotas" role="group" aria-label="Usage des quotas">
+      {providers.map((provider) => (
+        <QuotaRing
+          key={provider}
+          provider={provider}
+          state={snapshot[provider] ?? null}
+          now={now}
+          status={running === provider ? 'running' : failed === provider ? 'error' : 'idle'}
+          onActivate={(reconnect) => void activate(provider, reconnect)}
+        />
+      ))}
     </div>
   )
 }
