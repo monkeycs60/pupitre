@@ -4,6 +4,8 @@
 
 .fleet-island-wrap {
   position: relative;
+  display: flex;
+  justify-content: flex-end;
   flex: 0 3 auto;
   min-width: 160px;
   /* Même plafond que l'île : sinon l'enveloppe prend la largeur du titre

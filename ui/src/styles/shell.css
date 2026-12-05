@@ -896,8 +896,6 @@ button.titlebar-instance {
   background: var(--bg-hover);
 }
 
-/* Téléphone, éditeur, archive et menu : une capsule d'icônes de même taille,
-   le menu à part derrière un filet. */
 /* Au changement de conversation, le titre sort du flou mot à mot. */
 .title-word {
   animation: word-in 420ms var(--ease-out) both;
@@ -907,6 +905,8 @@ button.titlebar-instance {
   .title-word { animation: none; }
 }
 
+/* Téléphone, éditeur, archive et menu : une capsule d'icônes de même taille,
+   le menu à part derrière un filet. */
 .header-action-group {
   display: flex;
   flex: none;

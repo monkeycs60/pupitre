@@ -82,8 +82,7 @@ const isGroup = (value: unknown): value is ProjectGroup => typeof value === 'obj
 const LIVE_DOTS_MAX = 3
 
 /** Une pastille sombre sous l'avatar, un point par conversation en cours
- *  (trois au plus) qui ondule : l'avatar ne tourne plus, et le nombre se lit
- *  d'un coup d'œil. Le compte exact reste dans le titre de la tuile. */
+ *  (trois au plus) qui ondule. Le compte exact reste dans le titre de la tuile. */
 function LiveDots({ count }: { count: number }) {
   const shown = Math.min(count, LIVE_DOTS_MAX)
   return (
