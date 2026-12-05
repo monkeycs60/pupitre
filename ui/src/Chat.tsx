@@ -225,6 +225,8 @@ function ReconnectBanner({ retryAt }: { retryAt: number | null }) {
   )
 }
 
+const THREAD_ENTER_MS = 900
+
 export function Chat({
   events,
   connection,
@@ -273,6 +275,13 @@ export function Chat({
   const inCall = useVoiceCall(callConversationId) === (conversation?.id ?? '')
   const unsummarized = useMemo(() => hasUnsummarizedWork(events), [events])
   const viewportRef = useRef<HTMLDivElement>(null)
+  // Chat est remonté à chaque changement de conversation (clé dans App) : le
+  // fil monte en place pendant un court instant, puis plus rien ne s'anime.
+  const [entering, setEntering] = useState(true)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setEntering(false), THREAD_ENTER_MS)
+    return () => window.clearTimeout(timer)
+  }, [])
   const pendingPositionRef = useRef(conversation === null || focusEventId !== null
     ? undefined
     : readingPositions.get(conversation.id))
@@ -749,7 +758,7 @@ export function Chat({
                 <button type="button" onClick={() => onClearHighlight?.()} aria-label="Retirer le surlignage"><Icon name="close" size={13} /></button>
               </div>
             ) : null}
-            <div className="events-list" aria-live="polite">
+            <div className={`events-list${entering ? ' is-entering' : ''}`} aria-live="polite">
               {blocks.length === 0 ? (
                 <p className="events-empty">
                   {conversation === null

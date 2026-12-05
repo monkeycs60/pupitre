@@ -64,11 +64,17 @@
     box-shadow: 0 0 0 2px var(--bg-titlebar);
   }
 
-  .titlebar-center,
+  .titlebar-center .fleet-island-wrap,
   .titlebar-crumb,
   .titlebar-logo,
   .sidebar-resize-handle {
     display: none;
+  }
+
+  /* Sans île, la bulle Jarvis quitte le centre pour le coin droit, que la
+     barre lui réserve : le téléphone n'a pas de contrôles de fenêtre. */
+  .titlebar-center {
+    display: contents;
   }
 
   .titlebar-right {
@@ -103,7 +109,10 @@
   /* --- Jarvis ------------------------------------------------------------- */
 
   .jarvis-bubble {
-    top: 4px;
+    position: fixed;
+    z-index: 75;
+    top: 6px;
+    right: 6px;
     min-width: 36px;
     height: 36px;
   }
@@ -198,14 +207,15 @@
 
   .conversation-meta-item,
   .conversation-meta .port-chip,
-  .header-actions .vscode-button,
+  .header-actions .editor-button,
   .conversation-work-action.is-editor,
   .changes-file-open,
   .events-list .cited-files-action {
     display: none;
   }
 
-  .header-icon-button {
+  .header-icon-button,
+  .header-action-group .header-icon-button {
     width: 40px;
     height: 40px;
   }
@@ -373,8 +383,7 @@
     display: none;
   }
 
-  .context-gauge-menu,
-  .context-gauge-warning {
+  .context-gauge-menu {
     width: calc(100vw - 29px);
   }
 
@@ -383,8 +392,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .context-gauge-menu-detail,
-  .context-gauge-warning {
+  .context-gauge-menu-detail {
     white-space: normal;
   }
 

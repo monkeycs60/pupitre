@@ -1,12 +1,11 @@
 /* --- Jarvis : bulle de la barre du haut et panneau qui en sort --------- */
 
-/* La barre du haut garde 44 px à droite pour la bulle (shell.css). */
+/* La bulle vit au centre de la barre, collée à l'île des exécutions : les
+   contrôles de fenêtre gardent le bord droit, la croix en dernier. */
 .jarvis-bubble {
-  position: fixed;
-  z-index: 75;
-  top: 6px;
-  right: 8px;
+  position: relative;
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   min-width: 28px;
@@ -16,15 +15,24 @@
   font: inherit;
   font-size: var(--text-xs);
   font-weight: 600;
-  background: color-mix(in srgb, var(--accent) 16%, var(--bg-titlebar));
+  background: radial-gradient(
+    circle at 32% 28%,
+    color-mix(in srgb, var(--accent-bright) 42%, var(--bg-titlebar)) 0,
+    color-mix(in srgb, var(--accent) 22%, var(--bg-titlebar)) 72%
+  );
   border: 1px solid var(--accent-border);
   border-radius: var(--r-full);
   cursor: pointer;
+  animation: jarvis-breathe 3.6s ease-in-out infinite;
   transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), transform var(--dur) var(--ease-out);
 }
 
 .jarvis-bubble:hover {
-  background: color-mix(in srgb, var(--accent) 26%, var(--bg-titlebar));
+  background: radial-gradient(
+    circle at 32% 28%,
+    color-mix(in srgb, var(--accent-bright) 55%, var(--bg-titlebar)) 0,
+    color-mix(in srgb, var(--accent) 32%, var(--bg-titlebar)) 72%
+  );
   transform: scale(1.06);
 }
 
@@ -36,6 +44,16 @@
   color: var(--on-accent);
   background: var(--accent);
   border-color: var(--accent);
+  animation: none;
+}
+
+.jarvis-bubble:not(.is-open) .jarvis-spark {
+  animation: jarvis-spin 14s linear infinite;
+}
+
+@keyframes jarvis-breathe {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent); }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent); }
 }
 
 .jarvis-bubble .jarvis-spark {
@@ -81,8 +99,8 @@
 .jarvis-panel {
   position: fixed;
   z-index: 70;
-  top: 46px;
-  right: 12px;
+  top: var(--jarvis-top, 46px);
+  left: var(--jarvis-left, calc(100vw - min(420px, 100vw - 24px) - 12px));
   display: flex;
   flex-direction: column;
   width: min(420px, calc(100vw - 24px));
@@ -860,6 +878,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .jarvis-spinner,
+  .jarvis-bubble,
+  .jarvis-bubble .jarvis-spark,
   .jarvis-bubble.is-running::before,
   .jarvis-bubble.has-answer:not(.is-open),
   .jarvis-result.is-preview { animation: none; }

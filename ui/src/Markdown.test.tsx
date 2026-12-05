@@ -324,3 +324,16 @@ describe('panneau de fin de réponse', () => {
     expect(document.querySelector('.action-panel')!.classList.contains('is-split')).toBe(false)
   })
 })
+
+describe('Markdown en cours d’écriture', () => {
+  test('seuls les mots du bloc en cours deviennent des spans qui s’animent, le code reste entier', () => {
+    const { container, rerender } = render(<Markdown streaming>{'Premier bloc déjà écrit.\n\nLe second **arrive** avec `du_code`'}</Markdown>)
+    const paragraphs = container.querySelectorAll('p')
+    expect(paragraphs[0]!.querySelectorAll('.md-word')).toHaveLength(0)
+    expect([...paragraphs[1]!.querySelectorAll('.md-word')].map((word) => word.textContent)).toEqual(['Le', 'second', 'arrive', 'avec'])
+    expect(paragraphs[1]!.textContent).toBe('Le second arrive avec du_code')
+
+    rerender(<Markdown>{'Premier bloc déjà écrit.\n\nLe second **arrive** avec `du_code`'}</Markdown>)
+    expect(container.querySelectorAll('.md-word')).toHaveLength(0)
+  })
+})

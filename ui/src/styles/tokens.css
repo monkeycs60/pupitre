@@ -434,6 +434,35 @@ pre {
   to { opacity: 1; transform: none; }
 }
 
+/* Comète qui fait le tour d'une bordure : le signe d'un agent au travail
+   (ligne « En cours » de la barre latérale, île, tableau d'activité). L'angle
+   est une propriété enregistrée pour que le dégradé conique s'anime. */
+@property --comet-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes comet-orbit {
+  to { --comet-angle: 360deg; }
+}
+
+/* Entrées douces : mots qui sortent du flou, blocs qui montent en place. */
+@keyframes word-in {
+  from { opacity: 0; filter: blur(5px); }
+  to { opacity: 1; filter: none; }
+}
+
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes slide-in {
+  from { opacity: 0; transform: translateX(-8px); }
+  to { opacity: 1; transform: none; }
+}
+
 @keyframes scrim-in {
   from { opacity: 0; }
 }

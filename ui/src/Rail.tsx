@@ -79,15 +79,18 @@ function readFoldedGroups(): Set<string> {
 const isGroup = (value: unknown): value is ProjectGroup => typeof value === 'object' && value !== null
   && typeof (value as ProjectGroup).id === 'string' && typeof (value as ProjectGroup).name === 'string' && typeof (value as ProjectGroup).color === 'string'
 
-const LIVE_RING_MAX = 6
+const LIVE_DOTS_MAX = 3
 
-/** Une comète par conversation en cours, réparties à égale distance sur
- *  l'anneau : le nombre se lit d'un coup d'œil, au-delà de six on ne compte plus. */
-function LiveRing({ count }: { count: number }) {
-  const shown = Math.min(count, LIVE_RING_MAX)
-  const period = 360 / shown
-  const style = { '--live-period': `${period}deg`, '--live-arc': `${Math.min(120, period * 0.55)}deg` } as CSSProperties
-  return <span className="rail-live-ring" data-count={shown} style={style} aria-hidden="true" />
+/** Une pastille sombre sous l'avatar, un point par conversation en cours
+ *  (trois au plus) qui ondule : l'avatar ne tourne plus, et le nombre se lit
+ *  d'un coup d'œil. Le compte exact reste dans le titre de la tuile. */
+function LiveDots({ count }: { count: number }) {
+  const shown = Math.min(count, LIVE_DOTS_MAX)
+  return (
+    <span className="rail-live-dots" data-count={count} aria-hidden="true">
+      {Array.from({ length: shown }, (_, index) => <i key={index} />)}
+    </span>
+  )
 }
 
 const ARCHIVE_OPEN_KEY = 'pupitre.rail.archiveOpen'
@@ -388,7 +391,7 @@ export const Rail = memo(function Rail({
           >
             <span className="rail-avatar-slot">
               <ProjectAvatar project={project} />
-              {liveCount > 0 ? <LiveRing count={liveCount} /> : null}
+              {liveCount > 0 ? <LiveDots count={liveCount} /> : null}
               {unread > 0 ? (
                 <span className="rail-project-count" aria-hidden="true">{unread > 9 ? '9+' : unread}</span>
               ) : null}

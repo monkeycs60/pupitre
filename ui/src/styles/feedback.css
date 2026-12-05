@@ -6,9 +6,13 @@
   position: relative;
   flex: 0 3 auto;
   min-width: 160px;
+  /* Même plafond que l'île : sinon l'enveloppe prend la largeur du titre
+     entier et éloigne la bulle Jarvis de l'île. */
+  max-width: 340px;
 }
 
 .fleet-island {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -83,6 +87,40 @@
 }
 
 .fleet-island-title strong { color: var(--text); font-weight: 600; }
+
+/* Un agent travaille : la comète de la ligne « En cours » fait aussi le tour
+   de l'île, et de chaque ligne en cours du tableau qui en sort. */
+.fleet-island.is-running::after,
+.activity-board-row.is-running::after {
+  --comet-angle: 0deg;
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  background: conic-gradient(
+    from var(--comet-angle),
+    transparent 0deg 180deg,
+    color-mix(in srgb, var(--accent) 45%, transparent) 260deg,
+    var(--accent-bright) 325deg,
+    var(--text-strong) 345deg,
+    transparent 360deg
+  );
+  border-radius: inherit;
+  -webkit-mask: linear-gradient(black 0 0) content-box, linear-gradient(black 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(black 0 0) content-box exclude, linear-gradient(black 0 0);
+  pointer-events: none;
+  animation: comet-orbit 3s linear infinite;
+  content: '';
+}
+
+.activity-board-row.is-running {
+  position: relative;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.activity-board-row.is-running::after {
+  inset: 0;
+}
 
 .fleet-island.is-idle { border-color: color-mix(in srgb, var(--unread) 40%, var(--border)); }
 .fleet-island.is-quiet { color: var(--text-faint); }
@@ -683,7 +721,9 @@
   .toast-life { animation-duration: var(--toast-life, 6s) !important; }
   .nudge, .nudge.is-leaving-left, .nudge.is-leaving-right { animation: none; }
   .fleet-island-dot::after,
-  .activity-board-dot::after { animation: none !important; }
+  .activity-board-dot::after,
+  .fleet-island.is-running::after,
+  .activity-board-row.is-running::after { animation: none !important; }
 }
 
 .fleet-island-badge.is-unread {
