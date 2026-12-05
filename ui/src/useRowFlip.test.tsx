@@ -8,7 +8,7 @@ const { cleanup, render } = await import('@testing-library/react')
 const { useRowFlip } = await import('./useRowFlip')
 
 const ROW = 34
-const calls: Array<{ id: string; keyframes: Keyframe[] }> = []
+const calls: Array<{ id: string; element: HTMLElement; keyframes: Keyframe[] }> = []
 const originalAnimate = HTMLElement.prototype.animate
 const originalOffsetTop = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetTop')
 
@@ -37,7 +37,7 @@ function install() {
     },
   })
   HTMLElement.prototype.animate = function (this: HTMLElement, keyframes: Keyframe[] | PropertyIndexedKeyframes | null) {
-    calls.push({ id: this.dataset.conversationId ?? this.dataset.flipKey ?? '', keyframes: keyframes as Keyframe[] })
+    calls.push({ id: this.dataset.conversationId ?? this.dataset.flipKey ?? '', element: this, keyframes: keyframes as Keyframe[] })
     return { finished: Promise.resolve(), cancel() {} } as unknown as Animation
   } as typeof HTMLElement.prototype.animate
 }
@@ -82,4 +82,16 @@ test('un simple tri ou un grand remaniement ne fait rien glisser', () => {
   expect(calls).toHaveLength(0)
   rerender(<List groups={[['other', ['b', 'a', 'c', 'd', 'e']]]} />)
   expect(calls).toHaveLength(0)
+})
+
+test("l'en-tête d'un groupe qui se vide s'efface en fondu puis quitte la page", async () => {
+  install()
+  const { rerender, container } = render(<List groups={[['live', ['a']], ['plain', ['b']]]} />)
+  rerender(<List groups={[['plain', ['a', 'b']]]} />)
+  const ghost = calls.find((call) => call.element.textContent === 'live')
+  expect(ghost?.keyframes.map((frame) => frame.opacity)).toEqual([1, 0])
+  expect(ghost?.element.getAttribute('aria-hidden')).toBe('true')
+  expect(container.querySelectorAll('[data-flip-key]')).toHaveLength(1)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(container.textContent).not.toContain('live')
 })
