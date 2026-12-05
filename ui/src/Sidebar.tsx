@@ -21,6 +21,7 @@ import { ProviderMark } from './ProviderMark'
 import { shortenHomePath } from './projectInitials'
 import { ProjectAvatar } from './ProjectAvatar'
 import { useNow } from './useNow'
+import { useRowFlip } from './useRowFlip'
 import { branchOfWorktree } from './conversationBranch'
 import { Icon } from './Icon'
 import { applicationsForConversation, PortChip } from './PortChip'
@@ -431,6 +432,8 @@ export const Sidebar = memo(function Sidebar({
   // La seconde n'alimente que le chrono des conversations live ; au repos, ce
   // tick re-rendait toute la sidebar (groupes, tris, previews) chaque seconde.
   const now = useNow(activeFleet.length > 0 || runningSubtasks > 0 ? 1_000 : 30_000)
+  const navigationListRef = useRef<HTMLDivElement>(null)
+  useRowFlip(navigationListRef)
   const [answeredSnapshot, setAnsweredSnapshot] = useState(conversations)
   const [landedAt, setLandedAt] = useState<ReadonlyMap<string, number>>(() => new Map())
   if (answeredSnapshot !== conversations) {
@@ -1000,7 +1003,7 @@ export const Sidebar = memo(function Sidebar({
           </button>
         ) : null}
 
-        <div className="navigation-list">
+        <div className="navigation-list" ref={navigationListRef}>
           {aiMode && selectedProject !== null ? (
             <ConversationAiResults
               state={aiSearch}
@@ -1048,8 +1051,8 @@ export const Sidebar = memo(function Sidebar({
                 : `${nextCount} autre${plural}`
               const repeatsTicket = group.ticketKey != null
               return (
-              <div className={`conv-group is-${group.kind ?? 'plain'}`} key={group.key}>
-                <div className="conv-group-header">
+              <div className={`conv-group is-${group.kind ?? 'plain'}`} key={group.key} data-group-key={group.key}>
+                <div className="conv-group-header" data-flip-key={`head:${group.key}`}>
                   <button
                     type="button"
                     className="conv-group-toggle"
@@ -1240,7 +1243,7 @@ export const Sidebar = memo(function Sidebar({
                 )
                 })}
                 {!isCollapsed && (hiddenCount > 0 || isExpanded) ? (
-                  <div className="conv-group-more-row">
+                  <div className="conv-group-more-row" data-flip-key={`more:${group.key}`}>
                     {hiddenCount > 0 ? (
                       <button
                         type="button"

@@ -84,7 +84,7 @@ export function ConversationTriageBar({ projectId, version, onChanged }: {
   if (state.mode === 'preview' && state.proposals.length > 0) {
     const count = state.proposals.length
     bar = (
-      <div className="conversation-tidy">
+      <div className="conversation-tidy" data-flip-key="tidy">
         <Icon name="archive" size={14} />
         <span><strong>{count}</strong> conversation{count > 1 ? 's' : ''} à ranger selon le tri</span>
         <button type="button" onClick={() => { track('triage.review', { count }, projectId); setDialog('review') }}>Relire</button>
@@ -92,7 +92,7 @@ export function ConversationTriageBar({ projectId, version, onChanged }: {
     )
   } else if (state.mode === 'preview' && state.running) {
     bar = (
-      <div className="conversation-tidy">
+      <div className="conversation-tidy" data-flip-key="tidy">
         <Icon name="archive" size={14} />
         <span>Le tri relit les conversations…</span>
       </div>
@@ -100,7 +100,7 @@ export function ConversationTriageBar({ projectId, version, onChanged }: {
   } else if (archivedHere.length > 0) {
     const count = archivedHere.length
     bar = (
-      <div className="conversation-tidy">
+      <div className="conversation-tidy" data-flip-key="tidy">
         <Icon name="archive" size={14} />
         <span><strong>{count}</strong> rangée{count > 1 ? 's' : ''} par le tri</span>
         <button type="button" onClick={() => setDialog('archived')}>Voir</button>
