@@ -567,7 +567,7 @@ export const Rail = memo(function Rail({
         ) : null}
         {error ? <p role="alert" className="rail-error">{error}</p> : null}
       </div>
-      {quotas ? <div className="rail-footer"><QuotaRings snapshot={quotas} providers={quotaProviders} /></div> : null}
+      {quotas && quotaProviders?.length !== 0 ? <div className="rail-footer"><QuotaRings snapshot={quotas} providers={quotaProviders} /></div> : null}
       {popup?.kind === 'menu' && popupProject ? (
         <ProjectMenu
           project={popupProject}

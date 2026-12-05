@@ -18,11 +18,6 @@ import { HelpLink } from './HelpLink'
 import { PROVIDER_LABELS, PROVIDER_SHORT_LABELS } from './modelOptions'
 import { QUOTA_PROVIDERS } from './quotaProviders'
 
-/**
- * Nom affiché du provider, pris à la source unique (`modelOptions`) : deux
- * tables finissaient par diverger. La ligne compacte ci-dessous, bornée à
- * 44 px pour ce nom, prend la variante courte.
- */
 const PROVIDER_NAMES = PROVIDER_LABELS
 
 /* Seuil réellement critique : la couleur d'alerte n'apparaît qu'à partir
@@ -101,12 +96,11 @@ function ProviderQuota({ provider, state, now }: {
   )
 }
 
-function QuotaTooltip({ provider, state, now, id, className = '' }: {
+function QuotaTooltip({ provider, state, now, id }: {
   provider: Provider
   state: QuotaState | null
   now: number
   id: string
-  className?: string
 }) {
   const summary = quotaSummary(provider, state, now)
   const stale = state !== null && quotaStateFreshness(state, now).stale
@@ -122,7 +116,7 @@ function QuotaTooltip({ provider, state, now, id, className = '' }: {
   }
 
   return (
-    <div className={`quota-status-tooltip${className ? ` ${className}` : ''}`} id={id} role="tooltip">
+    <div className="quota-status-tooltip" id={id} role="tooltip">
       <div className="quota-status-tooltip-header">
         <strong>{PROVIDER_NAMES[provider]}</strong>
         <span>{stale ? `Dernier relevé ${freshness.label}` : 'Usage et réinitialisation'}</span>
@@ -164,86 +158,12 @@ function QuotaTooltip({ provider, state, now, id, className = '' }: {
   )
 }
 
-function CompactProviderQuota({ provider, state, now, onAuthenticate, authentication }: {
-  provider: Provider
-  state: QuotaState | null
-  now: number
-  onAuthenticate: (provider: Provider) => void
-  authentication: 'idle' | 'running' | 'error'
-}) {
-  const summary = quotaSummary(provider, state, now)
-  const freshness = quotaStateFreshness(state, now)
-  const stale = state !== null && freshness.stale
-  const usedPercent = summary.usedPercent === null
-    ? null
-    : Math.min(100, Math.max(0, summary.usedPercent))
-  const detail = [summary.headline, summary.note].filter(Boolean).join(' · ')
-  const signals = quotaStateSignals(provider, state, now)
-  const tooltipId = `quota-status-${provider}`
-  const gaugeClassName = [
-    'quota-status-gauge',
-    stale ? 'is-stale' : '',
-    usedPercent === null ? 'is-unknown' : '',
-    signals.weeklyEnding ? 'is-weekly-ending' : '',
-    signals.lastHour ? 'is-last-hour' : '',
-  ].filter(Boolean).join(' ')
-
-  return (
-    <div
-      className={`quota-status-row${freshness.stale ? ' can-reconnect' : ''}`}
-      tabIndex={0}
-      aria-describedby={tooltipId}
-      aria-label={`${PROVIDER_NAMES[provider]} — ${stale ? `données périmées, dernier relevé ${freshness.label}` : detail}`}
-    >
-      {/* La colonne fait 44 px : « OpenCode Go (Reasonix) » y serait tronqué,
-          d'où la variante courte — le nom complet reste dans les libellés
-          d'accessibilité et dans l'infobulle. */}
-      <span className="quota-status-provider">{PROVIDER_SHORT_LABELS[provider]}</span>
-      {usedPercent !== null ? (
-        <span
-          className={`${gaugeClassName}${usedPercent >= CRITICAL_PERCENT ? ' is-critical' : ''}`}
-          role="meter"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(usedPercent)}
-          aria-label={stale
-            ? `${PROVIDER_NAMES[provider]} — dernier relevé périmé : ${Math.round(usedPercent)} % utilisé`
-            : `${PROVIDER_NAMES[provider]} — ${Math.round(usedPercent)} % utilisé`}
-        >
-          <span style={{ width: `${usedPercent}%` }} />
-        </span>
-      ) : (
-        <span className={gaugeClassName} aria-hidden="true" />
-      )}
-      <span className={`quota-status-value${stale ? ' is-stale' : ''}`} title={stale ? `Données périmées · dernier relevé ${freshness.label}` : undefined}>
-        {authentication === 'running'
-          ? 'connexion…'
-          : authentication === 'error'
-            ? 'connexion requise'
-            : stale ? (usedPercent === null ? 'périmé' : `${Math.round(usedPercent)} %`) : summary.headline}
-      </span>
-
-      {freshness.stale ? (
-        <button
-          type="button"
-          className="quota-status-reconnect"
-          onClick={() => onAuthenticate(provider)}
-          disabled={authentication === 'running'}
-          aria-label={`Reconnecter ${PROVIDER_NAMES[provider]}`}
-          title={`Ouvrir ${PROVIDER_NAMES[provider]} dans un terminal pour renouveler la connexion`}
-        />
-      ) : null}
-
-      <QuotaTooltip provider={provider} state={state} now={now} id={tooltipId} />
-    </div>
-  )
-}
-
-function QuotaRing({ provider, state, now, status, onActivate }: {
+function QuotaRing({ provider, state, now, status, error, onActivate }: {
   provider: Provider
   state: QuotaState | null
   now: number
   status: 'idle' | 'running' | 'error'
+  error: string | null
   onActivate: (reconnect: boolean) => void
 }) {
   const summary = quotaSummary(provider, state, now)
@@ -270,7 +190,7 @@ function QuotaRing({ provider, state, now, status, onActivate }: {
   const detail = status === 'running'
     ? (freshness.stale ? 'connexion…' : 'relève…')
     : status === 'error'
-      ? (freshness.stale ? 'connexion requise' : 'relève impossible')
+      ? (error ?? (freshness.stale ? 'connexion requise' : 'relève impossible'))
       : stale ? `relevé ${freshness.label}` : summary.headline
 
   return (
@@ -283,14 +203,15 @@ function QuotaRing({ provider, state, now, status, onActivate }: {
         disabled={status === 'running'}
         aria-describedby={tooltipId}
         aria-label={`${name} — ${reading}. Cliquer pour ${action}`}
+        title={status === 'error' && error !== null ? error : undefined}
       >
         <span className="quota-ring-value" aria-hidden="true">{used === null ? '–' : Math.round(used)}</span>
       </button>
-      <span className="quota-ring-label" aria-hidden="true">
-        <strong>{PROVIDER_SHORT_LABELS[provider]}</strong>
-        <span>{detail}</span>
+      <span className="quota-ring-label">
+        <strong aria-hidden="true">{PROVIDER_SHORT_LABELS[provider]}</strong>
+        <span role={status === 'error' ? 'status' : undefined} aria-hidden={status === 'error' ? undefined : true}>{detail}</span>
       </span>
-      <QuotaTooltip provider={provider} state={state} now={now} id={tooltipId} className="quota-ring-tooltip" />
+      <QuotaTooltip provider={provider} state={state} now={now} id={tooltipId} />
     </div>
   )
 }
@@ -310,7 +231,7 @@ export function QuotaRings({
 }) {
   const now = useNow()
   const [running, setRunning] = useState<Provider | null>(null)
-  const [failed, setFailed] = useState<Provider | null>(null)
+  const [failed, setFailed] = useState<{ provider: Provider; message: string | null } | null>(null)
 
   async function activate(provider: Provider, reconnect: boolean) {
     if (running !== null) return
@@ -318,8 +239,8 @@ export function QuotaRings({
     setFailed(null)
     try {
       await (reconnect ? onAuthenticate(provider) : onRefresh())
-    } catch {
-      setFailed(provider)
+    } catch (error: unknown) {
+      setFailed({ provider, message: error instanceof Error && error.message ? error.message : null })
     } finally {
       setRunning(null)
     }
@@ -333,95 +254,12 @@ export function QuotaRings({
           provider={provider}
           state={snapshot[provider] ?? null}
           now={now}
-          status={running === provider ? 'running' : failed === provider ? 'error' : 'idle'}
+          status={running === provider ? 'running' : failed?.provider === provider ? 'error' : 'idle'}
+          error={failed?.provider === provider ? failed.message : null}
           onActivate={(reconnect) => void activate(provider, reconnect)}
         />
       ))}
     </div>
-  )
-}
-
-/** Résumé permanent et compact affiché sous la liste des conversations. */
-export function QuotaStatus({
-  snapshot,
-  providers = QUOTA_PROVIDERS,
-  onRefresh = refreshQuotas,
-  onAuthenticate = authenticateQuotaProvider,
-}: {
-  snapshot: QuotaSnapshot
-  providers?: readonly Provider[]
-  onRefresh?: () => Promise<QuotaSnapshot>
-  onAuthenticate?: (provider: Provider) => Promise<QuotaSnapshot>
-}) {
-  const now = useNow()
-  const [isRefreshing, setIsRefreshing] = useState(false)
-  const [refreshError, setRefreshError] = useState<string | null>(null)
-  const [authenticating, setAuthenticating] = useState<Provider | null>(null)
-  const [authenticationError, setAuthenticationError] = useState<Provider | null>(null)
-
-  async function handleAuthenticate(provider: Provider) {
-    if (authenticating !== null) return
-    setAuthenticating(provider)
-    setAuthenticationError(null)
-    try {
-      await onAuthenticate(provider)
-    } catch {
-      setAuthenticationError(provider)
-    } finally {
-      setAuthenticating(null)
-    }
-  }
-
-  async function handleRefresh() {
-    if (isRefreshing) return
-    setIsRefreshing(true)
-    setRefreshError(null)
-    try {
-      await onRefresh()
-    } catch (error: unknown) {
-      setRefreshError(error instanceof Error && error.message ? error.message : 'Relève impossible.')
-    } finally {
-      setIsRefreshing(false)
-    }
-  }
-
-  return (
-    <section className="quota-status" aria-label="Usage des quotas">
-      {providers.map((provider) => (
-        <CompactProviderQuota
-          key={provider}
-          provider={provider}
-          state={snapshot[provider] ?? null}
-          now={now}
-          onAuthenticate={(selected) => void handleAuthenticate(selected)}
-          authentication={authenticating === provider
-            ? 'running'
-            : authenticationError === provider ? 'error' : 'idle'}
-        />
-      ))}
-      <div className="quota-status-actions">
-        {refreshError !== null && !isRefreshing && (
-          <span className="quota-refresh-error" role="status">{refreshError}</span>
-        )}
-        <button
-          type="button"
-          className={`quota-refresh-icon${isRefreshing ? ' is-running' : ''}${refreshError !== null ? ' is-failed' : ''}`}
-          onClick={() => void handleRefresh()}
-          disabled={isRefreshing}
-          aria-label={isRefreshing
-            ? 'Relève des quotas en cours'
-            : refreshError !== null ? `${refreshError} Réessayer` : 'Actualiser les quotas'}
-          title={refreshError ?? 'Actualiser les quotas'}
-        >
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <g stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
-              <path d="M13.5 2.5V5H11" />
-            </g>
-          </svg>
-        </button>
-      </div>
-    </section>
   )
 }
 

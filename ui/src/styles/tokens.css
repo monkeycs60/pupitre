@@ -764,9 +764,4 @@ pre {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
-
-  .quota-status-gauge.is-last-hour,
-  .quota-status-gauge.is-last-hour > span {
-    animation: none !important;
-  }
 }

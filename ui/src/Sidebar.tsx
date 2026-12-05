@@ -12,8 +12,7 @@ import {
   setConversationPinned,
   setConversationPermissionMode,
 } from './api'
-import type { Conversation, ConversationNudge, FleetItem, Project, Provider, QuotaSnapshot, WorkspaceView } from './types'
-import { QuotaStatus } from './QuotaBar'
+import type { Conversation, ConversationNudge, FleetItem, Project, WorkspaceView } from './types'
 import { ArchivedFilterResults, ConversationAiResults, type AiSearchState } from './ConversationAiResults'
 import { ConversationTriageBar } from './ConversationTriage'
 import { ProjectSettingsDialog } from './ProjectSettingsDialog'
@@ -41,8 +40,6 @@ declare global {
 }
 
 interface SidebarProps {
-  quotas?: QuotaSnapshot
-  quotaProviders?: Provider[]
   /** Questions et choix que des agents attendent ; leurs conversations passent dans « À toi ». */
   nudges?: ConversationNudge[]
   activeSection?: ProjectSection | null
@@ -413,8 +410,6 @@ const ENTER_STAGGER_LIMIT = 24
 
 export const Sidebar = memo(function Sidebar({
   selectedProject,
-  quotas,
-  quotaProviders,
   nudges = [],
   activeSection = null,
   onSectionSelect,
@@ -1457,13 +1452,6 @@ export const Sidebar = memo(function Sidebar({
         />
       ) : null}
 
-      {quotas && quotaProviders?.length !== 0 ? (
-        <div className="sidebar-footer sidebar-footer--compact">
-          <div className="sidebar-quotas">
-            <QuotaStatus snapshot={quotas} providers={quotaProviders} />
-          </div>
-        </div>
-      ) : null}
     </aside>
   )
 })

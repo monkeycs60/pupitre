@@ -1274,8 +1274,6 @@ function App() {
       <Sidebar
         selectedProject={selectedProject}
         selectedConversation={selectedConversation}
-        quotas={quotas.snapshot}
-        quotaProviders={quotas.visibleProviders}
         nudges={nudges.items}
         activeSection={projectSurface?.section ?? null}
         onSectionSelect={(section) => {
