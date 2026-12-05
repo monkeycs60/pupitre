@@ -102,6 +102,11 @@ const DESCRIPTION =
   + "Pupitre l’agrandit au clic et fait défiler tous les médias du document. L’aperçu bloque les médias chargés depuis une URL ; "
   + "une vidéo blob: ou un dessin dans un <canvas> ne s’agrandit pas.";
 
+export const MAISON_INSTRUCTION =
+  "Mémoire de l'utilisateur : hors de la Maison, un fait durable sur lui appris dans la conversation et qui dépasse ce projet "
+  + "(préférence générale, personne, échéance, outil, décision) se confie à la Maison avec l'outil note_maison, "
+  + "puis se signale en une ligne dans la réponse, avant les blocs TODO et FOLLOW-UP. Jamais un fait sur le code du projet, jamais un secret.";
+
 export interface PupitreServerContext {
   conversationId: string;
   port: number;
@@ -113,7 +118,7 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
   const baseUrl = () => context ? `http://127.0.0.1:${context.port}` : envBaseUrl();
   const server = new McpServer(
     { name: "pupitre", version: "0.1.0" },
-    { instructions: `Publie les documents et les passages de code expliqués comme artefacts natifs de la conversation.\n\n${PUPITRE_UI_CATALOG}` },
+    { instructions: `Publie les documents et les passages de code expliqués comme artefacts natifs de la conversation.\n\n${MAISON_INSTRUCTION}\n\n${PUPITRE_UI_CATALOG}` },
   );
   if (context?.voiceCall) registerVoiceTools(server, { callId: () => conversationId(), baseUrl });
   const inputSchema = {
@@ -289,6 +294,28 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
       return text(renderConversationBrief(await response.json() as ConversationBrief));
     } catch (error) {
       return text(`Lecture impossible : ${error instanceof Error ? error.message : String(error)}`, true);
+    }
+  });
+  server.registerTool("note_maison", {
+    title: "Confier un fait à la Maison",
+    description: "Confie à la Maison, la mémoire de l'utilisateur, un fait durable sur lui appris dans cette conversation : une préférence générale, une personne, une échéance, un outil, une décision qui dépasse ce projet. "
+      + "Seulement ce qu'il a dit ou confirmé. Jamais un fait sur le code de ce projet, jamais un mot de passe, un code ou un numéro sensible. "
+      + "Une idée par note. La Maison la rangera à sa place dans son wiki. Signale la note en une ligne dans ta réponse, avant les blocs TODO et FOLLOW-UP : « Noté pour la Maison : … ».",
+    inputSchema: {
+      fact: z.string().min(1).max(600).describe("Le fait, en une phrase compréhensible sans la conversation, avec le nom des personnes et les dates exactes."),
+    },
+  }, async (args: { fact: string }) => {
+    try {
+      const response = await fetch(`${baseUrl()}/api/maison/notes`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ conversationId: conversationId(), fact: args.fact }),
+      });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      const noted = await response.json() as { maison: string; file: string };
+      return text(`Noté dans ${noted.file} de la Maison (${noted.maison}). Elle le rangera à sa place.`);
+    } catch (error) {
+      return text(`Note impossible : ${error instanceof Error ? error.message : String(error)}`, true);
     }
   });
   server.registerTool("add_todo", {

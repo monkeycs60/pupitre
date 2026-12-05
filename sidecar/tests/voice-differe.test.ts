@@ -130,8 +130,9 @@ test("premier tour : conversation Claude dans la Maison, consignes hors du fil",
   expect(created[0]).toMatchObject({ projectId: "p-maison", provider: "claude", model: "opus-5.5", effort: "low", firstMessage: "Appel vocal" });
   expect(turns[0]!.prompt).toBe("Appel vocal");
   expect(turns[0]!.options.responseFormat).toBe(false);
-  expect(turns[0]!.options.preamble).toContain("wiki/films.md");
-  expect(turns[0]!.options.preamble).toContain("wiki/gens/");
+  expect(turns[0]!.options.preamble).toContain("wiki/README.md");
+  expect(turns[0]!.options.preamble).toContain("section « Appel vocal »");
+  expect(turns[0]!.options.preamble).not.toMatch(/Clément|Vrac|affilae|Firecrawl/);
   expect(turns[0]!.options.preamble).toContain("Projets ouverts : Affilae, Recall People.");
   expect(turns[0]!.options.preamble).toContain("dis seulement que tu écoutes");
   expect(turns[0]!.options.preamble).toContain("pupitre-ui");
@@ -204,7 +205,7 @@ test("fin d'appel : le rangement part sans attendre la réponse, consignes hors 
   ]);
   expect(turns[1]!.prompt).toBe("Fin de l'appel vocal.");
   expect(turns[1]!.options.preamble).toContain("L'appel vocal est terminé");
-  expect(turns[1]!.options.preamble).toContain("Commit puis push");
+  expect(turns[1]!.options.preamble).toContain("push si le CLAUDE.md de la Maison le demande");
 });
 
 test("sans projet Maison, le premier tour échoue proprement", async () => {

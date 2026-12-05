@@ -335,7 +335,7 @@ test("au début d’un appel, les agents au travail et les questions non lues re
   expect(views.every((view) => view.origin === "followed")).toBe(true);
   expect(views.find((view) => view.conversationId === working.id)).toMatchObject({ state: "running", news: null, projectName: "affilae-mono" });
   expect(views.find((view) => view.conversationId === asking.id)).toMatchObject({ state: "question", answer: "Quel format garder ?" });
-  expect(h.agents.news(call.id, asking.id).preamble).toContain("attend une réponse de Clément");
+  expect(h.agents.news(call.id, asking.id).preamble).toContain("attend une réponse de l'utilisateur");
   expect(h.agents.overview(call.id).map((view) => view.conversationId)).toContain(working.id);
 });
 

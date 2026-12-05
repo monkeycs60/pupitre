@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import instructions from "../maison/instructions.md" with { type: "text" };
@@ -119,4 +119,27 @@ export function ensureMaison(deps: MaisonDeps): MaisonOutcome {
   projects.moveToTop(project.id);
   remember(project, target.scaffold ? "created" : "adopted-folder");
   return { kind: target.scaffold ? "created" : "adopted", project: projects.get(project.id)! };
+}
+
+export const MAISON_INBOX = "wiki/a-ranger.md";
+const INBOX_HEADER = "# À ranger\n\nFaits confiés par les conversations des autres projets. La Maison les range à leur place dans le wiki, puis vide ce fichier.\n\n";
+const MAX_NOTE_CHARS = 600;
+
+export class MaisonNoteError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+export function appendMaisonNote(maisonPath: string, note: { fact: string; project: string; conversation: string; date?: Date }): string {
+  const fact = note.fact.replace(/\s+/g, " ").trim();
+  if (!fact) throw new MaisonNoteError(400, "fait vide");
+  if (fact.length > MAX_NOTE_CHARS) throw new MaisonNoteError(400, `fait trop long : ${MAX_NOTE_CHARS} caractères au plus, une seule idée par note`);
+  const file = join(maisonPath, MAISON_INBOX);
+  mkdirSync(join(file, ".."), { recursive: true });
+  if (!existsSync(file)) writeFileSync(file, INBOX_HEADER);
+  const day = (note.date ?? new Date()).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" });
+  const conversation = note.conversation.replace(/\s+/g, " ").trim();
+  appendFileSync(file, `- ${day} · ${note.project} · « ${conversation} » : ${fact}\n`);
+  return MAISON_INBOX;
 }

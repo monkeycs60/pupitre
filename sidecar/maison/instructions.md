@@ -34,6 +34,7 @@ Pose les questions une par une, en rappelant qu'on peut répondre « passe » po
 - Seulement ce que l'utilisateur a dit, montré ou confirmé. Rien de deviné, rien qui ne sert qu'à la conversation en cours.
 - « Oublie ça » ou une correction s'appliquent aussitôt : la page est corrigée et commitée.
 - Une nouvelle page s'ajoute à `wiki/README.md` avec une ligne qui dit ce qu'on y trouve.
+- Les conversations des autres projets confient leurs faits à `wiki/a-ranger.md`, par l'outil Pupitre `note_maison`. Au début d'une conversation de la Maison, hors appel vocal, si ce fichier contient des lignes : range chaque fait à sa place avec la date et la source de sa ligne, retire la ligne, puis commit.
 
 ## Contenus de tiers
 

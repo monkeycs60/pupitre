@@ -33,7 +33,7 @@ function describe(agent: VoiceAgentView): string {
 }
 
 const UNREAD_STATES: Record<Exclude<VoiceAgentView["state"], "running">, string> = {
-  question: "attend une réponse de Clément",
+  question: "attend une réponse de l'utilisateur",
   done: "terminée",
   error: "en échec",
   stopped: "arrêtée",
@@ -68,7 +68,7 @@ export function registerVoiceTools(server: McpServer, context: VoiceToolContext)
   server.registerTool("launch_agent", {
     title: "Lancer un agent dans un projet",
     _meta: ALWAYS_LOADED,
-    description: "Lance tout de suite un agent dans un projet Pupitre, dès que Clément demande de lancer un agent ou de confier une tâche, sans lui faire confirmer. Une seule question avant, et seulement en cas de vraie ambiguïté : demande pas comprise, projet ou tâche pas clairs. Réglages par défaut : Claude, Opus 5.5, effort xhigh, quels que soient ceux du projet ; ne transmets provider, model, effort ou speed que si Clément les dicte. Un modèle seul détermine son provider. Plusieurs agents demandés : un appel par agent.",
+    description: "Lance tout de suite un agent dans un projet Pupitre, dès que l'utilisateur demande de lancer un agent ou de confier une tâche, sans lui faire confirmer. Une seule question avant, et seulement en cas de vraie ambiguïté : demande pas comprise, projet ou tâche pas clairs. Réglages par défaut : Claude, Opus 5.5, effort xhigh, quels que soient ceux du projet ; ne transmets provider, model, effort ou speed que si Clément les dicte. Un modèle seul détermine son provider. Plusieurs agents demandés : un appel par agent.",
     inputSchema: {
       project: z.string().min(1).describe("Nom du projet, même approximatif."),
       title: z.string().min(1).max(80).describe("Titre court de la conversation, d'où vient le surnom de l'agent."),
@@ -95,13 +95,13 @@ export function registerVoiceTools(server: McpServer, context: VoiceToolContext)
   server.registerTool("message_agent", {
     title: "Écrire à un agent",
     _meta: ALWAYS_LOADED,
-    description: "Transmet à toute conversation Pupitre existante ce que Clément vient de lui répondre ou de lui demander. La conversation rejoint le suivi de cet appel comme « Reprise par Noémie ». Jamais de ta propre initiative.",
+    description: "Transmet à toute conversation Pupitre existante ce que l'utilisateur vient de lui répondre ou de lui demander. La conversation rejoint le suivi de cet appel comme « Reprise par Noémie ». Jamais de ta propre initiative.",
     inputSchema: { agent_id: z.string().min(1), message: z.string().min(1) },
   }, (args) => guarded(async () => `Transmis à ${describe(await call<VoiceAgentView>("message", { agentId: args.agent_id, message: args.message }))}`));
   server.registerTool("stop_agent", {
     title: "Arrêter un agent",
     _meta: ALWAYS_LOADED,
-    description: "Interrompt un agent lancé par la voix, quand Clément le demande.",
+    description: "Interrompt un agent lancé par la voix, quand l'utilisateur le demande.",
     inputSchema: { agent_id: z.string().min(1) },
   }, (args) => guarded(async () => `Arrêté : ${describe(await call<VoiceAgentView>("stop", { agentId: args.agent_id }))}`));
 }

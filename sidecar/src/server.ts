@@ -142,6 +142,7 @@ import { UI_EVENT_RETENTION_DAYS, validUiEvents, type UiEventStore } from "./sto
 import type { JarvisService } from "./jarvis";
 import type { VoiceDiffere } from "./voice-differe";
 import { refreshProjectPointers } from "./project-pointers";
+import { appendMaisonNote, MaisonNoteError } from "./maison";
 import { handleImageSearch } from "./image-search";
 
 type EventListener = (conversationId: string, event: StoredEvent) => void;
@@ -2821,6 +2822,27 @@ export function createServer(deps: ServerDeps) {
           }
           if (!deps.workflows.delete(workflowId)) throw new HttpError(404, "workflow inconnu");
           return empty(204);
+        }
+
+        if (request.method === "POST" && pathname === "/api/maison/notes") {
+          const body = await readObject(request);
+          const conversation = typeof body.conversationId === "string" ? deps.conversations.get(body.conversationId) : null;
+          if (!conversation) throw new HttpError(404, "conversation Pupitre introuvable");
+          const maison = deps.projects.maison();
+          if (!maison) throw new HttpError(404, "aucune Maison dans Pupitre : le fait n'est pas noté");
+          if (conversation.project_id === maison.id) throw new HttpError(409, "conversation de la Maison : écris directement dans son wiki, selon son CLAUDE.md");
+          const project = deps.projects.get(conversation.project_id);
+          try {
+            const file = appendMaisonNote(maison.path, {
+              fact: typeof body.fact === "string" ? body.fact : "",
+              project: project?.name ?? "projet inconnu",
+              conversation: conversation.title,
+            });
+            return json({ maison: maison.path, file }, 201);
+          } catch (error) {
+            if (error instanceof MaisonNoteError) throw new HttpError(error.status, error.message);
+            throw error;
+          }
         }
 
         if (request.method === "POST" && pathname === "/api/todo-inbox") {

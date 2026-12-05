@@ -2367,6 +2367,42 @@ test("TODO HTTP endpoints preserve prepared configuration and reject protected f
   }
 });
 
+test("note_maison : un fait appris dans un autre projet attend dans wiki/a-ranger.md de la Maison", async () => {
+  const { deps, server } = current!;
+  const root = mkdtempSync(join(tmpdir(), "pupitre-maison-note-"));
+  try {
+    const code = deps.projects.create({ name: "site", path: join(root, "site") });
+    const conversation = deps.conversations.create({ projectId: code.id, provider: "claude", model: "sonnet-5.5", effort: "low", firstMessage: "Refonte du formulaire" });
+    const note = (conversationId: string, fact: string) => postJson("/api/maison/notes", { conversationId, fact });
+    expect((await note(conversation.id, "Préfère les réponses courtes.")).status).toBe(404);
+
+    mkdirSync(join(root, "maison"));
+    const maison = deps.projects.create({ name: "Maison", path: join(root, "maison") });
+    deps.projects.markMaison(maison.id);
+    const mcp = createPupitreServer({ conversationId: conversation.id, port: server.port! });
+    const client = new Client({ name: "maison-note", version: "1" });
+    const [left, right] = InMemoryTransport.createLinkedPair();
+    await Promise.all([mcp.connect(left), client.connect(right)]);
+    try {
+      expect(client.getInstructions()).toContain("note_maison");
+      const result = await client.callTool({ name: "note_maison", arguments: { fact: "Préfère les réponses courtes,\nsans tableau." } });
+      expect(result.isError).not.toBe(true);
+      expect((result.content as Array<{ text: string }>)[0]!.text).toContain("wiki/a-ranger.md");
+    } finally {
+      await client.close();
+    }
+    const inbox = readFileSync(join(root, "maison", "wiki", "a-ranger.md"), "utf8");
+    expect(inbox).toStartWith("# À ranger");
+    expect(inbox).toMatch(/\n- \d{2}\/\d{2}\/\d{4} · site · « .+ » : Préfère les réponses courtes, sans tableau\.\n$/);
+
+    const inMaison = deps.conversations.create({ projectId: maison.id, provider: "claude", model: "sonnet-5.5", effort: "low", firstMessage: "Bonjour" });
+    expect((await note(inMaison.id, "Un fait")).status).toBe(409);
+    expect((await note(conversation.id, "   ")).status).toBe(400);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("la boîte de tâches range un ajout manuel dans le backlog du projet du dossier", async () => {
   const { TodoStore } = await import("../src/stores/todos");
   const { TodoService } = await import("../src/todos");
