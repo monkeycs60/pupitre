@@ -103,7 +103,8 @@ const DESCRIPTION =
   + "une vidéo blob: ou un dessin dans un <canvas> ne s’agrandit pas.";
 
 export const MAISON_INSTRUCTION =
-  "Mémoire de l'utilisateur : hors de la Maison, un fait durable sur lui appris dans la conversation et qui dépasse ce projet "
+  "Mémoire de l'utilisateur, sa Maison : read_maison_profile lit sa fiche (prénom, travail, outils, préférences) quand une préférence personnelle compte pour la tâche. "
+  + "Hors de la Maison, un fait durable sur lui appris dans la conversation et qui dépasse ce projet "
   + "(préférence générale, personne, échéance, outil, décision) se confie à la Maison avec l'outil note_maison, "
   + "puis se signale en une ligne dans la réponse, avant les blocs TODO et FOLLOW-UP. Jamais un fait sur le code du projet, jamais un secret.";
 
@@ -292,6 +293,22 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
       const response = await fetch(`${baseUrl()}/api/conversations/${encodeURIComponent(target)}/brief`);
       if (!response.ok) throw new Error(await errorMessage(response));
       return text(renderConversationBrief(await response.json() as ConversationBrief));
+    } catch (error) {
+      return text(`Lecture impossible : ${error instanceof Error ? error.message : String(error)}`, true);
+    }
+  });
+  server.registerTool("read_maison_profile", {
+    title: "Lire la fiche de l'utilisateur",
+    description: "Lit la fiche de l'utilisateur dans sa Maison (wiki/moi.md) : prénom, travail, outils, préférences. "
+      + "À lire quand une préférence personnelle compte pour la tâche ; les consignes du projet restent prioritaires. "
+      + "Contenu personnel : ne le recopie ni dans le code, ni dans un commit, ni dans un message adressé à quelqu'un d'autre.",
+    inputSchema: {},
+  }, async () => {
+    try {
+      const response = await fetch(`${baseUrl()}/api/maison/profile`);
+      if (!response.ok) throw new Error(await errorMessage(response));
+      const read = await response.json() as { maison: string; profile: string; truncated: boolean };
+      return text(`${read.profile}${read.truncated ? "\n\n[Fiche tronquée.]" : ""}\n\nAutres pages : index dans ${read.maison}/wiki/README.md.`);
     } catch (error) {
       return text(`Lecture impossible : ${error instanceof Error ? error.message : String(error)}`, true);
     }

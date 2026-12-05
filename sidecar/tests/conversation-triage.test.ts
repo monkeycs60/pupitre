@@ -197,6 +197,9 @@ test('le prompt demande de ne pas ranger au moindre doute et le JSON est filtré
   }]);
   expect(prompt).toContain('Au moindre doute, ne range pas.');
   expect(prompt).toContain('Ticket : TECH-1, statut code review');
+  expect(prompt).not.toContain('Clément');
+  expect(prompt).toContain("Dernier message de l'utilisateur :");
+  expect(triagePrompt([], 'Camille')).toContain('lisible par Camille');
   expect(parseTriageJudgements({ verdicts: [{ conversationId: 'c1', verdict: 'done', reason: 'ok' }, { verdict: 'done' }] }))
     .toEqual([{ conversationId: 'c1', verdict: 'done', reason: 'ok' }]);
 });

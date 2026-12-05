@@ -68,7 +68,7 @@ export function registerVoiceTools(server: McpServer, context: VoiceToolContext)
   server.registerTool("launch_agent", {
     title: "Lancer un agent dans un projet",
     _meta: ALWAYS_LOADED,
-    description: "Lance tout de suite un agent dans un projet Pupitre, dès que l'utilisateur demande de lancer un agent ou de confier une tâche, sans lui faire confirmer. Une seule question avant, et seulement en cas de vraie ambiguïté : demande pas comprise, projet ou tâche pas clairs. Réglages par défaut : Claude, Opus 5.5, effort xhigh, quels que soient ceux du projet ; ne transmets provider, model, effort ou speed que si Clément les dicte. Un modèle seul détermine son provider. Plusieurs agents demandés : un appel par agent.",
+    description: "Lance tout de suite un agent dans un projet Pupitre, dès que l'utilisateur demande de lancer un agent ou de confier une tâche, sans lui faire confirmer. Une seule question avant, et seulement en cas de vraie ambiguïté : demande pas comprise, projet ou tâche pas clairs. Réglages par défaut : Claude, Opus 5.5, effort xhigh, quels que soient ceux du projet ; ne transmets provider, model, effort ou speed que si l'utilisateur les dicte. Un modèle seul détermine son provider. Plusieurs agents demandés : un appel par agent.",
     inputSchema: {
       project: z.string().min(1).describe("Nom du projet, même approximatif."),
       title: z.string().min(1).max(80).describe("Titre court de la conversation, d'où vient le surnom de l'agent."),

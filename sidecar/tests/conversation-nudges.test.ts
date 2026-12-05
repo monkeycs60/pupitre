@@ -120,6 +120,9 @@ test('écarte les actions vides et les types inconnus', async () => {
   expect(c.service.list().map((item) => item.parked)).toEqual(['dismissed']);
   expect(parseNudgeVerdicts({ nudges: [{ kind: 'choice' }, { conversationId: 'a', kind: 'none' }] })).toHaveLength(1);
   expect(nudgePrompt([])).toContain('"nudges"');
+  expect(nudgePrompt([])).not.toContain('Clément');
+  expect(nudgePrompt([])).toContain("ce qui attend l'utilisateur");
+  expect(nudgePrompt([], 'Camille')).toContain('ce qui attend Camille');
   c.db.close();
 });
 

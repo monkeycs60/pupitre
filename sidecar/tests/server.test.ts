@@ -2395,6 +2395,22 @@ test("note_maison : un fait appris dans un autre projet attend dans wiki/a-range
     expect(inbox).toStartWith("# À ranger");
     expect(inbox).toMatch(/\n- \d{2}\/\d{2}\/\d{4} · site · « .+ » : Préfère les réponses courtes, sans tableau\.\n$/);
 
+    expect((await fetch(`${current!.baseUrl}/api/maison/profile`)).status).toBe(404);
+    writeFileSync(join(root, "maison", "wiki", "moi.md"), "# Camille\n\nDéveloppeuse, préfère le tutoiement.\n");
+    const reader = createPupitreServer({ conversationId: conversation.id, port: server.port! });
+    const readerClient = new Client({ name: "maison-profil", version: "1" });
+    const [readerLeft, readerRight] = InMemoryTransport.createLinkedPair();
+    await Promise.all([reader.connect(readerLeft), readerClient.connect(readerRight)]);
+    try {
+      const profile = await readerClient.callTool({ name: "read_maison_profile", arguments: {} });
+      expect(profile.isError).not.toBe(true);
+      const profileText = (profile.content as Array<{ text: string }>)[0]!.text;
+      expect(profileText).toStartWith("# Camille\n\nDéveloppeuse, préfère le tutoiement.");
+      expect(profileText).toContain("/wiki/README.md");
+    } finally {
+      await readerClient.close();
+    }
+
     const inMaison = deps.conversations.create({ projectId: maison.id, provider: "claude", model: "sonnet-5.5", effort: "low", firstMessage: "Bonjour" });
     expect((await note(inMaison.id, "Un fait")).status).toBe(409);
     expect((await note(conversation.id, "   ")).status).toBe(400);

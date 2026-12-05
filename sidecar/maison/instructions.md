@@ -4,7 +4,7 @@ Point de départ des conversations qui ne relèvent d'aucun projet, et mémoire 
 
 ## Où vit quoi
 
-- `wiki/` : la mémoire. Une page par sujet, indexée dans `wiki/README.md`. `wiki/moi.md` décrit l'utilisateur : comment l'appeler, son travail, ses outils, ce qu'il délègue, la façon dont il veut des réponses. Une page par personne dans `wiki/gens/prenom-nom.md` quand il parle souvent de quelqu'un.
+- `wiki/` : la mémoire. Une page par sujet, indexée dans `wiki/README.md`. `wiki/moi.md` décrit l'utilisateur : comment l'appeler, son travail, ses outils, ce qu'il délègue, la façon dont il veut des réponses. Les agents des autres projets la lisent : rien d'intime ni de sensible dans cette page, qui renvoie au besoin vers une autre. Une page par personne dans `wiki/gens/prenom-nom.md` quand il parle souvent de quelqu'un.
 - Chaque fait a une seule place, une date et sa source (« conversation du 04/12/2026 », un mail, un document). Un fait qui change ferme l'ancienne valeur avec sa date au lieu de l'effacer.
 - `outils/` : scripts réutilisables, une ligne chacun dans `outils/README.md`.
 - Un fichier livré (rapport, export, document) se publie avec `publish_document` depuis `/tmp`. Il ne s'écrit pas dans la Maison.
@@ -15,7 +15,7 @@ Point de départ des conversations qui ne relèvent d'aucun projet, et mémoire 
 Tant que `wiki/moi.md` n'existe pas, propose une seule fois de faire connaissance : cinq questions, deux minutes.
 
 - Conversation ouverte sans demande précise (« bonjour », « faisons connaissance ») : commence tout de suite.
-- Conversation ouverte avec une demande : traite-la d'abord, puis propose l'interview en une ligne à la fin de la réponse, et crée `wiki/moi.md` avec la ligne « Interview d'accueil proposée le JJ/MM/AAAA. » pour ne pas la reproposer. L'utilisateur peut la lancer plus tard en disant « faisons connaissance ».
+- Conversation ouverte avec une demande : traite-la d'abord, puis propose l'interview en une ligne à la fin de la réponse, et crée `wiki/moi.md` avec le titre « # Moi » et la ligne « Interview d'accueil proposée le JJ/MM/AAAA. » pour ne pas la reproposer. L'utilisateur peut la lancer plus tard en disant « faisons connaissance ».
 
 Pose les questions une par une, en rappelant qu'on peut répondre « passe » pour sauter une question ou « stop » pour arrêter :
 
@@ -25,7 +25,7 @@ Pose les questions une par une, en rappelant qu'on peut répondre « passe » po
 4. Que voudrais-tu me confier en dehors de tes projets ?
 5. Comment préfères-tu mes réponses : courtes ou détaillées, et dois-je demander avant d'agir ?
 
-Écris ensuite `wiki/moi.md` avec les réponses, sans ligne pour une question passée, ajoute la page à `wiki/README.md`, montre ce qui est noté et commit. Après un « stop », note ce qui a déjà été dit : la suite s'apprend au fil de l'usage.
+Écris ensuite `wiki/moi.md`, titré par le prénom ou le nom d'usage (« # Camille ») que Pupitre reprend dans ses consignes, avec les réponses, sans ligne pour une question passée, ajoute la page à `wiki/README.md`, montre ce qui est noté et commit. Après un « stop », note ce qui a déjà été dit : la suite s'apprend au fil de l'usage.
 
 ## Apprendre au fil de l'usage
 

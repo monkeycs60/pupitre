@@ -1,6 +1,6 @@
 import { applyPersonalProjectPresets } from "./personal-project-presets";
 import { refreshProjectPointers } from "./project-pointers";
-import { ensureMaison } from "./maison";
+import { ensureMaison, maisonUserName } from "./maison";
 import { AutomaticCalls } from "./automatic-calls";
 import { TelegramCapture } from "./telegram-capture";
 import { PersonalEnvironments } from "./personal-environments";
@@ -240,7 +240,7 @@ if (process.argv.includes("--pupitre-mcp")) {
       return Number.isFinite(seconds) && seconds >= 10 ? seconds * 1_000 : 120_000;
     },
     undefined,
-    () => actionFormat(settings.get("actionFormat")),
+    () => ({ ...actionFormat(settings.get("actionFormat")), userName: maisonUserName(projects) }),
     problemAxisRuns,
   );
   const automaticCalls = new AutomaticCalls(db);
@@ -256,7 +256,7 @@ if (process.argv.includes("--pupitre-mcp")) {
   const nudges = new ConversationNudgeService(
     db,
     async (candidates) => parseNudgeVerdicts(
-      await automaticCalls.run("veille des conversations", () => cheapJson(nudgePrompt(candidates), tmpdir())),
+      await automaticCalls.run("veille des conversations", () => cheapJson(nudgePrompt(candidates, maisonUserName(projects)), tmpdir())),
     ),
     () => settings.get<number>("nudgeIntervalMinutes") ?? 10,
     (id) => runner.isRunning(id) || runner.activity.isBusy(id),
@@ -265,7 +265,7 @@ if (process.argv.includes("--pupitre-mcp")) {
   const conversationTriage = new ConversationTriageService({
     db,
     judge: async (candidates) => parseTriageJudgements(
-      await automaticCalls.run("tri des conversations", () => cheapJson(triagePrompt(candidates), tmpdir())),
+      await automaticCalls.run("tri des conversations", () => cheapJson(triagePrompt(candidates, maisonUserName(projects)), tmpdir())),
     ),
     isRunning: (id) => runner.isRunning(id) || runner.activity.isBusy(id),
     isDirty: worktreeIsDirty,

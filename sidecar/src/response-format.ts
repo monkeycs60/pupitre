@@ -18,6 +18,8 @@ export interface ActionFormat {
   lengthReminder: boolean;
   /** Mots visés pour le corps de la réponse, hors blocs d'actions, tableaux et code. */
   lengthTargetWords: number;
+  /** Prénom lu dans la fiche de la Maison au moment du tour, jamais enregistré avec le réglage. */
+  userName?: string | null;
 }
 
 export type CommitBlockDisplay = "styled" | "hidden";
@@ -97,7 +99,7 @@ function actionLines(format: ActionFormat): string[] {
     "ligne, à l'impératif, compréhensible seule et sans renvoi à une autre ligne.",
     "Dans ces blocs, n'emploie ni je, ni tu, ni moi, ni toi, ni mon, ni ton : nomme",
     "l'acteur (« l'agent » ou le prénom de l'utilisateur) pour que chaque ligne reste",
-    "claire hors contexte, y compris dans les options (« ★ l'agent publie 7/10 OU Clément relit d'abord 6/10 »).",
+    `claire hors contexte, y compris dans les options (« ★ l'agent publie 7/10 OU ${format.userName ?? "l'utilisateur"} relit d'abord 6/10 »).`,
     "Un rapport, un audit, une étude, un plan ou un brainstorming qui allongerait la réponse",
     "devient un fichier Markdown écrit dans /tmp et publié avec l’outil Pupitre `publish_document` :",
     "Pupitre le rend nativement, affiché inline et recensé parmi les pièces jointes, avec les blocs",

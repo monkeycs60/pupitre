@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "../src/db";
-import { ensureMaison, MAISON_FILES, MAISON_SETTING } from "../src/maison";
+import { ensureMaison, MAISON_FILES, MAISON_SETTING, maisonUserName } from "../src/maison";
 import { syncProjectPointers } from "../src/project-pointers";
 import { ProjectStore } from "../src/stores/projects";
 import { SettingsStore } from "../src/stores/settings";
@@ -117,4 +117,16 @@ test("la liste des autres projets s'écrit dans CLAUDE.local.md, ignoré par Git
   expect(local).toContain("- **site** : `~/site`.");
   expect(local).not.toContain("**Maison**");
   expect(readFileSync(join(home, "Maison", ".gitignore"), "utf8")).toContain("CLAUDE.local.md");
+});
+
+test("le prénom vient du titre de wiki/moi.md, « # Moi » ne compte pas", () => {
+  const { home, projects, run } = setup();
+  expect(maisonUserName(projects)).toBeNull();
+  run();
+  const profile = join(home, "Maison", "wiki", "moi.md");
+  expect(maisonUserName(projects)).toBeNull();
+  writeFileSync(profile, "# Moi\n\nInterview d'accueil proposée le 05/12/2026.\n");
+  expect(maisonUserName(projects)).toBeNull();
+  writeFileSync(profile, "Notes\n\n# Camille\n\n## Travail\n");
+  expect(maisonUserName(projects)).toBe("Camille");
 });

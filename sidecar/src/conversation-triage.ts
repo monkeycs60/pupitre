@@ -441,7 +441,8 @@ function sanitizeJudgement(judgement: TriageJudgement | undefined): { verdict: "
   return { verdict, reason };
 }
 
-export function triagePrompt(candidates: TriageCandidate[]): string {
+export function triagePrompt(candidates: TriageCandidate[], userName: string | null = null): string {
+  const who = userName ?? "l'utilisateur";
   const blocks = candidates.map((candidate) => [
     `<conversation id="${candidate.conversationId}">`,
     `Projet : ${candidate.projectName}`,
@@ -450,20 +451,20 @@ export function triagePrompt(candidates: TriageCandidate[]): string {
     candidate.ticket ? `Ticket : ${candidate.ticket}` : null,
     candidate.origin ? `Origine : ${candidate.origin}` : null,
     `${candidate.messageCount} messages, sans activité depuis ${candidate.idleDays} jour${candidate.idleDays > 1 ? "s" : ""}.`,
-    "Dernier message de Clément :",
+    `Dernier message de ${who} :`,
     candidate.lastQuestion || "(aucun)",
     "Fin de la dernière réponse de l'agent :",
     candidate.lastAnswer || "(aucune)",
     "</conversation>",
   ].filter((line) => line !== null).join("\n"));
-  return `Tu ranges les conversations de Clément avec ses agents de code. Une conversation rangée quitte sa liste mais reste cherchable. Ranger à tort lui fait perdre un fil en cours ; ne pas ranger ne coûte presque rien. Au moindre doute, ne range pas.
+  return `Tu ranges les conversations de ${who} avec ses agents de code. Une conversation rangée quitte sa liste mais reste cherchable. Ranger à tort lui fait perdre un fil en cours ; ne pas ranger ne coûte presque rien. Au moindre doute, ne range pas.
 
 Pour chaque conversation, rends un verdict :
-- "done" : un sujet ponctuel terminé. La demande a reçu sa réponse ou la tâche est faite et livrée. La dernière réponse ne pose aucune question, n'attend aucun choix ni aucune validation de Clément, ne promet aucune suite (« je relance », « à vérifier demain », « prochaine étape »), et rien n'a été commencé sans être fini. Un bloc TODO ne contenant que des gestes que Clément fera ailleurs, sans que l'agent attende sa réponse, n'empêche pas « done ». Un bloc FOLLOW-UP de suggestions facultatives non plus.
+- "done" : un sujet ponctuel terminé. La demande a reçu sa réponse ou la tâche est faite et livrée. La dernière réponse ne pose aucune question, n'attend aucun choix ni aucune validation de ${who}, ne promet aucune suite (« je relance », « à vérifier demain », « prochaine étape »), et rien n'a été commencé sans être fini. Un bloc TODO ne contenant que des gestes que ${who} fera ailleurs, sans que l'agent attende sa réponse, n'empêche pas « done ». Un bloc FOLLOW-UP de suggestions facultatives non plus.
 - "ongoing" : un travail en cours ou à reprendre : décision non tranchée, plan ou étude dont la suite n'a pas commencé, ticket encore en cours (statut autre que « ready for production », « closed », « done ») dont c'est la conversation de travail, échec ou tour interrompu, conversation de référence qu'on rouvre souvent (procédure, mémo, suivi).
 - "doubt" : tout le reste, dès que l'extrait ne suffit pas à trancher.
 
-"reason" : une phrase courte en français qui dit pourquoi, lisible par Clément sans ouvrir la conversation (par exemple « Question sur la config Vite, réponse donnée, rien d'attendu »).
+"reason" : une phrase courte en français qui dit pourquoi, lisible par ${who} sans ouvrir la conversation (par exemple « Question sur la config Vite, réponse donnée, rien d'attendu »).
 
 Réponds uniquement en JSON : {"verdicts":[{"conversationId":"…","verdict":"done|ongoing|doubt","reason":"…"}]}
 

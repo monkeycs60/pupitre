@@ -70,6 +70,7 @@ test("publish_html_document transmet un document au sidecar local", async () => 
     "launch_project_command",
     "read_sibling_conversation",
     "read_conversation",
+    "read_maison_profile",
     "note_maison",
     "add_todo",
     "report_incident_triage",

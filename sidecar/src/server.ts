@@ -142,7 +142,7 @@ import { UI_EVENT_RETENTION_DAYS, validUiEvents, type UiEventStore } from "./sto
 import type { JarvisService } from "./jarvis";
 import type { VoiceDiffere } from "./voice-differe";
 import { refreshProjectPointers } from "./project-pointers";
-import { appendMaisonNote, MaisonNoteError } from "./maison";
+import { appendMaisonNote, MaisonNoteError, readMaisonProfile } from "./maison";
 import { handleImageSearch } from "./image-search";
 
 type EventListener = (conversationId: string, event: StoredEvent) => void;
@@ -2822,6 +2822,15 @@ export function createServer(deps: ServerDeps) {
           }
           if (!deps.workflows.delete(workflowId)) throw new HttpError(404, "workflow inconnu");
           return empty(204);
+        }
+
+        if (request.method === "GET" && pathname === "/api/maison/profile") {
+          try {
+            return json(readMaisonProfile(deps.projects));
+          } catch (error) {
+            if (error instanceof MaisonNoteError) throw new HttpError(error.status, error.message);
+            throw error;
+          }
         }
 
         if (request.method === "POST" && pathname === "/api/maison/notes") {

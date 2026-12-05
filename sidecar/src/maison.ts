@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import instructions from "../maison/instructions.md" with { type: "text" };
@@ -142,4 +142,29 @@ export function appendMaisonNote(maisonPath: string, note: { fact: string; proje
   const conversation = note.conversation.replace(/\s+/g, " ").trim();
   appendFileSync(file, `- ${day} · ${note.project} · « ${conversation} » : ${fact}\n`);
   return MAISON_INBOX;
+}
+
+export const MAISON_PROFILE = "wiki/moi.md";
+const MAX_PROFILE_CHARS = 12_000;
+
+/** Le titre de `wiki/moi.md` porte le prénom ; « # Moi » veut dire qu'il n'est pas encore connu. */
+export function maisonUserName(projects: Pick<ProjectStore, "maison">): string | null {
+  const maison = projects.maison();
+  if (!maison) return null;
+  try {
+    const title = readFileSync(join(maison.path, MAISON_PROFILE), "utf8").match(/^#[ \t]+(.+?)[ \t]*$/m)?.[1];
+    if (!title || title.length > 40 || /^moi\b/i.test(title)) return null;
+    return title;
+  } catch {
+    return null;
+  }
+}
+
+export function readMaisonProfile(projects: Pick<ProjectStore, "maison">): { maison: string; profile: string; truncated: boolean } {
+  const maison = projects.maison();
+  if (!maison) throw new MaisonNoteError(404, "aucune Maison dans Pupitre");
+  const file = join(maison.path, MAISON_PROFILE);
+  if (!existsSync(file)) throw new MaisonNoteError(404, "pas encore de fiche : la Maison l'écrit à l'interview d'accueil");
+  const content = readFileSync(file, "utf8");
+  return { maison: maison.path, profile: content.slice(0, MAX_PROFILE_CHARS), truncated: content.length > MAX_PROFILE_CHARS };
 }
