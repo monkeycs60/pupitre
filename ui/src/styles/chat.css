@@ -1151,7 +1151,7 @@ div.turn-work-summary { cursor: default; }
   min-width: 0;
   padding: 7px 0;
   color: var(--text-muted);
-  animation: rise-in var(--dur-slow) var(--ease-out) both;
+  animation: lift-in var(--dur-slow) var(--ease-out) both;
 }
 
 .turn-step.is-running {
@@ -1392,7 +1392,7 @@ div.turn-work-summary { cursor: default; }
   font-size: var(--text-sm);
 }
 
-.tool-activity-list .tool-activity.is-running { animation: rise-in var(--dur-slow) var(--ease-out) both; }
+.tool-activity-list .tool-activity.is-running { animation: lift-in var(--dur-slow) var(--ease-out) both; }
 
 .tool-activity-state {
   position: relative;
@@ -1462,7 +1462,7 @@ button.tool-activity.is-done.is-open .tool-activity-state::before { transform: r
 .tool-output {
   margin: 0 0 var(--space-2) 20px;
   border-left: 1px solid var(--border);
-  animation: rise-in var(--dur) var(--ease-out);
+  animation: lift-in var(--dur) var(--ease-out);
 }
 
 .tool-output pre {
@@ -1481,7 +1481,7 @@ button.tool-activity.is-done.is-open .tool-activity-state::before { transform: r
   display: grid;
   gap: var(--space-2);
   margin: var(--space-1) 0 var(--space-2) 20px;
-  animation: rise-in var(--dur) var(--ease-out);
+  animation: lift-in var(--dur) var(--ease-out);
 }
 
 .tool-diff-file {
@@ -1707,7 +1707,7 @@ button.tool-activity.is-done.is-open .tool-activity-state::before { transform: r
   font-variant-numeric: tabular-nums;
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-  animation: rise-in var(--dur) var(--ease-out);
+  animation: lift-in var(--dur) var(--ease-out);
 }
 
 .tool-activity.is-running > .tool-activity-label {

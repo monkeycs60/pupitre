@@ -719,7 +719,7 @@ pre {
   to { stroke-dashoffset: 0; }
 }
 
-@keyframes rise-in {
+@keyframes lift-in {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: none; }
 }
