@@ -279,33 +279,53 @@ a.port-chip:hover {
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 8px;
   min-width: 0;
+  max-width: 40px;
   height: 40px;
-  padding: 0 5px 0 11px;
+  margin-left: auto;
+  padding: 0;
+  overflow: hidden;
   color: var(--text-faint);
   background: var(--bg-input);
   border: 1px solid var(--border);
   border-radius: 12px;
-  transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+  transition: max-width 260ms var(--ease-out), border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
 }
 
-.conversation-filter-input > .icon {
+.conversation-filter-input.is-open {
+  max-width: 100%;
+  padding-right: 5px;
+}
+
+.conversation-filter-input:not(.is-open):hover {
+  color: var(--text-strong);
+  border-color: var(--border-strong);
+}
+
+.conversation-filter-open {
+  display: grid;
   flex: none;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  place-items: center;
+  cursor: pointer;
+}
+
+.conversation-filter-open .icon {
   stroke-width: 2;
+}
+
+.conversation-filter-input.is-open .conversation-filter-open {
+  cursor: text;
 }
 
 .conversation-filter-input:focus-within {
   border-color: var(--accent-border);
   box-shadow: 0 0 0 3px var(--accent-soft);
-}
-
-.conversation-filter-input.is-ai {
-  border-color: var(--accent-border);
-}
-
-.conversation-filter-input.is-ai > .icon {
-  color: var(--accent);
 }
 
 .conversation-filter-input input {
@@ -333,7 +353,6 @@ a.port-chip:hover {
   font-weight: 500;
 }
 
-.conversation-ai-exit,
 .conversation-scope-toggle {
   display: grid;
   flex: none;
@@ -348,7 +367,6 @@ a.port-chip:hover {
   cursor: pointer;
 }
 
-.conversation-ai-exit:hover,
 .conversation-scope-toggle:hover,
 .conversation-scope-toggle[aria-expanded='true'] {
   color: var(--text-strong);
@@ -387,6 +405,10 @@ a.port-chip:hover {
     opacity: 1;
     transform: none;
   }
+}
+
+.conversation-filter-input:not(.is-open) > :is(.conversation-filter-hint, .conversation-scope-toggle) {
+  display: none;
 }
 
 .conversation-group-toggle,

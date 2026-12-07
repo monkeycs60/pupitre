@@ -1,9 +1,8 @@
 import { ProjectLaunch, ProjectLiveLaunches } from './ProjectLaunch'
 import { track } from './analytics'
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react'
 import {
   listProjectConversations,
-  searchConversationsWithAi,
   markConversationRead,
   renameConversation,
   setConversationArchived,
@@ -13,7 +12,7 @@ import {
   setConversationPermissionMode,
 } from './api'
 import type { Conversation, ConversationNudge, FleetItem, Project, WorkspaceView } from './types'
-import { ArchivedFilterResults, ConversationAiResults, type AiSearchState } from './ConversationAiResults'
+import { ArchivedFilterResults } from './ArchivedFilterResults'
 import { ConversationTriageBar } from './ConversationTriage'
 import { ProjectSettingsDialog } from './ProjectSettingsDialog'
 import { ProviderMark } from './ProviderMark'
@@ -53,6 +52,7 @@ interface SidebarProps {
   onConversationCreateFromContext?: (seed: { ticketId?: string | null; branch: string | null; ticketKey?: string | null; originType?: 'sentry' | 'problem' | null; originKey?: string | null }) => void
   onConversationClosed?: () => void
   onConversationRead?: () => void
+  onAskJarvis?: (question: string) => void
   /** Composer ouvert pour une conversation qui n'existe pas encore : rien ne
    *  doit alors être restauré à sa place. */
   isCreatingConversation?: boolean
@@ -111,7 +111,7 @@ const CONVERSATION_SCOPES: Array<[ConversationScope, string]> = [
 ]
 
 const SCOPE_PLACEHOLDERS: Record<ConversationScope, string> = {
-  active: 'Chercher, ou demander…',
+  active: 'Filtrer les conversations…',
   archived: 'Filtrer les archives…',
   trash: 'Filtrer la corbeille…',
 }
@@ -426,6 +426,7 @@ export const Sidebar = memo(function Sidebar({
   onConversationSelect,
   onConversationCreate,
   onConversationCreateFromContext,
+  onAskJarvis,
   onConversationClosed,
   isCreatingConversation = false,
   onConversationRead,
@@ -446,9 +447,8 @@ export const Sidebar = memo(function Sidebar({
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
   const [revealedByGroup, setRevealedByGroup] = useState<Map<string, number>>(new Map())
   const [filterText, setFilterText] = useState('')
-  const [aiMode, setAiMode] = useState(false)
-  const [aiSearch, setAiSearch] = useState<AiSearchState>({ status: 'idle' })
-  const aiSearchControllerRef = useRef<AbortController | null>(null)
+  const [filterOpen, setFilterOpen] = useState(false)
+  const filterInputRef = useRef<HTMLInputElement>(null)
   const [openConversationMenu, setOpenConversationMenu] = useState<string | null>(null)
   const [renameConversationId, setRenameConversationId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
@@ -599,6 +599,7 @@ export const Sidebar = memo(function Sidebar({
   useEffect(() => {
     restoreProjectIdRef.current = selectedProject?.id ?? null
     setFilterText('')
+    setFilterOpen(false)
     setScopeMenuOpen(false)
     try {
       const stored = localStorage.getItem(`pupitre:sidebar-collapsed:${selectedProject?.id ?? ''}`)
@@ -800,39 +801,42 @@ export const Sidebar = memo(function Sidebar({
     }
   }
 
-  function leaveAiMode() {
-    aiSearchControllerRef.current?.abort()
-    setAiMode(false)
-    setAiSearch({ status: 'idle' })
+  const filterExpanded = filterOpen || filterText.trim() !== '' || conversationScope !== 'active' || scopeMenuOpen
+
+  function closeFilter() {
     setFilterText('')
+    setFilterOpen(false)
+    filterInputRef.current?.blur()
   }
 
-  function runAiSearch() {
-    const query = filterText.trim()
-    if (selectedProject === null || query === '') return
-    aiSearchControllerRef.current?.abort()
-    const controller = new AbortController()
-    aiSearchControllerRef.current = controller
-    track('list.ai-search', {}, selectedProject.id)
-    setAiSearch({ status: 'loading', query })
-    searchConversationsWithAi(selectedProject.id, query, controller.signal)
-      .then((response) => {
-        if (!controller.signal.aborted) setAiSearch({ status: 'done', query, response })
-      })
-      .catch((searchError: unknown) => {
-        if (!controller.signal.aborted) setAiSearch({ status: 'error', query, message: errorMessage(searchError) })
-      })
+  function collapseFilterOnLeave(event: FocusEvent<HTMLDivElement>) {
+    if (event.currentTarget.contains(event.relatedTarget as Node | null) || filterText.trim() !== '') return
+    setFilterText('')
+    setFilterOpen(false)
   }
 
-  useEffect(() => () => aiSearchControllerRef.current?.abort(), [])
-  useEffect(() => {
-    aiSearchControllerRef.current?.abort()
-    setAiSearch({ status: 'idle' })
-  }, [selectedProject?.id])
+  function handleFilterKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'Enter' && filterText.trim() !== '' && onAskJarvis) {
+      event.preventDefault()
+      track('list.ask-jarvis', {}, selectedProject?.id ?? null)
+      onAskJarvis(filterText.trim())
+      closeFilter()
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      closeFilter()
+    }
+  }
+
+  function filterFromList(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.ctrlKey || event.metaKey || event.altKey || !/^[\p{L}\p{N}]$/u.test(event.key)) return
+    if ((event.target as HTMLElement).closest('input, textarea, [contenteditable="true"]')) return
+    setFilterOpen(true)
+    filterInputRef.current?.focus()
+  }
 
   const filterTerms = useMemo(
-    () => aiMode ? [] : normalizeFilterText(filterText).trim().split(/\s+/).filter(Boolean),
-    [filterText, aiMode],
+    () => normalizeFilterText(filterText).trim().split(/\s+/).filter(Boolean),
+    [filterText],
   )
   const projectHasContexts = useMemo(() => conversations.some(hasContextGroup), [conversations])
   const listLayout: 'tickets' | 'days' = projectHasContexts && conversationSortMode === 'context' ? 'tickets' : 'days'
@@ -1306,35 +1310,34 @@ export const Sidebar = memo(function Sidebar({
       <section className="sidebar-section conversations" aria-label="Conversations du projet" ref={conversationListRef}>
         <div id="sidebar-conversations-panel" className="conversation-panel">
           <div className="conversation-search-row">
-            <div className={`conversation-filter-input${aiMode ? ' is-ai' : ''}`}>
-              <Icon name={aiMode ? 'spark' : 'search'} size={16} />
+            <div className={`conversation-filter-input${filterExpanded ? ' is-open' : ''}`} onBlur={collapseFilterOnLeave}>
+              <button
+                type="button"
+                className="conversation-filter-open"
+                tabIndex={filterExpanded ? -1 : 0}
+                aria-label="Filtrer les conversations"
+                aria-expanded={filterExpanded}
+                title="Filtrer les conversations · tape une lettre dans la liste"
+                onClick={() => filterInputRef.current?.focus()}
+              >
+                <Icon name="search" size={16} />
+              </button>
               <input
+                ref={filterInputRef}
                 type="text"
                 value={filterText}
+                tabIndex={filterExpanded ? 0 : -1}
+                onFocus={() => setFilterOpen(true)}
                 onChange={(event) => {
                   if (filterText === '' && event.target.value !== '') track('list.filter', {}, selectedProject?.id ?? null)
                   setFilterText(event.target.value)
                 }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && filterText.trim() !== '' && selectedProject !== null) {
-                    event.preventDefault()
-                    if (!aiMode) setAiMode(true)
-                    runAiSearch()
-                  } else if (event.key === 'Escape') {
-                    event.preventDefault()
-                    if (aiMode) leaveAiMode()
-                    else setFilterText('')
-                  }
-                }}
-                placeholder={aiMode ? 'Décris la conversation, puis Entrée…' : SCOPE_PLACEHOLDERS[conversationScope]}
-                aria-label={aiMode ? 'Rechercher une conversation avec l’IA' : 'Filtrer les conversations, Entrée pour chercher avec l’IA'}
+                onKeyDown={handleFilterKeyDown}
+                placeholder={SCOPE_PLACEHOLDERS[conversationScope]}
+                aria-label={onAskJarvis ? 'Filtrer les conversations, Entrée pour demander à Jarvis' : 'Filtrer les conversations'}
               />
-              {aiMode ? (
-                <button type="button" className="conversation-ai-exit" onClick={leaveAiMode} aria-label="Revenir au filtre" title="Revenir au filtre (Échap)">
-                  <Icon name="close" size={13} />
-                </button>
-              ) : filterText.trim() !== '' ? (
-                <span className="conversation-filter-hint" title="Entrée lance la recherche IA dans les conversations">↵ IA</span>
+              {onAskJarvis && filterText.trim() !== '' ? (
+                <span className="conversation-filter-hint" title="Entrée pose la question à Jarvis">↵ Jarvis</span>
               ) : null}
               <button
                 type="button"
@@ -1410,14 +1413,8 @@ export const Sidebar = memo(function Sidebar({
             </button>
           ) : null}
 
-          <div className={`navigation-list is-${listLayout}`} ref={navigationListRef}>
-            {aiMode && selectedProject !== null ? (
-              <ConversationAiResults
-                state={aiSearch}
-                selectedConversationId={selectedConversation?.id ?? null}
-                onSelect={handleConversationSelect}
-              />
-            ) : selectedProject === null ? (
+          <div className={`navigation-list is-${listLayout}`} ref={navigationListRef} onKeyDown={filterFromList}>
+            {selectedProject === null ? (
               <p className="list-empty">Sélectionnez un projet</p>
             ) : archiveLookupKey !== null ? (
               <ArchivedFilterResults

@@ -6,6 +6,8 @@ if (typeof document === 'undefined') GlobalRegistrator.register()
 
 const { cleanup, fireEvent, render, screen, waitFor } = await import('@testing-library/react')
 const { Jarvis } = await import('./Jarvis')
+const { createRef } = await import('react')
+type JarvisHandle = import('./Jarvis').JarvisHandle
 
 const defaultFetch = globalThis.fetch
 afterEach(() => {
@@ -152,4 +154,24 @@ test('la trace annonce le coût facturé et le détaille appel par appel', async
     ['Qwen 3.8 · réponse', '0,0085 $'],
     ['Opus 5.5 · plan', '≈ 0,21 $ · abonnement'],
   ])
+})
+
+test('une question confiée de l’extérieur part tout de suite, comme si elle avait été tapée', async () => {
+  const asked: string[] = []
+  globalThis.fetch = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (url.endsWith('/api/jarvis/ask')) {
+      asked.push(JSON.parse(String(init?.body)).question)
+      return Response.json({ jobId: 'j1' }, { status: 202 })
+    }
+    if (url.endsWith('/api/jarvis/jobs/j1')) return Response.json(job('running'))
+    return new Response(null, { status: 204 })
+  }) as unknown as typeof fetch
+  const ref = createRef<JarvisHandle>()
+  const context = { openConversation: async () => {}, refreshConversations: () => {}, resolveTicketId: async () => null }
+  render(<Jarvis ref={ref} open onOpenChange={() => {}} projectId="p1" conversationId={null} context={context} />)
+
+  ref.current!.ask('la conv sur le gel du sidecar')
+  await waitFor(() => expect(asked).toEqual(['la conv sur le gel du sidecar']))
+  expect(await screen.findByText('la conv sur le gel du sidecar')).toBeTruthy()
 })

@@ -54,7 +54,7 @@ import { useFleet, type FleetHistoryItem } from './useFleet'
 import { ProjectSettingsDialog } from './ProjectSettingsDialog'
 import { branchOfWorktree } from './conversationBranch'
 import { ConversationHeader } from './ConversationHeader'
-import { Jarvis } from './Jarvis'
+import { Jarvis, type JarvisHandle } from './Jarvis'
 import { findProjectConversation } from './projectConversation'
 import { VoiceCallPill } from './VoiceCallPill'
 import { isCalledAgent } from './voiceCall'
@@ -202,6 +202,7 @@ function App() {
   }
   const viewedConversations = useViewedConversations()
   const [jarvisOpen, setJarvisOpen] = useState(false)
+  const jarvisRef = useRef<JarvisHandle>(null)
   const [jarvisHighlight, setJarvisHighlight] = useState<{ conversationId: string; eventIds: number[] } | null>(null)
   const [projectSurface, setProjectSurface] = useState<{
     section: ProjectSection
@@ -716,6 +717,10 @@ function App() {
   const stableProjectSelect = useStableHandler(handleProjectSelect)
   const stableConversationSelect = useStableHandler(handleConversationSelect)
   const stableConversationCreate = useStableHandler(handleConversationCreate)
+  const stableAskJarvis = useStableHandler((question: string) => {
+    setJarvisOpen(true)
+    jarvisRef.current?.ask(question)
+  })
   const stableStartFromContext = useStableHandler(handleStartFromContext)
   const stableConversationClosed = useStableHandler(handleConversationClosed)
   const handleSidebarRead = useStableHandler(() => setRailReadVersion((current) => current + 1))
@@ -1238,6 +1243,7 @@ function App() {
         {/* Jarvis vit à côté de l'île : les contrôles de fenêtre gardent le
             bord droit, et son panneau s'ouvre sous lui. */}
         <Jarvis
+          ref={jarvisRef}
           open={jarvisOpen}
           onOpenChange={(open) => {
             if (open) track('jarvis.open')
@@ -1287,6 +1293,7 @@ function App() {
         onConversationSelect={stableConversationSelect}
         onConversationCreate={stableConversationCreate}
         onConversationCreateFromContext={stableStartFromContext}
+        onAskJarvis={stableAskJarvis}
         onConversationClosed={stableConversationClosed}
         isCreatingConversation={isCreatingConversation}
         onConversationRead={handleSidebarRead}

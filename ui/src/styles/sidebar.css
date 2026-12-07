@@ -298,17 +298,6 @@
 /* Périmètre (actives / archives / corbeille) : un menu sur le champ de
    filtre remplace la rangée d'onglets — Sentry vit dans les groupes du fil. */
 
-.ai-search-status {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.list-empty.ai-search-error {
-  color: var(--danger);
-  overflow-wrap: anywhere;
-}
-
 .ai-search-results {
   display: grid;
   gap: 2px;
@@ -364,25 +353,6 @@
   flex: none;
   color: var(--text-faint);
   font: 500 11px var(--font-mono);
-}
-
-.ai-search-result-reason {
-  display: -webkit-box;
-  overflow: hidden;
-  color: var(--text-muted);
-  font-size: var(--text-xs);
-  line-height: 1.4;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-}
-
-.ai-search-result-badge {
-  justify-self: start;
-  padding: 0 5px;
-  color: var(--text-faint);
-  font-size: 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-full);
 }
 
 .conversation-scope-anchor {

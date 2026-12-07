@@ -1,5 +1,5 @@
 import { track } from './analytics'
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type Ref } from 'react'
 import { createPortal } from 'react-dom'
 import { dollars } from './dollars'
 import { Icon, type IconName } from './Icon'
@@ -60,12 +60,17 @@ interface Exchange {
   edits: Record<string, { message?: string; prompt?: string }>
 }
 
+export interface JarvisHandle {
+  ask: (question: string) => void
+}
+
 interface JarvisProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   projectId: string | null
   conversationId: string | null
   context: JarvisActionContext
+  ref?: Ref<JarvisHandle>
 }
 
 type Phase = 'closed' | 'open' | 'closing'
@@ -103,7 +108,7 @@ function CostList({ costs }: { costs: JarvisCost[] }) {
   )
 }
 
-export function Jarvis({ open, onOpenChange, projectId, conversationId, context }: JarvisProps) {
+export function Jarvis({ open, onOpenChange, projectId, conversationId, context, ref }: JarvisProps) {
   const [exchanges, setExchanges] = useState<Exchange[]>([])
   const [draft, setDraft] = useState('')
   const [mode, setMode] = useState<JarvisMode>('auto')
@@ -116,6 +121,12 @@ export function Jarvis({ open, onOpenChange, projectId, conversationId, context 
   const bubbleRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLElement>(null)
   const running = exchanges.some((exchange) => exchange.job === null ? exchange.error === null : exchange.job.status === 'running')
+  useImperativeHandle(ref, () => ({
+    ask(question: string) {
+      if (running) setDraft(question)
+      else void ask(question)
+    },
+  }))
 
   function patch(id: string, update: (exchange: Exchange) => Exchange) {
     setExchanges((current) => current.map((exchange) => exchange.id === id ? update(exchange) : exchange))

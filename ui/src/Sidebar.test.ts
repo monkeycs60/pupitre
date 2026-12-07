@@ -912,3 +912,97 @@ test('sans conversation de ticket ni Sentry, la bascule « Grouper par ticket »
   expect(document.querySelector('.conv-day-card.is-today .conv-day-chip')?.textContent).toBe('Aujourd’hui')
   expect(document.querySelector('.conv-day-card.is-today .conv-day-count')?.textContent).toBe('1')
 })
+
+function renderWithJarvis(onAskJarvis: (question: string) => void) {
+  render(createElement(Sidebar, {
+    selectedProject: project,
+    selectedConversation: null,
+    onProjectSelect: () => undefined,
+    onConversationSelect: () => undefined,
+    onConversationCreate: () => undefined,
+    onAskJarvis,
+    conversationListVersion: 0,
+    runningSubtasks: 0,
+    activeFleet: [],
+    workspaceView: 'conversations',
+  }))
+}
+
+test('le filtre reste une loupe jusqu’au clic, et se replie vide quand le focus part', async () => {
+  installApi([], () => Promise.reject(new Error('aucun lancement attendu')), [{ ...startedConversation, updated_at: new Date().toISOString() }])
+  renderWithJarvis(() => undefined)
+  await waitFor(() => expect(document.querySelector('.navigation-row')).not.toBeNull())
+  const field = document.querySelector('.conversation-filter-input')!
+  const input = screen.getByRole('textbox', { name: /Filtrer les conversations/ })
+  expect(field.classList.contains('is-open')).toBe(false)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Filtrer les conversations' }))
+  expect(document.activeElement).toBe(input)
+  expect(field.classList.contains('is-open')).toBe(true)
+
+  fireEvent.change(input, { target: { value: 'gel' } })
+  fireEvent.focusOut(input, { relatedTarget: null })
+  expect(field.classList.contains('is-open')).toBe(true)
+
+  fireEvent.change(input, { target: { value: '' } })
+  fireEvent.focusOut(input, { relatedTarget: null })
+  expect(field.classList.contains('is-open')).toBe(false)
+})
+
+test('hors des conversations actives, le filtre reste déplié pour montrer le périmètre', async () => {
+  globalThis.fetch = mock((input: RequestInfo | URL) => {
+    const path = String(input)
+    if (path.startsWith(`/api/projects/${project.id}/conversations?scope=`)) return Promise.resolve(jsonResponse([]))
+    return Promise.reject(new Error(`Requête inattendue : ${path}`))
+  }) as unknown as typeof fetch
+  renderWithJarvis(() => undefined)
+  const field = document.querySelector('.conversation-filter-input')!
+  const input = screen.getByRole('textbox', { name: /Filtrer les conversations/ })
+
+  fireEvent.click(screen.getByRole('button', { name: 'Filtrer les conversations' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Périmètre : actives, archives, corbeille' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Archives' }))
+  fireEvent.focusOut(input, { relatedTarget: null })
+  expect(field.classList.contains('is-open')).toBe(true)
+  expect(input.getAttribute('placeholder')).toBe('Filtrer les archives…')
+})
+
+test('Entrée confie le texte du filtre à Jarvis, Échap vide et replie', async () => {
+  installApi([], () => Promise.reject(new Error('aucun lancement attendu')), [{ ...startedConversation, updated_at: new Date().toISOString() }])
+  const asked: string[] = []
+  renderWithJarvis((question) => asked.push(question))
+  await waitFor(() => expect(document.querySelector('.navigation-row')).not.toBeNull())
+  const field = document.querySelector('.conversation-filter-input')!
+  const input = screen.getByRole('textbox', { name: /Entrée pour demander à Jarvis/ })
+
+  fireEvent.click(screen.getByRole('button', { name: 'Filtrer les conversations' }))
+  fireEvent.change(input, { target: { value: '  la conv sur le gel du sidecar ' } })
+  expect(screen.getByText('↵ Jarvis')).toBeTruthy()
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(asked).toEqual(['la conv sur le gel du sidecar'])
+  expect((input as HTMLInputElement).value).toBe('')
+  expect(field.classList.contains('is-open')).toBe(false)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Filtrer les conversations' }))
+
+  fireEvent.change(input, { target: { value: 'gel' } })
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect((input as HTMLInputElement).value).toBe('')
+  expect(field.classList.contains('is-open')).toBe(false)
+})
+
+test('une lettre tapée dans la liste ouvre le filtre, un raccourci ou une touche d’action non', async () => {
+  installApi([], () => Promise.reject(new Error('aucun lancement attendu')), [{ ...startedConversation, updated_at: new Date().toISOString() }])
+  renderWithJarvis(() => undefined)
+  await waitFor(() => expect(document.querySelector('.navigation-row')).not.toBeNull())
+  const row = document.querySelector<HTMLButtonElement>('.navigation-row .navigation-main')!
+  const input = screen.getByRole('textbox', { name: /Filtrer les conversations/ })
+
+  fireEvent.keyDown(row, { key: ' ' })
+  fireEvent.keyDown(row, { key: 'k', ctrlKey: true })
+  expect(document.activeElement).not.toBe(input)
+
+  fireEvent.keyDown(row, { key: 'g' })
+  expect(document.activeElement).toBe(input)
+  expect(document.querySelector('.conversation-filter-input')!.classList.contains('is-open')).toBe(true)
+})

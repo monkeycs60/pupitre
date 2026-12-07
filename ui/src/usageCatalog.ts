@@ -32,7 +32,7 @@ const CATALOG = [
   { feature: 'triage.apply', event: 'triage.apply', label: 'Valider le tri des conversations', area: 'Liste' },
   { feature: 'triage.restore', event: 'triage.restore', label: 'Remettre des conversations rangées', area: 'Liste' },
   { feature: 'list.filter', event: 'list.filter', label: 'Filtrer la liste', area: 'Liste' },
-  { feature: 'list.ai-search', event: 'list.ai-search', label: 'Recherche IA', area: 'Liste' },
+  { feature: 'list.ask-jarvis', event: 'list.ask-jarvis', label: 'Question à Jarvis depuis le filtre', area: 'Liste' },
   { feature: 'header.vscode', event: 'header.vscode', label: 'Ouvrir dans VS Code', area: 'Conversation' },
   { feature: 'header.menu', event: 'header.menu', label: 'Menu de la conversation', area: 'Conversation' },
   { feature: 'header.remote-control', event: 'header.remote-control', label: 'Suivre sur le téléphone', area: 'Conversation' },

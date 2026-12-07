@@ -1086,15 +1086,6 @@ export function setConversationPermissionMode(
   )
 }
 
-export interface AiConversationSearch {
-  results: Array<{ conversation: Conversation; reason: string; match: 'strong' | 'partial' }>
-  reranked: boolean
-}
-
-export function searchConversationsWithAi(projectId: string, query: string, signal?: AbortSignal): Promise<AiConversationSearch> {
-  return fetchJson(`/api/projects/${routeId(projectId)}/conversations/ai-search`, { ...jsonPost({ query }), signal })
-}
-
 export function listProjectConversations(
   projectId: string,
   scope: 'active' | 'archived' | 'trash' = 'active',
