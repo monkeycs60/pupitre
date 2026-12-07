@@ -46,6 +46,7 @@ import { parseContinueDirective } from './continueDirective'
 import { insertPaths } from './droppedPaths'
 import { askSideQuestion } from './sideQuestions'
 import { parseSlashDirective, SLASH_DIRECTIVE_KINDS } from './slashDirective'
+import { stepHistory, type HistoryBrowse } from './composerHistory'
 
 interface ComposerProps {
   /** Mode tâche d'une nouvelle conversation : le même formulaire alimente la
@@ -87,6 +88,9 @@ interface ComposerProps {
   onAction?: (action: ComposerAction) => void | Promise<void>
   onImageOpen?: (src: string, alt: string) => void
   contextGauge?: ReactNode
+  /** Messages déjà envoyés dans la conversation, du plus ancien au plus récent :
+   *  les flèches haut et bas les rappellent dans le champ. */
+  history?: readonly string[]
 }
 
 interface UploadedAttachment {
@@ -266,6 +270,7 @@ export function Composer({
   onAction,
   onImageOpen,
   contextGauge,
+  history = [],
 }: ComposerProps) {
   const isNewConversation = conversationId === null
   const [config, setConfig] = useState<ConversationConfig>({
@@ -302,6 +307,7 @@ export function Composer({
   const importPathsRef = useRef<(paths: string[]) => void>(() => {})
   const messageRef = useRef(message)
   messageRef.current = message
+  const historyBrowseRef = useRef<{ conversationId: string | null; browse: HistoryBrowse } | null>(null)
   const canSteer = conversationId !== null && isRunning && providerCanSteer(provider)
   const continuesElsewhere = parseContinueDirective(message) !== null
   const slash = isTodoMode ? null : parseSlashDirective(message)
@@ -587,6 +593,7 @@ export function Composer({
     event?.preventDefault()
     const trimmedMessage = message.trim()
     if ((!trimmedMessage && attachments.length === 0) || !canSubmit) return
+    historyBrowseRef.current = null
     setLaunchTick((tick) => tick + 1)
     if (slash !== null) {
       if (conversationId === null || provider !== 'claude') {
@@ -719,12 +726,33 @@ export function Composer({
         return
       }
     }
+    if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && recallHistory(event)) return
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) {
       return
     }
 
     event.preventDefault()
     void handleSubmit()
+  }
+
+  function recallHistory(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
+    const area = event.currentTarget
+    if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return false
+    if (area.selectionStart !== area.selectionEnd) return false
+    const current = historyBrowseRef.current
+    const browse = current?.conversationId === conversationId ? current.browse : null
+    const older = event.key === 'ArrowUp'
+    const step = stepHistory(history, browse, older ? 'older' : 'newer', area.value, area.selectionStart)
+    if (step === null) return false
+    event.preventDefault()
+    historyBrowseRef.current = step.browse === null ? null : { conversationId, browse: step.browse }
+    onMessageChange(step.message)
+    const caret = older ? 0 : step.message.length
+    requestAnimationFrame(() => {
+      area.setSelectionRange(caret, caret)
+      area.scrollTop = older ? 0 : area.scrollHeight
+    })
+    return true
   }
 
   async function handleCancel() {
@@ -902,6 +930,7 @@ export function Composer({
               ref={textareaRef}
               value={message}
               onChange={(event) => {
+                historyBrowseRef.current = null
                 onMessageChange(event.target.value)
                 syncPaletteTrigger(event.target.value, event.target.selectionStart)
               }}

@@ -412,3 +412,30 @@ test('le bandeau de contexte se pose en haut de la carte, la jauge dans la barre
   expect(document.querySelectorAll('.context-band')).toHaveLength(1)
   expect(document.querySelector('.composer-send-group .context-gauge-chip')?.textContent).toBe('33 % · 1M')
 })
+
+test('les flèches haut et bas rappellent les messages envoyés puis rendent le brouillon', async () => {
+  const { fireEvent, waitFor } = await import('@testing-library/react')
+  function Harness() {
+    const [message, setMessage] = useState('')
+    return createElement(Composer, {
+      ...composerProps(false),
+      message,
+      onMessageChange: setMessage,
+      history: ['premier message', 'message annulé'],
+    })
+  }
+  render(createElement(Harness))
+  const area = screen.getByRole('textbox') as HTMLTextAreaElement
+
+  fireEvent.keyDown(area, { key: 'ArrowUp' })
+  await waitFor(() => expect(area.value).toBe('message annulé'))
+  area.setSelectionRange(0, 0)
+  fireEvent.keyDown(area, { key: 'ArrowUp' })
+  await waitFor(() => expect(area.value).toBe('premier message'))
+  area.setSelectionRange(area.value.length, area.value.length)
+  fireEvent.keyDown(area, { key: 'ArrowDown' })
+  await waitFor(() => expect(area.value).toBe('message annulé'))
+  area.setSelectionRange(area.value.length, area.value.length)
+  fireEvent.keyDown(area, { key: 'ArrowDown' })
+  await waitFor(() => expect(area.value).toBe(''))
+})

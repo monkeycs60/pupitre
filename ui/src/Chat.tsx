@@ -43,6 +43,7 @@ import { parseSlashDirective } from './slashDirective'
 import { toggleAction, withTaskActions } from './taskDraft'
 import { newConversationDraftStorageKey } from './conversationDraft'
 import { ThreadSearch } from './ThreadSearch'
+import { sentMessages } from './composerHistory'
 import { ConversationWork } from './ConversationWork'
 import { collectConversationAssets } from './conversationAssets'
 import type { TodoFinish, TodoItem } from './todos'
@@ -281,6 +282,7 @@ export function Chat({
   const liveSince = isRunning ? runningTurnStart(events) : null
   const inCall = useVoiceCall(callConversationId) === (conversation?.id ?? '')
   const unsummarized = useMemo(() => hasUnsummarizedWork(events), [events])
+  const history = useMemo(() => sentMessages(events), [events])
   const viewportRef = useRef<HTMLDivElement>(null)
   // Chat est remonté à chaque changement de conversation (clé dans App) : le
   // fil monte en place pendant un court instant, puis plus rien ne s'anime.
@@ -838,6 +840,7 @@ export function Chat({
             missionTitle={missionTitle}
             onAction={(action) => void handleComposerAction(action)}
             onImageOpen={handleImageOpen}
+            history={history}
             contextGauge={conversation
               ? <ContextGauge conversation={conversation} events={events} onContinueElsewhere={onHandoff} />
               : null}
