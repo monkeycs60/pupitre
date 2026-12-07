@@ -21,8 +21,6 @@ const CATALOG = [
   { feature: 'shortcut', event: 'shortcut', label: 'Raccourci clavier', area: 'Navigation' },
   { feature: 'project.tab.conversations', event: 'project.tab', match: { prop: 'tab', value: 'conversations' }, label: 'Onglet Conversations', area: 'Projet' },
   { feature: 'project.tab.tickets', event: 'project.tab', match: { prop: 'tab', value: 'tickets' }, label: 'Onglet Tickets', area: 'Projet' },
-  { feature: 'project.tab.tasks', event: 'project.tab', match: { prop: 'tab', value: 'tasks' }, label: 'Onglet Tâches', area: 'Projet' },
-  { feature: 'project.tab.sentry', event: 'project.tab', match: { prop: 'tab', value: 'sentry' }, label: 'Onglet Sentry', area: 'Projet' },
   { feature: 'maison.interview', event: 'maison.interview', label: 'Interview d’accueil de la Maison', area: 'Projet' },
   { feature: 'conversation.open', event: 'conversation.open', label: 'Ouvrir une conversation', area: 'Liste' },
   { feature: 'conversation.new', event: 'conversation.new', label: 'Nouvelle conversation', area: 'Liste' },
@@ -56,7 +54,7 @@ export type UiEventName = (typeof CATALOG)[number]['event']
 
 export const USAGE_CATALOG: ReadonlyArray<UsageFeature & { event: UiEventName }> = CATALOG
 
-export type ProjectTab = 'conversations' | 'tickets' | 'tasks' | 'sentry'
+export type ProjectTab = 'conversations' | 'tickets'
 
 export type UiEventPropValue = string | number | boolean
 

@@ -14,7 +14,7 @@ import { useNow } from './useNow'
 import { useRemoteControl } from './useRemoteControl'
 import { useRunningApplications } from './runningApplicationsStore'
 import { ticketTitleWithoutKey } from './Sidebar'
-import { SentryLinkIcon, TicketLinkIcons } from './TicketLinkIcons'
+import { TicketLinkIcons } from './TicketLinkIcons'
 import type { TicketLinks } from './ticketLinks'
 import type { Conversation, Project } from './types'
 
@@ -24,7 +24,6 @@ interface ConversationHeaderProps {
   /** Contexte d'une conversation pas encore créée (« Pour le ticket … »). */
   pendingContext?: ReactNode
   ticketLinks: Map<string, TicketLinks>
-  sentryLinks: Map<string, string>
   threadTools: ThreadTools | null
   onOpenAppearance: () => void
   /** Nombre de tours terminés : relit l'état du suivi sur le téléphone. */
@@ -38,7 +37,6 @@ export function ConversationHeader({
   conversation,
   pendingContext,
   ticketLinks,
-  sentryLinks,
   threadTools,
   onOpenAppearance,
   answeredCount = 0,
@@ -54,8 +52,6 @@ export function ConversationHeader({
       ?? (conversation.ticket_id !== null ? ticketLinks.get(conversation.ticket_id) : undefined)
   const shownTicketKey = ticketKey ?? links?.ticketKey ?? null
   const ticketTitle = shownTicketKey && links?.title ? ticketTitleWithoutKey(links.title, shownTicketKey) : null
-  const sentryKey = conversation?.origin_type === 'sentry' ? conversation.origin_key ?? null : null
-  const sentryUrl = sentryKey !== null ? sentryLinks.get(sentryKey) : undefined
   const branch = conversation ? branchOfWorktree(conversation.worktree_path) : null
   const extraWorktrees = (conversation?.worktree_paths?.length ?? 0) > 1 ? conversation!.worktree_paths!.length - 1 : 0
   const ports = conversation ? applicationsForConversation(applications, conversation) : []
@@ -84,12 +80,6 @@ export function ConversationHeader({
               <TicketLinkIcons links={links} ticketKey={shownTicketKey} />
               <strong>{shownTicketKey}</strong>
               {ticketTitle ? <span className="conversation-meta-ticket-title" title={ticketTitle}>{ticketTitle}</span> : null}
-            </span>
-          ) : null}
-          {sentryKey !== null && sentryUrl !== undefined ? (
-            <span className="conversation-meta-ticket">
-              <SentryLinkIcon url={sentryUrl} issueKey={sentryKey} />
-              <strong>{sentryKey}</strong>
             </span>
           ) : null}
           {branch !== null ? (

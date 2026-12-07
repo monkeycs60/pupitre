@@ -43,7 +43,7 @@ Every capture comes from real turns on two public repositories, in a separate Pu
 - **Workspace card.** Commits per repository, diffs, and line comments sent back to the agent as one review.
 - **Clickable citations.** Files an agent cites open in VS Code at the right line.
 - **Rich outputs in the thread.** A built-in MCP server lets agents publish HTML reports, PDF, CSV, XLSX, DOCX, Markdown and code excerpts. Images open in a viewer that plays before/after videos side by side. Mermaid diagrams render inline.
-- **Actionable answers.** TODO lists and decisions with scored options become checkboxes you tick to run them, or keep for later.
+- **Actionable answers.** TODO lists and decisions with scored options become checkboxes you tick to run them.
 
 ### Move work between conversations and models
 
@@ -68,10 +68,10 @@ Every capture comes from real turns on two public repositories, in a separate Pu
 
 None is needed to run agents:
 
-- ClickUp, GitLab and Sentry, configured per project: tickets, merge requests, pipelines, deployments and production issues.
+- ClickUp and GitLab, configured per project: tickets, merge requests, pipelines and deployments.
 - A Chrome extension to point at an area of a `localhost` page and send it, annotated, to a conversation.
 - Semantic search: PostgreSQL with pgvector, OpenAI embeddings, Cerebras reranking.
-- Telegram idea capture, and a Google Calendar (iCal) in the activity report.
+- A Google Calendar (iCal) in the activity report.
 - A browser mode for a private Linux server reached through Tailscale ([docs/SERVER.md](docs/SERVER.md)).
 
 ## Install
@@ -99,7 +99,7 @@ flowchart LR
   S -->|JSON-RPC| X["codex app-server"]
   S --> G[grok]
   S -->|ACP| R[reasonix]
-  C -.->|MCP| P["pupitre MCP server<br/>publish, commit, todos…"]
+  C -.->|MCP| P["pupitre MCP server<br/>publish, commit, Maison…"]
   X -.->|MCP| P
   P --> S
 ```

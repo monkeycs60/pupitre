@@ -11,9 +11,9 @@ export interface ProjectLaunchConfig {
   speed: "standard" | "fast";
 }
 
-export type ProjectLaunchSlot = "default" | "scout" | "todo";
+export type ProjectLaunchSlot = "default";
 
-export const PROJECT_LAUNCH_SLOTS: readonly ProjectLaunchSlot[] = ["default", "scout", "todo"];
+export const PROJECT_LAUNCH_SLOTS: readonly ProjectLaunchSlot[] = ["default"];
 
 export const FALLBACK_PROJECT_LAUNCH_CONFIG: ProjectLaunchConfig = {
   provider: "codex",
@@ -58,10 +58,6 @@ export interface Project {
   default_todo_preset_id: string | null;
   /** Réglage des nouvelles conversations ; `null` = réglage du provider. */
   default_launch_config: ProjectLaunchConfig | null;
-  /** Réglage des Scouts Sentry ; `null` = suivre `default_launch_config`. */
-  scout_launch_config: ProjectLaunchConfig | null;
-  /** Réglage des TODO lancées par Pupitre ; `null` = suivre `default_launch_config`. */
-  todo_launch_config: ProjectLaunchConfig | null;
   filesystem_scope: FilesystemScope;
   auto_rescan: boolean;
   /**
@@ -131,15 +127,12 @@ function hydrate(row: any): Project {
     filesystem_scope: normalizeFilesystemScope(row.filesystem_scope),
     mcp_servers: parseMcpServers(row.mcp_servers),
     default_launch_config: parseLaunchConfig(row.default_launch_config),
-    scout_launch_config: parseLaunchConfig(row.scout_launch_config),
-    todo_launch_config: parseLaunchConfig(row.todo_launch_config),
   };
 }
 
 /** Réglage effectif d'un usage du projet, replié sur le défaut du projet puis sur Pupitre. */
-export function projectLaunchConfig(project: Project, slot: ProjectLaunchSlot): ProjectLaunchConfig {
-  const own = slot === "scout" ? project.scout_launch_config : slot === "todo" ? project.todo_launch_config : null;
-  return own ?? project.default_launch_config ?? FALLBACK_PROJECT_LAUNCH_CONFIG;
+export function projectLaunchConfig(project: Project): ProjectLaunchConfig {
+  return project.default_launch_config ?? FALLBACK_PROJECT_LAUNCH_CONFIG;
 }
 
 export interface ProjectGroup { id: string; name: string; color: string; created_at: string }

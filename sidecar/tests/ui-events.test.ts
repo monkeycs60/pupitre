@@ -121,8 +121,7 @@ test("le rapport compte le catalogue, les onglets par propriété, chaque jour l
     lastAt: october(28, 10).toISOString(),
   });
   expect(feature("project.tab.tickets")).toMatchObject({ count: 2, lastAt: october(28, 14).toISOString() });
-  expect(feature("project.tab.sentry")).toMatchObject({ count: 1 });
-  expect(feature("project.tab.tasks")).toMatchObject({ count: 0, lastAt: null });
+  expect(feature("project.tab.sentry")).toBeUndefined();
   expect(feature("nav.report")).toMatchObject({ count: 0, lastAt: null });
   expect(report.events).toEqual([
     { name: "project.tab", count: 4, lastAt: october(28, 14).toISOString() },

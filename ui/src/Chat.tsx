@@ -36,9 +36,8 @@ import type { ConnectionState } from './useConversationEvents'
 import { useNow } from './useNow'
 import { appendDebriefQuestionPrompt } from './debriefQuestion'
 import type { DebriefBlock } from './groupEvents'
-import { ActionSendContext, TaskSelectionContext, TaskStashContext, TaskToggleContext, stashKey } from './taskToggle'
-import type { StashState, TaskAction, TaskStash } from './taskToggle'
-import { addConversationTodo } from './todos'
+import { ActionSendContext, TaskSelectionContext, TaskToggleContext } from './taskToggle'
+import type { TaskAction } from './taskToggle'
 import { parseSlashDirective } from './slashDirective'
 import { toggleAction, withTaskActions } from './taskDraft'
 import { newConversationDraftStorageKey } from './conversationDraft'
@@ -46,7 +45,6 @@ import { ThreadSearch } from './ThreadSearch'
 import { sentMessages } from './composerHistory'
 import { ConversationWork } from './ConversationWork'
 import { collectConversationAssets } from './conversationAssets'
-import type { TodoFinish, TodoItem } from './todos'
 import { ConversationAssetsDrawer } from './ConversationAssetsDrawer'
 import { readingZoomShortcut, setReadingZoom, stepReadingZoom, useReadingPrefs } from './readingPrefs'
 import { Icon } from './Icon'
@@ -61,12 +59,6 @@ export interface ThreadTools {
 }
 
 interface ChatProps {
-  /** Tâches suggérées par la récolte à partir de cette conversation. */
-  todoMode?: boolean
-  onTodoModeChange?: (todoMode: boolean) => void
-  onTodoCreated?: (todo: TodoItem) => void
-  editingTodoId?: string | null
-  initialFinish?: TodoFinish
   /** Événement à faire défiler et surligner à l’ouverture (retour depuis un fichier partagé). */
   focusEventId?: number | null
   /**
@@ -94,7 +86,7 @@ interface ChatProps {
   initialConfig?: Partial<ConversationConfig>
   ticketId?: string | null
   continuation?: ConversationContinuation | null
-  originType?: 'sentry' | 'problem' | null
+  originType?: 'problem' | null
   originKey?: string | null
   problemPlanIndex?: number | null
   problemIds?: string[]
@@ -247,11 +239,6 @@ export function Chat({
   focusEventId = null,
   highlightEventIds = null,
   onClearHighlight,
-  todoMode = false,
-  onTodoModeChange,
-  onTodoCreated,
-  editingTodoId = null,
-  initialFinish,
   onConversationRead,
   onRunningSubtasksChange,
   onThreadToolsChange,
@@ -385,7 +372,6 @@ export function Chat({
   // Le premier rendu ne doit rien recomposer : il effacerait le bloc d'un
   // brouillon restauré depuis le stockage local.
   const actionsSynced = useRef(false)
-  const [stashStates, setStashStates] = useState<Record<string, StashState>>({})
   const [subtaskStatuses, setSubtaskStatuses] = useState<
     Record<string, SubtaskStatus>
   >({})
@@ -654,23 +640,6 @@ export function Chat({
     onConversationReadRef.current?.()
   }, [])
 
-  const conversationId = conversation?.id ?? null
-  const handleStash = useCallback((action: TaskAction) => {
-    if (conversationId === null) return
-    const key = stashKey(action)
-    setStashStates((current) => ({ ...current, [key]: 'busy' }))
-    setSelectedActions((current) => toggleAction(current, action, false))
-    addConversationTodo(conversationId, action.label.replace(/^★\s*/u, ''), 'follow-up')
-      .then(() => setStashStates((current) => ({ ...current, [key]: 'done' })))
-      .catch((reason: unknown) => setStashStates((current) => ({
-        ...current,
-        [key]: { error: reason instanceof Error ? reason.message : 'Ajout impossible' },
-      })))
-  }, [conversationId])
-  const taskStash = useMemo<TaskStash | null>(() => (
-    conversationId === null ? null : { stash: handleStash, states: stashStates }
-  ), [conversationId, handleStash, stashStates])
-
   function handleMessageChange(next: string) {
     setMessage(next)
     if (next.length === 0) setSelectedActions([])
@@ -777,7 +746,6 @@ export function Chat({
                 </p>
               ) : (
                 <TaskToggleContext.Provider value={handleTaskToggle}>
-                  <TaskStashContext.Provider value={taskStash}>
                   <TaskSelectionContext.Provider value={selectedActions}>
                   <ActionSendContext.Provider value={isRunning ? null : sendSelection}>
                     <EventStream
@@ -795,7 +763,6 @@ export function Chat({
                     {conversation ? <ConversationWork projectId={project.id} conversationId={conversation.id} onSendReview={addReviewToComposer} turnRunning={isRunning} /> : null}
                   </ActionSendContext.Provider>
                   </TaskSelectionContext.Provider>
-                  </TaskStashContext.Provider>
                 </TaskToggleContext.Provider>
               )}
               {conversation && isVoiceProject(project.path) ? <VoiceAgentCards key={conversation.id} callId={conversation.id} onOpen={onOpenConversation} /> : null}
@@ -812,14 +779,6 @@ export function Chat({
             isRunning={isRunning}
             onConversationCreated={handleConversationCreated}
             onMessageSent={onMessageSent}
-            todoMode={todoMode}
-            onTodoModeChange={onTodoModeChange}
-            onTodoCreated={(todo) => {
-              try { localStorage.removeItem(draftStorageKey) } catch { /* stockage indisponible */ }
-              onTodoCreated?.(todo)
-            }}
-            editingTodoId={editingTodoId}
-            initialFinish={initialFinish}
             message={message}
             onMessageChange={handleMessageChange}
             focusRequest={focusRequest}

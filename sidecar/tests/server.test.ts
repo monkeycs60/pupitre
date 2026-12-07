@@ -809,13 +809,12 @@ test("CRUD des presets, intégrés éditables et restaurables, défaut par proje
     { permission_mode: null },
   )).status).toBe(400);
   const configured = await putJson(`/api/projects/${project.id}/launch-config`, {
-    slot: "todo",
+    slot: "default",
     config: { provider: "codex", model: "gpt-6-luna", effort: "xhigh", speed: "fast" },
   });
   expect(configured.status).toBe(200);
   expect(await configured.json()).toEqual(expect.objectContaining({
-    todo_launch_config: { provider: "codex", model: "gpt-6-luna", effort: "xhigh", speed: "fast" },
-    default_launch_config: null,
+    default_launch_config: { provider: "codex", model: "gpt-6-luna", effort: "xhigh", speed: "fast" },
   }));
   const sol61 = await putJson(`/api/projects/${project.id}/launch-config`, {
     slot: "default",
@@ -826,11 +825,11 @@ test("CRUD des presets, intégrés éditables et restaurables, défaut par proje
     default_launch_config: { provider: "codex", model: "gpt-6.1-sol", effort: "high", speed: "standard" },
   }));
   expect((await putJson(`/api/projects/${project.id}/launch-config`, {
-    slot: "todo",
+    slot: "default",
     config: { provider: "codex", model: "gpt-5.6-sol", effort: "high", speed: "standard" },
   })).status).toBe(400);
   expect((await putJson(`/api/projects/${project.id}/launch-config`, {
-    slot: "todo",
+    slot: "default",
     config: { provider: "codex", model: "gpt-6-sol", effort: "high", speed: "standard" },
   })).status).toBe(400);
   expect((await putJson(`/api/projects/${project.id}/launch-config`, {
@@ -838,8 +837,8 @@ test("CRUD des presets, intégrés éditables et restaurables, défaut par proje
     config: { provider: "claude", model: "opus-5.5", effort: "medium", speed: "fast" },
   })).status).toBe(400);
   expect((await putJson(`/api/projects/${project.id}/launch-config`, { slot: "general", config: null })).status).toBe(400);
-  const cleared = await putJson(`/api/projects/${project.id}/launch-config`, { slot: "todo", config: null });
-  expect(await cleared.json()).toEqual(expect.objectContaining({ todo_launch_config: null }));
+  const cleared = await putJson(`/api/projects/${project.id}/launch-config`, { slot: "default", config: null });
+  expect(await cleared.json()).toEqual(expect.objectContaining({ default_launch_config: null }));
 
   const editedBuiltIn = await putJson(`/api/presets/${builtIns[0]!.id}`, {
     name: "Éco maison",
@@ -2337,36 +2336,6 @@ test("/api/health ne date frontendAt qu'après le premier appel de la fenêtre",
   expect(typeof after.frontendAt).toBe("string");
 });
 
-test("TODO HTTP endpoints preserve prepared configuration and reject protected fields", async () => {
-  const { TodoStore } = await import("../src/stores/todos");
-  const { TodoService } = await import("../src/todos");
-  const root = mkdtempSync(join(tmpdir(), "pupitre-todo-api-"));
-  try {
-    for (const args of [["init", "-b", "main"], ["config", "user.email", "test@example.com"], ["config", "user.name", "Test"], ["commit", "--allow-empty", "-m", "base"]]) {
-      const result = Bun.spawnSync(["git", ...args], { cwd: root });
-      expect(result.exitCode).toBe(0);
-    }
-    const d = current!.deps;
-    d.todos = new TodoService(new TodoStore(current!.db), d.projects, d.conversations, d.runner, d.git, d.tickets, d.quotas);
-    const project = d.projects.create({ name: "todo-api", path: root });
-    const response = await postJson(`/api/projects/${project.id}/todos`, { message: "Fix later", provider: "codex", model: "model", finish: "commit", images: ["image.png"] });
-    expect(response.status).toBe(201);
-    const item = await response.json() as { id: string; target_branch: string; images: string[] };
-    expect(item.target_branch).toBe("main");
-    expect(item.images).toEqual(["image.png"]);
-    const denied = await fetch(`${current!.baseUrl}/api/todos/${item.id}`, { method: "PATCH", headers: jsonHeaders(), body: JSON.stringify({ status: "done" }) });
-    expect(denied.status).toBe(400);
-    const edited = await fetch(`${current!.baseUrl}/api/todos/${item.id}`, { method: "PATCH", headers: jsonHeaders(), body: JSON.stringify({ message: "Revised", finish: "none" }) });
-    expect(edited.status).toBe(200);
-    const listed = await fetch(`${current!.baseUrl}/api/projects/${project.id}/todos`);
-    expect((await listed.json() as { items: Array<{ message: string }> }).items[0]!.message).toBe("Revised");
-    const removed = await fetch(`${current!.baseUrl}/api/todos/${item.id}`, { method: "DELETE" });
-    expect(removed.status).toBe(204);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
 test("note_maison : un fait appris dans un autre projet attend dans wiki/a-ranger.md de la Maison", async () => {
   const { deps, server } = current!;
   const root = mkdtempSync(join(tmpdir(), "pupitre-maison-note-"));
@@ -2478,65 +2447,6 @@ test("ask_maison_questions : la Maison ouvre une conversation où l'agent pose l
     await waitForRunnerIdle(opened[0]!.id);
     expect(await waitFor(() => deps.notifications.listAfter(0).some((notification) =>
       notification.title === "La Maison a des questions" && notification.conversation_id === opened[0]!.id))).toBe(true);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("la boîte de tâches range un ajout manuel dans le backlog du projet du dossier", async () => {
-  const { TodoStore } = await import("../src/stores/todos");
-  const { TodoService } = await import("../src/todos");
-  const root = mkdtempSync(join(tmpdir(), "pupitre-todo-inbox-"));
-  try {
-    const d = current!.deps;
-    d.todos = new TodoService(new TodoStore(current!.db), d.projects, d.conversations, d.runner, d.git, d.tickets, d.quotas);
-    const project = d.projects.create({ name: "inbox", path: root });
-    const created = await postJson("/api/todo-inbox", { projectPath: `${root}/sous-dossier`, title: "Plus tard", message: "Faire X" });
-    expect(created.status).toBe(201);
-    const items = d.todos.store.list(project.id);
-    expect(items).toHaveLength(1);
-    expect(items[0]!.status).toBe("backlog");
-    expect(items[0]!.proposed).toBeUndefined();
-    expect((await postJson("/api/todo-inbox", { projectPath: "/ailleurs", message: "Y" })).status).toBe(404);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("une piste mise en tâche hérite du ticket, de la branche du worktree et garde sa conversation d'origine", async () => {
-  const { TodoStore } = await import("../src/stores/todos");
-  const { TodoService } = await import("../src/todos");
-  const root = mkdtempSync(join(tmpdir(), "pupitre-todo-follow-up-"));
-  const worktree = join(root, "feature-TECH-9");
-  try {
-    mkdirSync(worktree);
-    Bun.spawnSync(["git", "init", "-q", "-b", "feature/TECH-9"], { cwd: worktree });
-    const d = current!.deps;
-    d.todos = new TodoService(new TodoStore(current!.db), d.projects, d.conversations, d.runner, d.git, d.tickets, d.quotas);
-    const project = d.projects.create({ name: "suivi", path: root });
-    const ticket = d.tickets.upsert(project.id, { key: "TECH-9", source: "clickup", title: "Match AI", status: "en cours", externalUrl: null });
-    const conversation = d.conversations.create({
-      projectId: project.id, provider: "claude", model: "haiku", firstMessage: "Corrige la carte",
-      worktreePath: worktree, ticketId: ticket.id,
-    });
-    const body = { conversationId: conversation.id, message: "Ajouter un test de non-régression", origin: "follow-up" };
-    const created = await postJson("/api/todo-inbox", body);
-    expect(created.status).toBe(201);
-    expect(await created.json()).toEqual(expect.objectContaining({ ticketKey: "TECH-9", branch: "feature/TECH-9" }));
-    const [item] = d.todos.store.list(project.id);
-    expect(item).toEqual(expect.objectContaining({
-      status: "backlog",
-      title: "Ajouter un test de non-régression",
-      ticket_id: ticket.id,
-      target_branch: "feature/TECH-9",
-      origin: { kind: "follow-up", conversationId: conversation.id },
-    }));
-    expect(item!.message).toContain(`(${conversation.id})`);
-
-    const again = await postJson("/api/todo-inbox", body);
-    expect(again.status).toBe(200);
-    expect(await again.json()).toEqual(expect.objectContaining({ id: item!.id, duplicate: true }));
-    expect(d.todos.store.list(project.id)).toHaveLength(1);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

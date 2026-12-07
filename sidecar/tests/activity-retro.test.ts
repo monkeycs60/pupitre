@@ -8,7 +8,6 @@ import {
   ActivityReportService,
   ActivityBusyError,
   DEFAULT_ACTIVITY_MODEL,
-  motifTaskMessage,
   type JournalProject,
 } from "../src/activity-report";
 import {
@@ -22,7 +21,6 @@ import {
 } from "../src/activity-retro";
 import type { DebriefGenerationInput } from "../src/debriefs";
 import { GitProjectService } from "../src/git";
-import { QuotaTracker } from "../src/quotas";
 import { ActivityStore } from "../src/stores/activity";
 import { ChangelogStore } from "../src/stores/changelog";
 import { ConversationStore } from "../src/stores/conversations";
@@ -31,9 +29,7 @@ import { ProblemStore } from "../src/stores/problems";
 import { ProjectStore } from "../src/stores/projects";
 import { IntegrationStore } from "../src/stores/integrations";
 import { TicketStore } from "../src/stores/tickets";
-import { TodoStore } from "../src/stores/todos";
 import { TimeTrackingService } from "../src/time-tracking";
-import { TodoService } from "../src/todos";
 
 const DAY = "2026-08-24";
 const SHA = "a".repeat(40);
@@ -53,17 +49,10 @@ function setup() {
   const conversations = new ConversationStore(db);
   const changelog = new ChangelogStore(db);
   const tickets = new TicketStore(db);
-  const todoStore = new TodoStore(db);
   const presets = new PresetStore(db);
   const problems = new ProblemStore(db);
   const time = new TimeTrackingService(db, projects, new GitProjectService(db, projects));
-  const journal = new ActivityJournal(db, projects, changelog, time, tickets, todoStore);
-  const todos = new TodoService(
-    todoStore, projects, conversations,
-    { isRunning: () => false, runTurn: async () => ({ state: "done" as const, cancelled: false }) },
-    new GitProjectService(db, projects, { worktreeRoot: join(dir, "worktrees") }),
-    tickets, new QuotaTracker(db),
-  );
+  const journal = new ActivityJournal(db, projects, changelog, time, tickets);
   const store = new ActivityStore(db);
   const strongCalls: DebriefGenerationInput[] = [];
   let strongReply: (input: DebriefGenerationInput) => string = () => JSON.stringify({ operations: [] });
@@ -71,7 +60,7 @@ function setup() {
   const clock = { now: new Date(`${DAY}T18:00:00`) };
   const notified: Array<{ title: string; body: string }> = [];
   const service = new ActivityReportService(
-    store, journal, projects, problems, todos, conversations, presets, time, changelog,
+    store, journal, projects, problems, conversations, presets, time, changelog,
     async () => cheapReply,
     async (input) => {
       strongCalls.push(input);
@@ -98,7 +87,7 @@ function setup() {
     return { first, second };
   };
   return {
-    db, dir, project, projects, conversations, changelog, tickets, todoStore, todos, presets, store, service, journal,
+    db, dir, project, projects, conversations, changelog, tickets, presets, store, service, journal,
     strongCalls, setStrong: (reply: typeof strongReply) => { strongReply = reply; },
     setCheap: (reply: unknown) => { cheapReply = reply; }, clock, insertEvent, seedDay, notified,
   };
@@ -107,7 +96,7 @@ function setup() {
 function journalProject(overrides: Partial<JournalProject> = {}): JournalProject {
   return {
     projectId: "p", projectName: "Pupitre", cwd: "/tmp/p", userMs: 0, agentMs: 0,
-    conversations: [], commits: [], unlinkedCommitCount: 0, linesAdded: 0, linesRemoved: 0, tickets: [], mergeRequests: [], ticketsReady: [], todosDone: [],
+    conversations: [], commits: [], unlinkedCommitCount: 0, linesAdded: 0, linesRemoved: 0, tickets: [], mergeRequests: [], ticketsReady: [],
     ...overrides,
   };
 }
@@ -276,46 +265,6 @@ test("deux passes ne se chevauchent pas", async () => {
   release();
   await running;
   expect(service.runState().running).toBe(false);
-  db.close();
-});
-
-test("créer une tâche depuis un motif produit un backlog avec le constat et les preuves, jamais en file", async () => {
-  const { db, project, store, service, todoStore, tickets, presets } = setup();
-  const ticket = tickets.upsert(project.id, { key: "TECH-9", source: "clickup", title: "Sidecar", status: "todo", externalUrl: null });
-  const motif = store.createMotif({
-    projectId: project.id, kind: "stabilize", title: "Stabiliser le redémarrage", statement: "Le sidecar périmé sert encore l'UI.", day: DAY,
-    evidence: [
-      { kind: "conversation", ref: "c1", label: "Latence 124 s" },
-      { kind: "commit", ref: SHA, label: "fix: garde-fou" },
-      { kind: "ticket", ref: ticket.id, label: "TECH-9 Sidecar" },
-    ],
-  }, at(DAY, 18));
-
-  const { motif: handled, todo } = await service.createTask(motif.id, { provider: "claude", model: "opus", effort: "high", speed: "fast" });
-  expect(todo.status).toBe("backlog");
-  expect(todo.project_id).toBe(project.id);
-  expect(todo.provider).toBe("claude");
-  expect(todo.model).toBe("opus");
-  expect(todo.ticket_id).toBe(ticket.id);
-  expect(todo.title).toBe("Stabiliser le redémarrage");
-  expect(todo.message).toBe(motifTaskMessage(motif));
-  expect(todo.message).toContain("Le sidecar périmé sert encore l'UI.");
-  expect(todo.message).toContain(`Commit ${SHA.slice(0, 7)} · fix: garde-fou`);
-  expect(handled.status).toBe("handled");
-  expect(handled.todo_id).toBe(todo.id);
-
-  const again = await service.createTask(motif.id);
-  expect(again.todo.id).toBe(todo.id);
-  expect(todoStore.list(project.id)).toHaveLength(1);
-
-  const projects = new ProjectStore(db);
-  projects.setLaunchConfig(project.id, "todo", { provider: "grok", model: "grok-4.6", effort: "low", speed: "fast" });
-  const other = store.createMotif({
-    projectId: project.id, kind: "idea", title: "Idée", statement: "Piste.", day: DAY,
-    evidence: [{ kind: "conversation", ref: "c1", label: "Un" }, { kind: "conversation", ref: "c2", label: "Deux" }],
-  }, at(DAY, 18));
-  const fromPreset = await service.createTask(other.id, null);
-  expect(fromPreset.todo).toEqual(expect.objectContaining({ provider: "grok", model: "grok-4.6", effort: "low", speed: "fast", ticket_id: null }));
   db.close();
 });
 

@@ -296,7 +296,7 @@
 }
 
 /* Périmètre (actives / archives / corbeille) : un menu sur le champ de
-   filtre remplace la rangée d'onglets — Sentry vit dans les groupes du fil. */
+   filtre remplace la rangée d'onglets. */
 
 .ai-search-results {
   display: grid;

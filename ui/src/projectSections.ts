@@ -1,10 +1,14 @@
-export type ProjectSection = 'todos' | 'tickets' | 'sentry'
+import type { IntegrationType } from './types'
+
+export type ProjectSection = 'tickets'
 
 export const PROJECT_SECTIONS: ReadonlyArray<{ id: ProjectSection; label: string }> = [
   { id: 'tickets', label: 'Tickets' },
-  { id: 'todos', label: 'Tâches' },
-  { id: 'sentry', label: 'Sentry' },
 ]
+
+export function hasTicketIntegration(integrations: ReadonlyArray<{ type: IntegrationType }> | undefined): boolean {
+  return integrations?.some((integration) => ['clickup', 'notion', 'gitlab'].includes(integration.type)) ?? false
+}
 
 export function projectSectionStorageKey(projectId: string): string {
   return `pupitre:dashboard-tab:${projectId}`
@@ -12,7 +16,7 @@ export function projectSectionStorageKey(projectId: string): string {
 
 export function storedProjectSection(projectId: string): ProjectSection {
   const stored = window.localStorage.getItem(projectSectionStorageKey(projectId))
-  return PROJECT_SECTIONS.some((section) => section.id === stored) ? stored as ProjectSection : 'todos'
+  return PROJECT_SECTIONS.some((section) => section.id === stored) ? stored as ProjectSection : 'tickets'
 }
 
 export function projectNavigationIndexForShortcut(event: Pick<KeyboardEvent, 'altKey' | 'code' | 'ctrlKey' | 'metaKey' | 'shiftKey'>): number | null {

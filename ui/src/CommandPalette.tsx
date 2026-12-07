@@ -180,7 +180,7 @@ export function CommandPalette({
       })
     }
     const views: Array<readonly [PaletteView, string, string]> = [
-      ['dashboard', 'Projet', 'Tickets, tâches, Sentry'],
+      ['dashboard', 'Projet', 'Tickets du projet'],
       ['report', 'Rapport', 'Rapport d’activité, usage des fonctions'],
       ['settings', 'Réglages', 'Apparence, taille du texte, modèles, intégrations'],
       ...(window.__TAURI__ ? [['design', 'Claude Design', 'claude.ai/design dans la fenêtre'] as const] : []),

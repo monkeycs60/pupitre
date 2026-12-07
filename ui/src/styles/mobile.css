@@ -354,26 +354,6 @@
     display: none;
   }
 
-  /* Nouvelle conversation : la bascule Conversation / Tâche prend sa ligne au
-     lieu de flotter sur le texte et sur les menus de modèle et de branche. */
-  .composer-topbar {
-    position: static;
-    z-index: auto;
-    justify-content: flex-start;
-    padding: var(--space-2) var(--space-2) 0;
-  }
-
-  .composer-topbar ~ .composer-input-wrap .composer-field {
-    padding-top: 8px;
-    padding-right: 12px;
-  }
-
-  .conversation-workspace .composer-topbar ~ .composer-input-wrap .composer-placeholder {
-    top: 8px;
-    right: 12px;
-    padding-right: 0;
-  }
-
   /* Jauge de contexte : onglet resserré ; son menu tient dans l'écran. */
   .context-gauge {
     right: 12px;

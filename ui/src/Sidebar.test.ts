@@ -143,7 +143,7 @@ function renderSidebar(
   activeFleet: FleetItem[] = [],
   selectedConversation: Conversation | null = null,
   _unused?: number,
-  onConversationCreateFromContext?: (seed: { branch: string | null; originType?: 'sentry' | null; originKey?: string | null }) => void,
+  onConversationCreateFromContext?: (seed: { branch: string | null; originType?: 'problem' | null; originKey?: string | null }) => void,
   ticketLinks?: Map<string, { ticketKey: string; externalUrl: string | null; mergeRequestUrl: string | null; branch: string | null; status?: string | null; mergeRequestOpen?: boolean }>,
   nudges: ConversationNudge[] = [],
 ) {
@@ -309,7 +309,7 @@ test('une conversation en cours passe dans « En cours » avec son action du mom
   expect(document.querySelector('.conv-row-state-live .comet.no-glow .conv-card-step')?.textContent).toBe('écrit la réponse')
 })
 
-test('place « Sans ticket » en tête, puis les groupes ticket et Sentry selon leur dernière activité', async () => {
+test('place « Sans ticket » en tête, puis les groupes ticket selon leur dernière activité', async () => {
   const todayAtNine = new Date()
   todayAtNine.setHours(9, 0, 0, 0)
   const ticketYesterday: Conversation = {
@@ -336,19 +336,19 @@ test('place « Sans ticket » en tête, puis les groupes ticket et Sentry selon 
     title: 'Sans ticket',
     updated_at: todayAtNine.toISOString(),
   }
-  const sentryConversation: Conversation = {
+  const otherTicket: Conversation = {
     ...startedConversation,
-    id: 'conversation-sentry',
-    title: 'Scout erreur',
-    origin_type: 'sentry',
-    origin_key: 'REACTOR-B4S',
-    worktree_path: '/worktrees/detached-sentry-REACTOR-B4S',
+    id: 'conversation-ticket-3',
+    title: 'Autre ticket',
+    ticket_id: 'ticket-2',
+    ticket_key: 'TECH-2',
+    worktree_path: '/workspace/pupitre/.worktrees/feature/TECH-2',
     updated_at: new Date(todayAtNine.getTime() + 60_000).toISOString(),
   }
   installApi(
     [],
     () => Promise.reject(new Error('aucun lancement attendu')),
-    [ticketYesterday, ticketToday, recentUnticketed, sentryConversation],
+    [ticketYesterday, ticketToday, recentUnticketed, otherTicket],
   )
   const onCreate = mock(() => undefined)
   renderSidebar([], null, undefined, onCreate, new Map([['TECH-1', {
@@ -363,7 +363,7 @@ test('place « Sans ticket » en tête, puis les groupes ticket et Sentry selon 
 
   await waitFor(() => expect(document.querySelectorAll('.conv-group-header').length).toBe(3))
   const headers = [...document.querySelectorAll('.conv-group-key')].map((element) => element.textContent)
-  expect(headers).toEqual(['Sans ticket', 'Sentry · REACTOR-B4S', 'TECH-1'])
+  expect(headers).toEqual(['Sans ticket', 'TECH-2', 'TECH-1'])
   const ticketTitle = document.querySelector('.conv-group-ticket-title')
   expect(ticketTitle?.textContent).toBe('Corriger les pipelines de déploiement')
   expect(ticketTitle?.getAttribute('title')).toBe('Corriger les pipelines de déploiement')
@@ -376,15 +376,7 @@ test('place « Sans ticket » en tête, puis les groupes ticket et Sentry selon 
   expect(ticketGroup().querySelectorAll('.navigation-row')).toHaveLength(2)
   expect(ticketGroup().querySelectorAll('.conv-row-ticket')).toHaveLength(0)
   expect(screen.getByRole('button', { name: 'Réduire' }).getAttribute('aria-expanded')).toBe('true')
-  const sentryGroup = document.querySelector('[data-group-key="sentry-REACTOR-B4S"]')!
-  expect(sentryGroup.querySelector('.conv-group-toggle .provider-mark.is-sentry')).not.toBeNull()
-  expect(sentryGroup.querySelector('.conv-row-provider.is-sentry')).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: /Nouvelle conversation dans Sentry/ }))
-  expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({
-    branch: null,
-    originType: 'sentry',
-    originKey: 'REACTOR-B4S',
-  }))
+  expect(document.querySelector('[data-group-key="ticket-TECH-2"] .ticket-link-icons')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Nouvelle conversation dans TECH-1' }))
   expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({
     ticketId: 'ticket-1',
@@ -408,15 +400,15 @@ test('affiche toutes les conversations dans un flux strictement récent', async 
     ticket_key: 'TECH-9',
     updated_at: '2026-08-19T11:00:00.000Z',
   }
-  const middleSentry: Conversation = {
+  const middleTicket: Conversation = {
     ...startedConversation,
     id: 'conversation-middle',
-    title: 'Sentry intermédiaire',
-    origin_type: 'sentry',
-    origin_key: 'APP-42',
+    title: 'Ticket intermédiaire',
+    ticket_id: 'ticket-8',
+    ticket_key: 'TECH-8',
     updated_at: '2026-08-18T10:00:00.000Z',
   }
-  installApi([], () => Promise.reject(new Error('aucun lancement attendu')), [oldest, newestTicket, middleSentry])
+  installApi([], () => Promise.reject(new Error('aucun lancement attendu')), [oldest, newestTicket, middleTicket])
   renderSidebar()
 
   await waitFor(() => expect(document.querySelector('.conv-ticket-card')).not.toBeNull())
@@ -427,7 +419,7 @@ test('affiche toutes les conversations dans un flux strictement récent', async 
   expect([...document.querySelectorAll('.conv-section')].every((section) => section.classList.contains('is-day'))).toBe(true)
   expect([...document.querySelectorAll('.conv-row-title')].map((element) => element.textContent)).toEqual([
     'Dernière sur ticket',
-    'Sentry intermédiaire',
+    'Ticket intermédiaire',
     'Ancienne sans ticket',
   ])
   expect(localStorage.getItem('pupitre:conversation-sort:pupitre')).toBe('recent')
@@ -906,7 +898,7 @@ test('une question d’agent devient une carte « À toi » avec l’action atte
   expect(document.querySelectorAll(`[data-conversation-id="${conversation.id}"]`)).toHaveLength(1)
 })
 
-test('sans conversation de ticket ni Sentry, le menu d’affichage ne propose pas de rangement', async () => {
+test('sans conversation de ticket, le menu d’affichage ne propose pas de rangement', async () => {
   installApi([], () => Promise.reject(new Error('aucun lancement attendu')), [{ ...startedConversation, updated_at: new Date().toISOString() }])
   renderSidebar()
 

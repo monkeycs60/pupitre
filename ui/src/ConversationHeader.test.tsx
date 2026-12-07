@@ -35,7 +35,6 @@ function renderHeader(shown: Conversation, onArchive?: () => void) {
       project={project}
       conversation={shown}
       ticketLinks={new Map()}
-      sentryLinks={new Map()}
       threadTools={null}
       onOpenAppearance={() => {}}
       onArchive={onArchive}
@@ -87,7 +86,6 @@ test('au repos, la ligne d’état donne le modèle, l’ancienneté et les tour
       project={project}
       conversation={shown}
       ticketLinks={new Map()}
-      sentryLinks={new Map()}
       threadTools={{ assetCount: 0, openAssets: () => {}, openSearch: () => {}, liveSince }}
       onOpenAppearance={() => {}}
       onUnarchive={() => {}}

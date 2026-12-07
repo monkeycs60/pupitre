@@ -37,7 +37,7 @@ Le premier build peut prendre plusieurs minutes. Gardez le terminal ouvert jusqu
 | Connecter Claude et Codex | Réutilise les connexions existantes ; ouvre le login sinon | Se connecter avec les comptes souhaités |
 | Installer et ouvrir l'application | Oui | Ajouter ensuite ses dossiers de projets |
 
-Le setup ne configure pas ClickUp, GitLab, Sentry, Grok, Reasonix ou les outils de vos projets. Ils ne sont pas requis pour démarrer des conversations Claude/Codex. Les dépendances propres à chaque projet restent à installer dans ces projets.
+Le setup ne configure pas ClickUp, GitLab, Grok, Reasonix ou les outils de vos projets. Ils ne sont pas requis pour démarrer des conversations Claude/Codex. Les dépendances propres à chaque projet restent à installer dans ces projets.
 
 Sous Linux, les paquets système Tauri sont contrôlés ; s'ils manquent, le setup affiche la commande Debian/Ubuntu à exécuter. Il n'exécute pas sudo automatiquement. Les autres étapes et le lanceur suivent le même parcours.
 

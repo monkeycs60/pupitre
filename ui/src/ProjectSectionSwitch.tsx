@@ -1,18 +1,16 @@
 import type { KeyboardEvent } from 'react'
 import { useDashboard } from './useDashboard'
-import { PROJECT_SECTIONS, type ProjectSection } from './projectSections'
+import { PROJECT_SECTIONS, hasTicketIntegration, type ProjectSection } from './projectSections'
 
 interface ProjectSectionSwitchProps {
   projectId: string
   activeSection: ProjectSection | null
-  todoCount: number
   onSelect: (section: ProjectSection | null) => void
 }
 
-export function ProjectSectionSwitch({ projectId, activeSection, todoCount, onSelect }: ProjectSectionSwitchProps) {
+export function ProjectSectionSwitch({ projectId, activeSection, onSelect }: ProjectSectionSwitchProps) {
   const { data } = useDashboard(projectId)
-  const counts: Partial<Record<ProjectSection, number>> = {
-    todos: todoCount,
+  const counts: Record<ProjectSection, number> = {
     tickets: data?.tickets.length ?? 0,
   }
   const items: Array<{ id: ProjectSection | null; label: string }> = [{ id: null, label: 'Conversations' }, ...PROJECT_SECTIONS]
@@ -29,12 +27,14 @@ export function ProjectSectionSwitch({ projectId, activeSection, todoCount, onSe
     event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('button')[nextIndex]?.focus()
   }
 
+  if (!hasTicketIntegration(data?.integrations)) return null
+
   return (
     <nav className="project-section-switch" aria-label="Sections du projet">
       <div role="tablist" aria-label="Sections du projet">
         {items.map((item, index) => {
           const selected = item.id === activeSection
-          const count = item.id === null ? 0 : counts[item.id] ?? 0
+          const count = item.id === null ? 0 : counts[item.id]
           return (
             <button
               key={item.id ?? 'conversations'}

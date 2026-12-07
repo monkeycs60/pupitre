@@ -25,10 +25,6 @@ import {
 import { withSlowNotice } from './slowNotice'
 import { restartApp, sidecarResponds } from './appRestart'
 import { buildCreateConversationInput } from './conversationDraft'
-import { buildTodoInput } from './todoDraft'
-import { createTodo, updateTodo, type TodoFinish, type TodoItem } from './todos'
-import { QuickTodo } from './QuickTodo'
-import { TodoFinishMenu } from './TodoFinishMenu'
 import { ConfigPanel, type ConversationConfig } from './ConfigPanel'
 import { ProviderMark } from './ProviderMark'
 import { COMPOSER_TOOLS, ComposerPalette, conversationMention, paletteTrigger, useComposerPaletteItems } from './ComposerPalette'
@@ -49,14 +45,6 @@ import { parseSlashDirective, SLASH_DIRECTIVE_KINDS } from './slashDirective'
 import { canBrowseOlder, sentMessages, stepHistory, type HistoryBrowse, type HistoryEntry } from './composerHistory'
 
 interface ComposerProps {
-  /** Mode tâche d'une nouvelle conversation : le même formulaire alimente la
-   *  pile du projet au lieu d'ouvrir un fil. */
-  todoMode?: boolean
-  onTodoModeChange?: (todoMode: boolean) => void
-  onTodoCreated?: (todo: TodoItem) => void
-  /** Tâche rechargée dans le composer : l'envoi la remplace au lieu d'en empiler une. */
-  editingTodoId?: string | null
-  initialFinish?: TodoFinish
   conversationId: string | null
   project: Project
   quotas: QuotaSnapshot
@@ -77,7 +65,7 @@ interface ComposerProps {
   initialAttachments?: Attachment[]
   ticketId?: string | null
   continuation?: ConversationContinuation | null
-  originType?: 'sentry' | 'problem' | null
+  originType?: 'problem' | null
   originKey?: string | null
   problemPlanIndex?: number | null
   problemIds?: string[]
@@ -239,11 +227,6 @@ export function Composer({
   isRunning,
   onConversationCreated,
   onMessageSent,
-  todoMode = false,
-  onTodoModeChange,
-  onTodoCreated,
-  editingTodoId = null,
-  initialFinish = 'none',
   message,
   onMessageChange,
   focusRequest,
@@ -284,8 +267,6 @@ export function Composer({
   const [isCancelling, setIsCancelling] = useState(false)
   const [confirmingLaunch, setConfirmingLaunch] = useState(false)
   const [configReady, setConfigReady] = useState(!isNewConversation)
-  const [finish, setFinish] = useState<TodoFinish>(initialFinish)
-  const isTodoMode = isNewConversation && todoMode && onTodoModeChange !== undefined
   const [toast, setToast] = useState<string | null>(null)
   const [queuedContinueFor, setQueuedContinueFor] = useState<string | null>(null)
   if (queuedContinueFor !== null && (!isRunning || queuedContinueFor !== conversationId)) setQueuedContinueFor(null)
@@ -303,7 +284,7 @@ export function Composer({
   const historyBrowseRef = useRef<{ scope: string; browse: HistoryBrowse; entries: readonly HistoryEntry[] } | null>(null)
   const canSteer = conversationId !== null && isRunning && providerCanSteer(provider)
   const continuesElsewhere = parseContinueDirective(message) !== null
-  const slash = isTodoMode ? null : parseSlashDirective(message)
+  const slash = parseSlashDirective(message)
   const canSubmit =
     (message.trim().length > 0 || attachments.length > 0) &&
     pendingUploads === 0 &&
@@ -576,16 +557,7 @@ export function Composer({
       .map((attachment) => attachment.name)
 
     try {
-      if (isTodoMode) {
-        const input = buildTodoInput(config, { message: trimmedMessage, ticketId, finish, attachments: attachmentInputs })
-        const todo = editingTodoId
-          ? await updateTodo(editingTodoId, { ...input, title: input.message.split('\n').map((line) => line.trim()).find(Boolean)?.slice(0, 80) })
-          : await createTodo(project.id, { ...input, status: 'backlog' })
-        onMessageChange('')
-        setAttachments([])
-        setToast(null)
-        onTodoCreated?.(todo)
-      } else if (conversationId === null) {
+      if (conversationId === null) {
         const conversation = await watchSidecar(createConversation(buildCreateConversationInput({
           projectId: project.id,
           ...config,
@@ -745,21 +717,19 @@ export function Composer({
   const composerModel = isNewConversation ? null : providerLabel
   const [bandSlot, setBandSlot] = useState<HTMLDivElement | null>(null)
   const inputLocked = isRunning && !canSteer
-  const showHints = message === '' && !isTodoMode && conversationId !== null && !inputLocked
+  const showHints = message === '' && conversationId !== null && !inputLocked
   const placeholder = inputLocked ? 'tour en cours…'
-    : isTodoMode ? (editingTodoId ? 'Modifie la tâche : la première ligne sert de titre' : 'Décris la tâche à empiler : la première ligne sert de titre')
     : canSteer ? 'L’agent travaille. Oriente-le sans l’arrêter : ta consigne lui arrive à sa prochaine étape.'
     : isNewConversation ? 'Décris la tâche, ou tape $ pour un skill, @ pour un outil…'
     : 'Réponds, ou lance la suite…'
   const sendLabel = isSubmitting
-    ? isTodoMode ? (editingTodoId ? 'Enregistrement…' : 'Ajout…') : isNewConversation ? 'Création…' : 'Envoi…'
-    : isTodoMode ? (editingTodoId ? 'Enregistrer' : 'Empiler')
+    ? isNewConversation ? 'Création…' : 'Envoi…'
     : slash !== null ? (slash.kind === 'btw' ? 'Demander à part avec /btw' : 'Copier la conversation avec /fork')
     : canSteer ? (continuesElsewhere ? 'Mettre en file' : 'Orienter')
     : 'Envoyer'
   const sendText = isSubmitting ? null
     : slash !== null ? `/${slash.kind}`
-    : isTodoMode || canSteer ? sendLabel
+    : canSteer ? sendLabel
     : null
 
   async function handleSidecarRestart() {
@@ -810,7 +780,7 @@ export function Composer({
       ) : null}
 
       <form
-        className={`composer${isDragActive ? ' is-drag-active' : ''}${isTodoMode ? ' is-todo' : ''}`}
+        className={`composer${isDragActive ? ' is-drag-active' : ''}`}
         onSubmit={(event) => void handleSubmit(event)}
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
@@ -833,21 +803,6 @@ export function Composer({
           />
         ) : null}
         <div className="composer-body">
-          {isNewConversation && onTodoModeChange ? (
-            <div className="composer-topbar">
-              {isTodoMode ? <TodoFinishMenu value={finish} onChange={setFinish} /> : null}
-              <div className="composer-mode" role="group" aria-label="Destination du message">
-                <button type="button" className={!todoMode ? 'is-active' : ''} aria-pressed={!todoMode} onClick={() => onTodoModeChange(false)}>
-                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>
-                  Conversation
-                </button>
-                <button type="button" className={todoMode ? 'is-active' : ''} aria-pressed={todoMode} onClick={() => onTodoModeChange(true)}>
-                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m2.5 4 1.2 1.2L6 2.9M8 4h5.5M2.5 8.3l1.2 1.2L6 7.2M8 8.3h5.5M2.5 12.6l1.2 1.2L6 11.5M8 12.6h5.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                  Tâche
-                </button>
-              </div>
-            </div>
-          ) : null}
           {attachments.length > 0 || pendingUploads > 0 ? (
             <div className="composer-attachments" aria-label="Pièces jointes">
               {attachments.map(({ id, attachment }) => (
@@ -930,7 +885,6 @@ export function Composer({
                   config={config}
                   memoryKey={project.id}
                   applyProjectDefault={initialConfig?.provider === undefined}
-                  includeNestedRepositories={!isTodoMode}
                   onConfigChange={setConfig}
                   onReady={setConfigReady}
                   inheritedBranch={continuation?.branchLabel ?? null}
@@ -964,7 +918,6 @@ export function Composer({
               >
                 <Icon name="mic" size={17} />
               </button>
-              {conversationId !== null ? <QuickTodo conversationId={conversationId} /> : null}
               {conversationId !== null && onAction ? (
                 <button
                   type="button"
@@ -1018,7 +971,7 @@ export function Composer({
               ) : null}
               <button
                 type="submit"
-                className={`send-button${sendText !== null ? ' has-label' : ''}${isRunning ? ' is-running' : ''}${isTodoMode ? ' is-todo' : ''}`}
+                className={`send-button${sendText !== null ? ' has-label' : ''}${isRunning ? ' is-running' : ''}`}
                 disabled={!canSubmit}
                 aria-label={sendLabel}
                 title={`${sendLabel} · Entrée`}
@@ -1036,7 +989,6 @@ export function Composer({
           provider={config.provider}
           model={config.model}
           quota={quotas[config.provider] ?? null}
-          isTodo={isTodoMode}
           onCancel={() => {
             setConfirmingLaunch(false)
             fieldRef.current?.focus()

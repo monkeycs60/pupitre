@@ -2103,23 +2103,12 @@ button.tool-activity.is-done.is-open .tool-activity-state::before { transform: r
   justify-self: start;
 }
 
-.action-column .markdown-task-item.has-score > .markdown-task-stash {
-  grid-column: 3 / -1;
-  grid-row: 2;
-  justify-self: end;
-}
-
-.action-column .markdown-task-item.is-single.has-score > .markdown-task-body,
-.action-column .markdown-task-item.is-single.has-score > .markdown-task-stash {
+.action-column .markdown-task-item.is-single.has-score > .markdown-task-body {
   grid-column: 2 / -1;
 }
 
 .action-column .markdown-task-item.is-single.has-score > .score-gauge {
   grid-column: 2;
-}
-
-.action-column .markdown-task-item.has-score > .markdown-task-stash > span {
-  display: inline;
 }
 
 .action-column .markdown-task-item.markdown-task-choice {
@@ -2178,7 +2167,7 @@ button.tool-activity.is-done.is-open .tool-activity-state::before { transform: r
    passer en enfant direct d'un flex éclatait chaque mot en colonne. */
 .markdown-task-item {
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  grid-template-columns: auto auto minmax(0, 1fr);
   align-items: start;
   gap: var(--space-2);
   /* Ligne entière cliquable : le curseur doit l'annoncer partout. */
@@ -2233,59 +2222,19 @@ button.tool-activity.is-done.is-open .tool-activity-state::before { transform: r
 }
 
 .markdown-task-item.has-score {
-  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
 }
 
 .markdown-task-item.is-single {
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr);
 }
 
 .markdown-task-item.is-single.has-score {
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
 }
 
 .markdown-task-item > .score-gauge {
   align-self: center;
-}
-
-.markdown-task-stash {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: 2px var(--space-1);
-  border: 1px solid transparent;
-  border-radius: var(--r-sm);
-  color: var(--text-faint);
-  background: none;
-  font-size: 0.85em;
-  opacity: 0.8;
-  cursor: pointer;
-}
-
-.markdown-task-stash > span {
-  display: none;
-}
-
-.markdown-task-item:hover .markdown-task-stash,
-.markdown-task-stash:focus-visible,
-.markdown-task-stash.is-done,
-.markdown-task-stash.is-error {
-  opacity: 1;
-}
-
-.markdown-task-stash:hover:not(:disabled) {
-  border-color: var(--accent-border);
-  color: var(--text-strong);
-  background: var(--bg-input);
-}
-
-.markdown-task-stash.is-done {
-  color: var(--accent);
-  cursor: default;
-}
-
-.markdown-task-stash.is-error {
-  color: var(--danger);
 }
 
 .markdown-task-choice {

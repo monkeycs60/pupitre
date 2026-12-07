@@ -22,7 +22,6 @@ import { ConversationStore } from "../src/stores/conversations";
 import { GitProjectService } from "../src/git";
 import { ProjectStore } from "../src/stores/projects";
 import { TicketStore } from "../src/stores/tickets";
-import { TodoStore } from "../src/stores/todos";
 import { TimeTrackingService } from "../src/time-tracking";
 
 const DAY = "2026-08-24";
@@ -42,14 +41,13 @@ function setup() {
   const conversations = new ConversationStore(db);
   const changelog = new ChangelogStore(db);
   const tickets = new TicketStore(db);
-  const todos = new TodoStore(db);
   const time = new TimeTrackingService(db, projects, new GitProjectService(db, projects));
-  const journal = new ActivityJournal(db, projects, changelog, time, tickets, todos);
+  const journal = new ActivityJournal(db, projects, changelog, time, tickets);
   const insertEvent = (conversationId: string, payload: unknown, createdAt: string) => {
     db.query("INSERT INTO events (conversation_id, payload, created_at) VALUES (?, ?, ?)")
       .run(conversationId, JSON.stringify(payload), createdAt);
   };
-  return { db, dir, projects, project, conversations, changelog, tickets, todos, time, journal, insertEvent };
+  return { db, dir, projects, project, conversations, changelog, tickets, time, journal, insertEvent };
 }
 
 test("la fenêtre d'un jour couvre minuit à minuit en heure locale", () => {
@@ -69,7 +67,7 @@ test("une journée vide ne produit aucun projet, donc aucun rapport", () => {
 
 test("agrège heures, conversations, commits liés ou non, tickets et tâches du jour", () => {
   const context = setup();
-  const { project, conversations, changelog, tickets, todos, time, journal, insertEvent, db } = context;
+  const { project, conversations, changelog, tickets, time, journal, insertEvent, db } = context;
   const ticket = tickets.upsert(project.id, {
     key: "TECH-77", source: "clickup", title: "Réglette", status: "todo", externalUrl: "https://clickup/t/77",
   });
@@ -110,11 +108,6 @@ test("agrège heures, conversations, commits liés ou non, tickets et tâches du
   db.query("INSERT INTO commit_links (commit_sha, project_id, conversation_id, created_at) VALUES (?, ?, ?, ?)")
     .run(linkedSha, project.id, today.id, at(DAY, 11));
 
-  const done = todos.create(project.id, { status: "backlog", message: "Nettoyer les presets", provider: "codex", model: "gpt-5.6-sol" });
-  todos.update(done.id, { status: "done" });
-  db.query("UPDATE project_todos SET payload = json_set(payload, '$.updated_at', ?) WHERE id = ?").run(at(DAY, 16), done.id);
-  const pending = todos.create(project.id, { status: "backlog", message: "Encore à faire", provider: "codex", model: "gpt-5.6-sol" });
-
   const [entry, ...others] = journal.build(DAY);
   expect(others).toEqual([]);
   expect(entry).toBeDefined();
@@ -135,8 +128,6 @@ test("agrège heures, conversations, commits liés ou non, tickets et tâches du
   expect(entry!.linesAdded).toBe(43);
   expect(entry!.linesRemoved).toBe(12);
   expect(entry!.tickets).toEqual([expect.objectContaining({ key: "TECH-77", externalUrl: "https://clickup/t/77" })]);
-  expect(entry!.todosDone.map((item) => item.id)).toEqual([done.id]);
-  expect(entry!.todosDone.map((item) => item.id)).not.toContain(pending.id);
 
   expect(journal.build("2026-08-23").map((item) => item.commits.length)).toEqual([1]);
   db.close();
@@ -240,7 +231,7 @@ test("un rapport sauvé sans +/− reprend les lignes du changelog à la lecture
     day: DAY, generatedAt: at(DAY, 18), summary: null,
     projects: [{
       projectId: project.id, projectName: "Pupitre", userMs: 0, agentMs: 0, topics: [], topicsSource: "titles" as const,
-      conversations: [], unlinkedCommitCount: 1, linesAdded: 0, linesRemoved: 0, tickets: [], todosDone: [],
+      conversations: [], unlinkedCommitCount: 1, linesAdded: 0, linesRemoved: 0, tickets: [],
       commits: [{ sha, repositoryPath: ".", branch: "master", subject: "feat: après coup", productMessage: null, linesAdded: null, linesRemoved: null, committedAt: `${DAY}T08:00:00+02:00`, conversationId: null, isMerge: false }],
     }],
     totals: { userMs: 0, agentMs: 0, commits: 1, linesAdded: 0, linesRemoved: 0, conversations: 0 },
@@ -277,7 +268,7 @@ test("une fusion reste dans la liste avec ses +/− et sort des totaux du jour",
     day: DAY, generatedAt: at(DAY, 18), summary: null,
     projects: [{
       projectId: project.id, projectName: "Pupitre", userMs: 0, agentMs: 0, topics: [], topicsSource: "titles" as const,
-      conversations: [], unlinkedCommitCount: 2, linesAdded: 33_714, linesRemoved: 69_411, tickets: [], todosDone: [],
+      conversations: [], unlinkedCommitCount: 2, linesAdded: 33_714, linesRemoved: 69_411, tickets: [],
       commits: [
         { sha: authored, repositoryPath: ".", branch: "feature/TECH-1", subject: "feat: jauge", productMessage: null, linesAdded: 128, linesRemoved: 75, committedAt: `${DAY}T10:00:00+02:00`, conversationId: null },
         { sha: merge, repositoryPath: ".", branch: "feature/TECH-1", subject: "Merge origin/develop", productMessage: null, linesAdded: 33_586, linesRemoved: 69_336, committedAt: `${DAY}T15:00:00+02:00`, conversationId: null },

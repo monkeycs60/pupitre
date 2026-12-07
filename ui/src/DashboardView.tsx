@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { useMemo, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { BranchIcon } from './BranchIcon'
 import { TicketLinkIcons } from './TicketLinkIcons'
 import { gitlabContextOf, ticketLinksOf } from './ticketLinks'
-import { getSentryInbox, refreshProjectDashboard, updateTicketInstruction } from './api'
+import { refreshProjectDashboard, updateTicketInstruction } from './api'
 import type {
   DashboardIntegration,
   Project,
@@ -12,9 +12,8 @@ import type {
   TicketRow,
 } from './types'
 import { useDashboard } from './useDashboard'
-import { SentryInbox } from './SentryInbox'
 import { ExternalLink } from './externalLink'
-import { PROJECT_SECTIONS, projectSectionStorageKey, storedProjectSection, type ProjectSection } from './projectSections'
+import { PROJECT_SECTIONS, hasTicketIntegration, projectSectionStorageKey, type ProjectSection } from './projectSections'
 
 interface DashboardViewProps {
   embedded?: boolean
@@ -22,11 +21,6 @@ interface DashboardViewProps {
   onConversationSelect: (conversationId: string) => void
   onStartConversation: (seed: { ticketId: string; branch: string | null; ticketKey: string }) => void
   onOpenSettings?: () => void
-  todoPanel?: ReactNode | ((hasTicketIntegration: boolean) => ReactNode)
-  todoCount?: number
-  todoPanelRequest?: number
-  onCreateTodoFromTicket?: (ticket: TicketRow) => void
-  onRefreshTodos?: () => void
   activeSection?: ProjectSection
   onSectionChange?: (section: ProjectSection) => void
   showSectionNavigation?: boolean
@@ -36,25 +30,13 @@ interface DashboardViewProps {
 type DashboardTab = ProjectSection
 
 const DASHBOARD_TABS: ReadonlyArray<{ id: DashboardTab; label: string }> = [
-  { id: 'todos', label: 'Tâches' },
   { id: 'tickets', label: 'Mes tickets' },
-  { id: 'sentry', label: 'Issues Sentry' },
 ]
 
-const PROJECT_PANEL_LABELS: Record<DashboardTab, string> = { todos: 'Tâches', tickets: 'Tickets', sentry: 'Sentry' }
+const PROJECT_PANEL_LABELS: Record<DashboardTab, string> = { tickets: 'Tickets' }
 
 const PROJECT_SECTION_ICONS: Record<DashboardTab, ReactNode> = {
-  todos: <path d="m2.5 4 1.2 1.2L6 2.9M8 4h5M2.5 8h3M8 8h5M2.5 12h3M8 12h5" />,
   tickets: <><rect x="2" y="4" width="12" height="8" rx="1.5" /><path d="M2 7h12" /></>,
-  sentry: <path d="M8 2.5 13.5 12H10a2 2 0 0 0-2-2 2 2 0 0 0-2 2H2.5Z" />,
-}
-
-function dashboardTabStorageKey(projectId: string): string {
-  return projectSectionStorageKey(projectId)
-}
-
-function storedDashboardTab(projectId: string): DashboardTab {
-  return storedProjectSection(projectId)
 }
 
 const INTEGRATION_LABEL: Record<string, string> = {
@@ -62,7 +44,6 @@ const INTEGRATION_LABEL: Record<string, string> = {
   gitlab: 'GitLab',
   github: 'GitHub',
   notion: 'Notion',
-  sentry: 'Sentry',
 }
 
 function ClickUpIcon() {
@@ -180,11 +161,6 @@ export function DashboardView({
   onConversationSelect,
   onStartConversation,
   onOpenSettings,
-  todoPanel,
-  todoCount = 0,
-  todoPanelRequest = 0,
-  onCreateTodoFromTicket,
-  onRefreshTodos,
   embedded = false,
   activeSection,
   onSectionChange,
@@ -198,26 +174,9 @@ export function DashboardView({
   const [instructionSaving, setInstructionSaving] = useState(false)
   const [instructionError, setInstructionError] = useState<string | null>(null)
   const [sort, setSort] = useState<{ key: TicketSortKey; direction: 'asc' | 'desc' }>({ key: 'ticket', direction: 'asc' })
-  /* Le compteur du rail : l'inbox Sentry n'est pas dans le payload du
-     tableau de bord, et la section ne se monte qu'une fois ouverte. */
-  const [sentryCount, setSentryCount] = useState(0)
-  const [tabSelection, setTabSelection] = useState(() => ({
-    projectId: project.id,
-    request: todoPanelRequest,
-    tab: todoPanelRequest > 0 ? 'todos' as DashboardTab : storedDashboardTab(project.id),
-  }))
-  if (tabSelection.projectId !== project.id || tabSelection.request !== todoPanelRequest) {
-    setTabSelection({
-      projectId: project.id,
-      request: todoPanelRequest,
-      tab: tabSelection.request !== todoPanelRequest ? 'todos' : storedDashboardTab(project.id),
-    })
-  }
   const hasGitlab = data?.integrations.some((integration) => integration.type === 'gitlab') ?? false
-  const hasSentry = data?.integrations.some((integration) => integration.type === 'sentry') ?? false
-  const hasTicketIntegration = data?.integrations.some((integration) => ['clickup', 'notion', 'gitlab'].includes(integration.type)) ?? false
-  const visibleTabs = DASHBOARD_TABS.filter((tab) => (tab.id !== 'tickets' || hasTicketIntegration) && (tab.id !== 'sentry' || hasSentry))
-  const activeTab = activeSection ?? (visibleTabs.some((tab) => tab.id === tabSelection.tab) ? tabSelection.tab : 'todos')
+  const visibleTabs = DASHBOARD_TABS.filter((tab) => tab.id !== 'tickets' || hasTicketIntegration(data?.integrations))
+  const activeTab: DashboardTab = activeSection ?? 'tickets'
   const degradedIntegrations = data?.integrations.filter((integration) => integration.status !== 'ok') ?? []
   const tableClassName = useMemo(
     () => `dashboard-table${hasGitlab ? ' dashboard-table--with-gitlab' : ''}`,
@@ -235,15 +194,6 @@ export function DashboardView({
     })
   }, [data?.tickets, sort])
 
-  useEffect(() => {
-    if (!embedded || !hasSentry) return
-    const controller = new AbortController()
-    void getSentryInbox(project.id, controller.signal)
-      .then((payload) => { if (!controller.signal.aborted) setSentryCount(payload.issues.length) })
-      .catch(() => {})
-    return () => controller.abort()
-  }, [project.id, embedded, hasSentry])
-
   async function handleRefresh() {
     try {
       await refreshProjectDashboard(project.id)
@@ -252,8 +202,7 @@ export function DashboardView({
 
   function selectTab(tab: DashboardTab) {
     onSectionChange?.(tab)
-    setTabSelection({ projectId: project.id, request: todoPanelRequest, tab })
-    window.localStorage.setItem(dashboardTabStorageKey(project.id), tab)
+    window.localStorage.setItem(projectSectionStorageKey(project.id), tab)
   }
 
   function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, tab: DashboardTab) {
@@ -299,15 +248,8 @@ export function DashboardView({
   }
 
   const gitlab = gitlabContextOf({ integrations: data?.integrations ?? [], gitlabUsername: data?.gitlabUsername ?? null })
-  const sectionCounts: Partial<Record<DashboardTab, number>> = {
-    todos: todoCount,
+  const sectionCounts: Record<DashboardTab, number> = {
     tickets: data?.tickets.length ?? 0,
-    sentry: sentryCount,
-  }
-
-  function refreshActiveTab() {
-    if (activeTab === 'todos') onRefreshTodos?.()
-    else void handleRefresh()
   }
 
   return (
@@ -320,7 +262,7 @@ export function DashboardView({
         <nav className="project-sections" aria-label="Sections du projet">
           <div className="project-sections-list" role="tablist" aria-orientation="horizontal" aria-label="Sections du projet">
             {(activeSection === undefined ? visibleTabs : PROJECT_SECTIONS).map((section) => {
-              const count = sectionCounts[section.id] ?? 0
+              const count = sectionCounts[section.id]
               return (
                 <button
                   key={section.id}
@@ -342,7 +284,7 @@ export function DashboardView({
                     </g>
                   </svg>
                   <span>{PROJECT_PANEL_LABELS[section.id]}</span>
-                  {count > 0 ? <span className={`project-section-count${section.id === 'sentry' ? ' is-alert' : ''}`}>{count}</span> : null}
+                  {count > 0 ? <span className="project-section-count">{count}</span> : null}
                 </button>
               )
             })}
@@ -351,7 +293,7 @@ export function DashboardView({
             type="button"
             className="project-sections-refresh"
             aria-label="Actualiser"
-            onClick={refreshActiveTab}
+            onClick={() => void handleRefresh()}
           >
             <span>Actualiser</span>
           </button>
@@ -367,7 +309,7 @@ export function DashboardView({
             <span className={`dashboard-connection ${connected ? 'is-live' : ''}`}>
               <i aria-hidden="true" /> {connected ? 'temps réel' : 'reconnexion'}
             </span>
-            <button type="button" className="secondary-button" onClick={refreshActiveTab}>
+            <button type="button" className="secondary-button" onClick={() => void handleRefresh()}>
               Rafraîchir
             </button>
           </div>
@@ -408,13 +350,6 @@ export function DashboardView({
           ))}
         </div> : null}
 
-        {activeTab === 'todos' ? (
-          <section id="dashboard-panel-todos" role="tabpanel" aria-label={sectionOnly ? 'Tâches' : undefined} aria-labelledby={sectionOnly ? undefined : embedded ? 'project-section-todos' : 'dashboard-tab-todos'} className="dashboard-todos">
-            {typeof todoPanel === 'function' ? todoPanel(hasTicketIntegration) : todoPanel}
-          </section>
-        ) : null}
-
-        {activeTab === 'tickets' ? (
         <section id="dashboard-panel-tickets" role="tabpanel" aria-label={sectionOnly ? 'Tickets' : undefined} aria-labelledby={sectionOnly ? undefined : embedded ? 'project-section-tickets' : 'dashboard-tab-tickets'} className="dashboard-section">
           <div className="dashboard-section-head">
             {embedded ? (
@@ -491,11 +426,6 @@ export function DashboardView({
                 >
                   Nouvelle conversation
                 </button>
-                {onCreateTodoFromTicket ? (
-                  <button type="button" className="project-ticket-action" onClick={() => onCreateTodoFromTicket(ticket)}>
-                    Créer une tâche
-                  </button>
-                ) : null}
                 <button
                   type="button"
                   className="project-ticket-action"
@@ -641,11 +571,6 @@ export function DashboardView({
                         >
                           Nouvelle conv.
                         </button>
-                        {onCreateTodoFromTicket ? (
-                          <button type="button" className="dashboard-action" onClick={() => onCreateTodoFromTicket(ticket)}>
-                            Créer une tâche
-                          </button>
-                        ) : null}
                         <button
                           type="button"
                           className={`dashboard-action dashboard-instruction-button${ticket.instruction ? ' is-active' : ''}`}
@@ -660,16 +585,8 @@ export function DashboardView({
             </div>
           )}
         </section>
-        ) : null}
 
-        {activeTab === 'sentry' ? (
-          <div id="dashboard-panel-sentry" role="tabpanel" aria-label={sectionOnly ? 'Sentry' : undefined} aria-labelledby={sectionOnly ? undefined : embedded ? 'project-section-sentry' : 'dashboard-tab-sentry'}>
-            <SentryInbox projectId={project.id} onConfigure={onOpenSettings} onConversationSelect={onConversationSelect} />
-          </div>
-        ) : null}
-
-
-        {activeTab === 'tickets' && data && data.toReview.length > 0 ? (
+        {data && data.toReview.length > 0 ? (
           <section className="dashboard-section">
             <div className="dashboard-section-head">
               <h2 className="dashboard-section-title">À relire</h2>

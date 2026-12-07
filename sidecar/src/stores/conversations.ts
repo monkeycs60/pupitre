@@ -34,11 +34,10 @@ export interface Conversation {
   ticket_id: string | null;
   ticket_locked?: number;
   ticket_key?: string | null;
-  ticket_backlog_count?: number;
   ticket_title?: string | null;
   ticket_branch?: string | null;
   ticket_instruction: string | null;
-  origin_type?: "sentry" | "problem" | "promotion" | "documents" | null;
+  origin_type?: "problem" | "promotion" | "documents" | null;
   origin_key?: string | null;
   /** Suivie depuis claude.ai et l'app mobile Claude (Remote Control). */
   remote_control: boolean;
@@ -141,7 +140,7 @@ export class ConversationStore {
     createdOnBranch?: string | null;
     ticketId?: string | null;
     ticketInstruction?: string | null;
-    originType?: "sentry" | "problem" | "promotion" | "documents" | null;
+    originType?: "problem" | "promotion" | "documents" | null;
     originKey?: string | null;
     forkSessionId?: string | null;
     forkPreamble?: string | null;
@@ -219,14 +218,14 @@ export class ConversationStore {
     return rows.flatMap((row) => this.get(row.id) ?? []);
   }
 
-  setOrigin(id: string, originType: "sentry" | "problem" | "promotion" | "documents" | null, originKey: string | null): Conversation | null {
+  setOrigin(id: string, originType: "problem" | "promotion" | "documents" | null, originKey: string | null): Conversation | null {
     this.db.query(
       "UPDATE conversations SET origin_type = ?, origin_key = ?, updated_at = ? WHERE id = ?",
     ).run(originType, originKey, new Date().toISOString(), id);
     return this.get(id);
   }
 
-  latestByOrigin(originType: "sentry" | "problem" | "promotion" | "documents", originKey: string): Conversation | null {
+  latestByOrigin(originType: "problem" | "promotion" | "documents", originKey: string): Conversation | null {
     const row = this.db.query(`
       SELECT * FROM conversations
       WHERE origin_type = ? AND origin_key = ? AND deleted_at IS NULL
@@ -263,14 +262,11 @@ export class ConversationStore {
         : "c.deleted_at IS NULL AND c.archived = 0";
     const rows = this.db.query(
       `SELECT c.*, t.key AS ticket_key, t.title AS ticket_title,
-              (SELECT COUNT(*) FROM project_todos pt WHERE pt.project_id=c.project_id AND json_extract(pt.payload,'$.ticket_id')=t.id AND json_extract(pt.payload,'$.status')='backlog') AS ticket_backlog_count,
               (SELECT tr.ref FROM ticket_refs tr WHERE tr.ticket_id=t.id AND tr.kind='branch' ORDER BY tr.seen_at DESC LIMIT 1) AS ticket_branch,
-              COALESCE(c.origin_type, CASE WHEN st.issue_id IS NOT NULL THEN 'sentry' ELSE NULL END) AS origin_type,
-              COALESCE(c.origin_key, json_extract(si.payload_json, '$.shortId')) AS origin_key
+              CASE WHEN c.origin_type = 'sentry' THEN NULL ELSE c.origin_type END AS origin_type,
+              CASE WHEN c.origin_type = 'sentry' THEN NULL ELSE c.origin_key END AS origin_key
        FROM conversations c
        LEFT JOIN tickets t ON t.id = c.ticket_id
-       LEFT JOIN sentry_triages st ON st.conversation_id = c.id OR st.correction_conversation_id = c.id
-       LEFT JOIN sentry_issues si ON si.id = st.issue_id
        WHERE c.project_id = ? AND ${predicate}
        ORDER BY c.pinned DESC, c.updated_at DESC`
     ).all(projectId) as any[];

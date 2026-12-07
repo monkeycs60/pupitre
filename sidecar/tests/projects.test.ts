@@ -48,24 +48,19 @@ test("les racines IA sont la portée filesystem par défaut", () => {
 test("les réglages de lancement du projet se replient sur le défaut du projet puis sur Pupitre", () => {
   const p = store.create({ name: "a", path: "/tmp/launch-config" });
   expect(p.default_launch_config).toBeNull();
-  expect(projectLaunchConfig(p, "todo")).toEqual(FALLBACK_PROJECT_LAUNCH_CONFIG);
+  expect(projectLaunchConfig(p)).toEqual(FALLBACK_PROJECT_LAUNCH_CONFIG);
   const opus = { provider: "claude", model: "opus-5.5", effort: "medium", speed: "standard" } as const;
   store.setLaunchConfig(p.id, "default", opus);
-  expect(projectLaunchConfig(store.get(p.id)!, "scout")).toEqual(opus);
-  const luna = { provider: "codex", model: "gpt-6-luna", effort: "xhigh", speed: "fast" } as const;
-  store.setLaunchConfig(p.id, "todo", luna);
-  expect(projectLaunchConfig(store.get(p.id)!, "todo")).toEqual(luna);
-  store.setLaunchConfig(p.id, "todo", null);
-  expect(store.get(p.id)?.todo_launch_config).toBeNull();
+  expect(projectLaunchConfig(store.get(p.id)!)).toEqual(opus);
+  store.setLaunchConfig(p.id, "default", null);
+  expect(projectLaunchConfig(store.get(p.id)!)).toEqual(FALLBACK_PROJECT_LAUNCH_CONFIG);
 });
 
 test("les anciens réglages de projet Claude utilisent les modèles 5.5", () => {
   const project = store.create({ name: "a", path: "/tmp/legacy-claude" });
   store.setLaunchConfig(project.id, "default", { provider: "claude", model: "opus", effort: "medium", speed: "standard" });
-  store.setLaunchConfig(project.id, "scout", { provider: "claude", model: "sonnet", effort: "high", speed: "standard" });
 
-  expect(projectLaunchConfig(store.get(project.id)!, "default").model).toBe("opus-5.5");
-  expect(projectLaunchConfig(store.get(project.id)!, "scout").model).toBe("sonnet-5.5");
+  expect(projectLaunchConfig(store.get(project.id)!).model).toBe("opus-5.5");
 });
 
 test("la migration copie les presets de projet dans ses réglages et rétablit les presets intégrés", () => {
@@ -82,8 +77,6 @@ test("la migration copie les presets de projet dans ses réglages et rétablit l
   const reopened = openDb(dir);
   const migrated = new ProjectStore(reopened).get(p.id)!;
   expect(migrated.default_launch_config).toEqual({ provider: "codex", model: "gpt-6.1-sol", effort: "high", speed: "standard" });
-  expect(migrated.scout_launch_config).toEqual({ provider: "codex", model: "gpt-6-luna", effort: "xhigh", speed: "standard" });
-  expect(migrated.todo_launch_config).toBeNull();
   expect(migrated.default_preset_id).toBeNull();
   expect(new PresetStore(reopened).get("builtin-speed")).toEqual(expect.objectContaining({ name: "Vitesse", model: "gpt-6-luna", effort: "xhigh", speed: "fast" }));
 });

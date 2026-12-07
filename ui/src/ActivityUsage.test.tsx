@@ -78,7 +78,7 @@ test('l’onglet Usage met en avant les fonctions jamais utilisées, puis classe
   const unusedLabels = texts(unused, 'li')
   expect(unusedLabels).toHaveLength(USAGE_CATALOG.length - Object.keys(USED).length)
   expect(unused.querySelector('h2 small')!.textContent).toBe(String(unusedLabels.length))
-  expect(unusedLabels).toContain('Onglet Sentry')
+  expect(unusedLabels).toContain('Onglet Conversations')
   expect(unusedLabels).not.toContain('Onglet Tickets')
   expect(unusedLabels).not.toContain('Envoyer un message')
   expect(new Set(unusedLabels).size).toBe(unusedLabels.length)

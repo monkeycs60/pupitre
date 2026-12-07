@@ -112,18 +112,17 @@ test('rend une ligne par ticket, la colonne Déployé avec GitLab, et le bandeau
   expect(screen.getByText('Fusionnable')).toBeTruthy()
 })
 
-test('affiche les sections disponibles et mémorise le dernier onglet du projet', async () => {
+test('un onglet mémorisé disparu revient aux tickets et la sélection se mémorise', async () => {
+  window.localStorage.setItem('pupitre:dashboard-tab:p1', 'todos')
   mount(withGitlab)
 
   await screen.findByText('TECH-24657')
   const tabs = screen.getAllByRole('tab')
-  expect(tabs.map((tab) => tab.textContent)).toEqual(['Tâches', 'Mes tickets'])
-  expect(screen.getByRole('tab', { name: 'Mes tickets' }).getAttribute('aria-selected')).toBe('true')
+  expect(tabs.map((tab) => tab.textContent)).toEqual(['Mes tickets'])
+  expect(tabs[0]!.getAttribute('aria-selected')).toBe('true')
 
-  fireEvent.keyDown(screen.getByRole('tab', { name: 'Mes tickets' }), { key: 'ArrowRight' })
-  expect(screen.getByRole('tab', { name: 'Tâches' }).getAttribute('aria-selected')).toBe('true')
-  expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Tâches' }))
-  expect(window.localStorage.getItem('pupitre:dashboard-tab:p1')).toBe('todos')
+  fireEvent.click(tabs[0]!)
+  expect(window.localStorage.getItem('pupitre:dashboard-tab:p1')).toBe('tickets')
 })
 
 test('Nouvelle conv. transmet ticket et branche ; sans GitLab la colonne Déployé disparaît', async () => {
@@ -310,100 +309,34 @@ test('le panneau montre les liens ClickUp et GitLab, l’instruction et le dépa
   expect(onConversationSelect).toHaveBeenCalledWith('c1')
 })
 
-test('un projet sans intégration ouvre ses tâches, masque Tickets et Sentry et ne charge pas Sentry', async () => {
-  const requestedUrls: string[] = []
-  globalThis.fetch = mock(async (input) => {
-    requestedUrls.push(String(input))
+test('un projet sans intégration de tickets masque l’onglet Tickets et actualise le tableau de bord', async () => {
+  const requests: Array<{ url: string; method: string }> = []
+  globalThis.fetch = mock(async (input, init?: RequestInit) => {
+    requests.push({ url: String(input), method: init?.method ?? 'GET' })
     return Response.json({ ...withGitlab, integrations: [], tickets: [], environments: [] })
   }) as typeof fetch
   globalThis.WebSocket = SilentSocket as unknown as typeof WebSocket
-  const refreshTodos = mock(() => {})
   render(createElement(DashboardView, {
     embedded: true,
     project,
-    todoPanel: createElement('p', null, 'Mes tâches personnelles'),
-    todoCount: 3,
-    onRefreshTodos: refreshTodos,
     onConversationSelect: () => {},
     onStartConversation: () => {},
   }))
 
-  await waitFor(() => expect(requestedUrls).toHaveLength(1))
-  expect(screen.getAllByRole('tab').map((tab) => tab.getAttribute('title'))).toEqual(['Tâches'])
-  const tasksTab = screen.getByRole('tab', { name: 'Tâches 3' })
-  expect(tasksTab.getAttribute('aria-selected')).toBe('true')
-  expect(screen.getByRole('tabpanel', { name: 'Tâches 3' }).textContent).toContain('Mes tâches personnelles')
-  expect(requestedUrls.some((url) => url.includes('/sentry'))).toBe(false)
+  expect(await screen.findByText('Aucun ticket pour ce projet')).toBeTruthy()
+  expect(screen.queryAllByRole('tab')).toHaveLength(0)
 
   fireEvent.click(screen.getByRole('button', { name: 'Actualiser' }))
-  expect(refreshTodos).toHaveBeenCalledTimes(1)
-  fireEvent.keyDown(tasksTab, { key: 'ArrowRight' })
-  expect(document.activeElement).toBe(tasksTab)
+  await waitFor(() => expect(requests.some((request) => request.method === 'POST' && request.url.endsWith('/api/projects/p1/dashboard/refresh'))).toBe(true))
 })
 
-test('un onglet Sentry mémorisé mais indisponible revient aux tâches', async () => {
+test('le panneau intégré n’offre que la section Tickets avec son compteur', async () => {
   window.localStorage.setItem('pupitre:dashboard-tab:p1', 'sentry')
-  const panel = mock((hasTicketIntegration: boolean) => createElement('p', null, hasTicketIntegration ? 'Tickets associés disponibles' : 'Tâches locales'))
-  mount(withGitlab, undefined, { embedded: true, todoPanel: panel })
+  mount(withGitlab, undefined, { embedded: true })
 
-  expect(await screen.findByText('Tickets associés disponibles')).toBeTruthy()
-  expect(screen.queryByRole('tab', { name: 'Sentry' })).toBeNull()
-  expect(screen.getByRole('tab', { name: 'Tâches' }).getAttribute('aria-selected')).toBe('true')
-  expect(panel).toHaveBeenLastCalledWith(true)
-})
-
-test('une intégration Sentry attachée rend son onglet et charge le compteur', async () => {
-  const requestedUrls: string[] = []
-  globalThis.fetch = mock(async (input) => {
-    const url = String(input)
-    requestedUrls.push(url)
-    return Response.json(url.endsWith('/sentry')
-      ? { issues: [{ id: 'issue1' }, { id: 'issue2' }] }
-      : { ...withGitlab, integrations: [{ ...withGitlab.integrations[0], type: 'sentry', status: 'ok' }] })
-  }) as typeof fetch
-  globalThis.WebSocket = SilentSocket as unknown as typeof WebSocket
-  render(createElement(DashboardView, {
-    embedded: true,
-    project,
-    todoPanel: createElement('p', null, 'Tâches locales'),
-    onConversationSelect: () => {},
-    onStartConversation: () => {},
-  }))
-
-  expect(await screen.findByRole('tab', { name: 'Sentry 2' })).toBeTruthy()
-  expect(screen.queryByRole('tab', { name: /Tickets/ })).toBeNull()
-  expect(requestedUrls.filter((url) => url.endsWith('/sentry'))).toHaveLength(1)
-  expect(screen.getByRole('tab', { name: 'Tâches' }).getAttribute('aria-selected')).toBe('true')
-})
-
-test('une demande d’ouverture affiche les tâches sans bloquer les changements d’onglet suivants', async () => {
-  window.localStorage.setItem('pupitre:dashboard-tab:p1', 'tickets')
-  globalThis.fetch = mock(async () => Response.json(withGitlab)) as typeof fetch
-  globalThis.WebSocket = SilentSocket as unknown as typeof WebSocket
-  const props = {
-    embedded: true,
-    project,
-    todoPanel: createElement('p', null, 'Tâche en préparation'),
-    todoPanelRequest: 0,
-    onConversationSelect: () => {},
-    onStartConversation: () => {},
-  }
-  const view = render(createElement(DashboardView, props))
-  await screen.findByText('TECH-24657')
-
-  view.rerender(createElement(DashboardView, { ...props, todoPanelRequest: 1 }))
-  expect(screen.getByRole('tabpanel', { name: 'Tâches' }).textContent).toContain('Tâche en préparation')
-  fireEvent.click(screen.getByRole('tab', { name: 'Tickets 1' }))
-  view.rerender(createElement(DashboardView, { ...props, todoPanelRequest: 1, todoCount: 2 }))
-  expect(screen.getByRole('tab', { name: 'Tickets 1' }).getAttribute('aria-selected')).toBe('true')
-  view.rerender(createElement(DashboardView, { ...props, todoPanelRequest: 2 }))
-  expect(screen.getByRole('tab', { name: 'Tâches' }).getAttribute('aria-selected')).toBe('true')
-})
-
-test('créer une tâche depuis un ticket transmet son contexte complet', async () => {
-  const onCreateTodoFromTicket = mock(() => {})
-  mount(withGitlab, undefined, { embedded: true, onCreateTodoFromTicket })
-
-  fireEvent.click(await screen.findByRole('button', { name: 'Créer une tâche' }))
-  expect(onCreateTodoFromTicket).toHaveBeenCalledWith(ticket)
+  expect(await screen.findByText('TECH-24657')).toBeTruthy()
+  const tabs = screen.getAllByRole('tab')
+  expect(tabs.map((tab) => tab.getAttribute('aria-label'))).toEqual(['Tickets 1'])
+  expect(tabs[0]!.getAttribute('aria-selected')).toBe('true')
+  expect(screen.queryByRole('button', { name: 'Créer une tâche' })).toBeNull()
 })

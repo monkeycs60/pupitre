@@ -251,36 +251,6 @@ export class GitProjectService {
     }
   }
 
-  createDetachedWorktree(projectId: string, input: { name: string; startPoint: string; repositoryPath?: string }): GitWorktree {
-    const cwd = this.repositoryPath(projectId, input.repositoryPath);
-    const name = input.name.trim();
-    if (!name || !SAFE_BRANCH.test(name) || name.includes("..")) {
-      throw new GitProjectError(`nom de worktree invalide : ${input.name}`);
-    }
-    const repositoryDirectory = input.repositoryPath ? basename(cwd) : null;
-    const directory = join(
-      this.worktreeRoot,
-      projectId,
-      ...(repositoryDirectory ? [repositoryDirectory] : []),
-      `detached-${name.replaceAll("/", "-")}`,
-    );
-    mkdirSync(join(this.worktreeRoot, projectId), { recursive: true });
-    const existing = this.worktrees(cwd).find((item) => canonicalPath(item.path) === canonicalPath(directory));
-    if (existing) return existing;
-    if (existsSync(directory)) rmSync(directory, { recursive: true, force: true });
-    this.runGit(cwd, ["worktree", "add", "--detach", directory, input.startPoint]);
-    const created = this.worktrees(cwd).find((item) => canonicalPath(item.path) === canonicalPath(directory));
-    if (!created) throw new GitProjectError("worktree détaché créé mais introuvable");
-    return created;
-  }
-
-  preferredStartPoint(projectId: string, preferred: string, repositoryPath?: string): string {
-    const cwd = this.repositoryPath(projectId, repositoryPath);
-    if (this.tryResolve(cwd, preferred)) return preferred;
-    const remoteHead = this.optionalGit(cwd, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])?.trim();
-    return remoteHead && this.tryResolve(cwd, remoteHead) ? remoteHead : "HEAD";
-  }
-
   /**
    * Retire un worktree et son dossier. Le dépôt principal et les worktrees
    * encore portés par une conversation sont protégés : les supprimer

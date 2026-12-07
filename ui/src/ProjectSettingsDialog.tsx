@@ -1,4 +1,3 @@
-import { TelegramSettings } from './TelegramSettings'
 import { ProjectLaunch } from './ProjectLaunch'
 import { useEffect, useState } from 'react'
 import {
@@ -15,12 +14,12 @@ import {
   verifyProjectMcpCost,
 } from './api'
 import type { McpContextProbe, ProjectMcpConfig } from './api'
-import { AUTONOMY_LEVELS, modelLabel, PROJECT_FALLBACK_LAUNCH_CONFIG, PROVIDER_DEFAULTS } from './modelOptions'
+import { AUTONOMY_LEVELS, modelLabel, PROVIDER_DEFAULTS } from './modelOptions'
 import { ModelConfigSelector } from './ModelConfigSelector'
 import { formatCompact } from './formatCompact'
 import { ProviderMark } from './ProviderMark'
 import type { DashboardIntegration } from './types'
-import type { FilesystemScope, PresetPermissionMode, Project, ProjectLaunchConfig, ProjectLaunchSlot } from './types'
+import type { FilesystemScope, PresetPermissionMode, Project, ProjectLaunchConfig } from './types'
 
 interface ProjectSettingsDialogProps {
   project: Project
@@ -50,39 +49,19 @@ interface GitLabIntegrationForm {
   projects: GitLabProjectForm[]
 }
 
-interface SentryIntegrationForm {
-  enabled: boolean
-  existed: boolean
-  baseUrl: string
-  org: string
-  projects: string
-  token: string
-}
-
 interface IntegrationsForm {
   branchPattern: string
   clickup: ClickUpIntegrationForm
   gitlab: GitLabIntegrationForm
-  sentry: SentryIntegrationForm
 }
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Impossible d’enregistrer le projet.'
 }
 
-type LaunchConfigs = Record<ProjectLaunchSlot, ProjectLaunchConfig | null>
-
 const NO_QUOTAS = { codex: null, claude: null, grok: null }
 
 const CLAUDE_DEFAULT_LAUNCH: ProjectLaunchConfig = { provider: 'claude', ...PROVIDER_DEFAULTS.claude, speed: 'standard' }
-
-function launchConfigsOf(project: Project): LaunchConfigs {
-  return {
-    default: project.default_launch_config ?? null,
-    scout: project.scout_launch_config ?? null,
-    todo: project.todo_launch_config ?? null,
-  }
-}
 
 function launchSummary(config: ProjectLaunchConfig): string {
   return `${modelLabel(config.model)} ${config.effort}`
@@ -110,14 +89,6 @@ function defaultIntegrations(): IntegrationsForm {
       existed: false,
       host: 'https://git.kaizen-hosting.com',
       projects: [],
-    },
-    sentry: {
-      enabled: false,
-      existed: false,
-      baseUrl: 'https://sentry.io',
-      org: '',
-      projects: 'hapigator, reactor, reactivator',
-      token: '',
     },
   }
 }
@@ -171,17 +142,6 @@ function integrationForm(items: DashboardIntegration[]): IntegrationsForm {
         projects,
       }
     }
-    if (item.type === 'sentry') {
-      const config = readObject(item.config)
-      next.sentry = {
-        enabled: true,
-        existed: true,
-        baseUrl: readString(config?.baseUrl) || 'https://sentry.io',
-        org: readString(config?.org),
-        projects: readStringArray(config?.projects).join(', '),
-        token: '',
-      }
-    }
   }
 
   return next
@@ -191,7 +151,7 @@ export function ProjectSettingsDialog({ project, onClose, onUpdated }: ProjectSe
   const [trunk, setTrunk] = useState(project.trunk_branch ?? '')
   const [scope, setScope] = useState<FilesystemScope>(project.filesystem_scope)
   const [permissionMode, setPermissionMode] = useState<PresetPermissionMode>(project.permission_mode)
-  const [launchConfigs, setLaunchConfigs] = useState<LaunchConfigs>(() => launchConfigsOf(project))
+  const [launchConfig, setLaunchConfig] = useState<ProjectLaunchConfig | null>(project.default_launch_config ?? null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [mcp, setMcp] = useState<ProjectMcpConfig | null>(null)
@@ -312,13 +272,10 @@ export function ProjectSettingsDialog({ project, onClose, onUpdated }: ProjectSe
     try {
       let updated = await setProjectFilesystemScope(project.id, scope)
       updated = await setProjectPermissionMode(project.id, permissionMode)
-      const savedLaunchConfigs = launchConfigsOf(project)
-      for (const slot of ['default', 'scout', 'todo'] as const) {
-        if (!sameLaunch(launchConfigs[slot], savedLaunchConfigs[slot])) {
-          updated = await setProjectLaunchConfig(project.id, slot, launchConfigs[slot])
-        }
+      if (!sameLaunch(launchConfig, project.default_launch_config ?? null)) {
+        updated = await setProjectLaunchConfig(project.id, 'default', launchConfig)
       }
-      for (const type of ['clickup', 'gitlab', 'sentry'] as const) {
+      for (const type of ['clickup', 'gitlab'] as const) {
         const form = integrations[type]
         if (form.enabled) {
           const config = type === 'clickup'
@@ -326,7 +283,7 @@ export function ProjectSettingsDialog({ project, onClose, onUpdated }: ProjectSe
                   teamId: integrations.clickup.teamId.trim(),
                   listIds: integrations.clickup.listIds.split(',').map((item) => item.trim()).filter(Boolean),
                 }
-              : type === 'gitlab' ? {
+              : {
                   host: integrations.gitlab.host.trim(),
                   projects: integrations.gitlab.projects
                     .map((item) => ({
@@ -335,18 +292,10 @@ export function ProjectSettingsDialog({ project, onClose, onUpdated }: ProjectSe
                       environments: item.environments.split(',').map((value) => value.trim()).filter(Boolean),
                     }))
                     .filter((item) => item.path.length > 0),
-                } : {
-                  baseUrl: integrations.sentry.baseUrl.trim() || 'https://sentry.io',
-                  org: integrations.sentry.org.trim(),
-                  projects: integrations.sentry.projects.split(',').map((item) => item.trim()).filter(Boolean),
-                  environment: 'production',
                 }
           await saveProjectIntegration(project.id, type, {
             config,
             branchPattern: integrations.branchPattern.trim() || null,
-            ...(type === 'sentry' && integrations.sentry.token.trim()
-              ? { token: integrations.sentry.token.trim() }
-              : {}),
           })
         } else if (form.existed) {
           await deleteProjectIntegration(project.id, type)
@@ -381,64 +330,36 @@ export function ProjectSettingsDialog({ project, onClose, onUpdated }: ProjectSe
         </header>
         <div className="project-settings-body">
           <ProjectLaunch project={project} settings />
-          <TelegramSettings projectId={project.id} />
           <label>
             Branche principale
             <input value={trunk} onChange={(event) => setTrunk(event.target.value)} placeholder={`Détectée automatiquement — ${project.detected_trunk ?? 'inconnue'}`} />
           </label>
           <section className="project-settings-defaults" aria-labelledby="project-defaults-title">
             <div className="project-settings-section-heading">
-              <strong id="project-defaults-title">Modèles par défaut</strong>
-              <span>Appliqués au prochain lancement. Chaque conversation et chaque TODO garde ensuite ses propres réglages.</span>
+              <strong id="project-defaults-title">Modèle par défaut</strong>
+              <span>Appliqué au prochain lancement. Chaque conversation garde ensuite ses propres réglages.</span>
             </div>
-            {([
-              {
-                slot: 'default',
-                title: 'Nouvelles conversations',
-                automatic: CLAUDE_DEFAULT_LAUNCH,
-                hint: `Dernier réglage lancé dans le projet, sinon ${launchSummary(CLAUDE_DEFAULT_LAUNCH)}.`,
-              },
-              {
-                slot: 'scout',
-                title: 'Scout et corrections Sentry',
-                automatic: launchConfigs.default ?? PROJECT_FALLBACK_LAUNCH_CONFIG,
-                hint: `Réglage des nouvelles conversations du projet, sinon ${launchSummary(PROJECT_FALLBACK_LAUNCH_CONFIG)}.`,
-              },
-              {
-                slot: 'todo',
-                title: 'TODO lancées depuis le rapport d’activité',
-                automatic: launchConfigs.default ?? PROJECT_FALLBACK_LAUNCH_CONFIG,
-                hint: `Réglage des nouvelles conversations du projet, sinon ${launchSummary(PROJECT_FALLBACK_LAUNCH_CONFIG)}.`,
-              },
-            ] satisfies Array<{ slot: ProjectLaunchSlot; title: string; automatic: ProjectLaunchConfig; hint: string }>).map(({ slot, title, automatic, hint }) => {
-              const own = launchConfigs[slot]
-              return (
-                <div key={slot} className="project-launch-slot" role="group" aria-label={title}>
-                  <strong>{title}</strong>
-                  <ModelConfigSelector
-                    config={{ presetId: null, ...(own ?? automatic), permissionMode: null }}
-                    quotas={NO_QUOTAS}
-                    isBusy={saving}
-                    showConversationSettings={false}
-                    placement="bottom"
-                    onConfigChange={(next) => setLaunchConfigs((current) => ({
-                      ...current,
-                      [slot]: { provider: next.provider, model: next.model, effort: next.effort, speed: next.speed },
-                    }))}
-                  />
-                  {own === null ? (
-                    <span>Automatique · {hint}</span>
-                  ) : (
-                    <span>
-                      Personnalisé ·{' '}
-                      <button type="button" className="text-button" disabled={saving} onClick={() => setLaunchConfigs((current) => ({ ...current, [slot]: null }))}>
-                        Revenir à l’automatique
-                      </button>
-                    </span>
-                  )}
-                </div>
-              )
-            })}
+            <div className="project-launch-slot" role="group" aria-label="Nouvelles conversations">
+              <strong>Nouvelles conversations</strong>
+              <ModelConfigSelector
+                config={{ presetId: null, ...(launchConfig ?? CLAUDE_DEFAULT_LAUNCH), permissionMode: null }}
+                quotas={NO_QUOTAS}
+                isBusy={saving}
+                showConversationSettings={false}
+                placement="bottom"
+                onConfigChange={(next) => setLaunchConfig({ provider: next.provider, model: next.model, effort: next.effort, speed: next.speed })}
+              />
+              {launchConfig === null ? (
+                <span>Automatique · Dernier réglage lancé dans le projet, sinon {launchSummary(CLAUDE_DEFAULT_LAUNCH)}.</span>
+              ) : (
+                <span>
+                  Personnalisé ·{' '}
+                  <button type="button" className="text-button" disabled={saving} onClick={() => setLaunchConfig(null)}>
+                    Revenir à l’automatique
+                  </button>
+                </span>
+              )}
+            </div>
           </section>
           <label htmlFor="project-filesystem-scope">
             <strong>Accès filesystem</strong>
@@ -629,76 +550,6 @@ export function ProjectSettingsDialog({ project, onClose, onUpdated }: ProjectSe
                   }))}
                 />
               </label>
-            </article>
-
-            <article className="project-integration-card">
-              <label className="project-settings-toggle">
-                <input
-                  type="checkbox"
-                  checked={integrations.sentry.enabled}
-                  disabled={saving}
-                  onChange={(event) => setIntegrations((current) => ({
-                    ...current,
-                    sentry: { ...current.sentry, enabled: event.target.checked },
-                  }))}
-                />
-                <span>Activer Sentry</span>
-              </label>
-              <label htmlFor="project-sentry-token">
-                <strong>Auth token du projet</strong>
-                <input
-                  id="project-sentry-token"
-                  type="password"
-                  autoComplete="off"
-                  value={integrations.sentry.token}
-                  placeholder={integrations.sentry.existed ? 'Laisser vide pour conserver le token' : 'sntrys_…'}
-                  disabled={saving || !integrations.sentry.enabled}
-                  onChange={(event) => setIntegrations((current) => ({
-                    ...current,
-                    sentry: { ...current.sentry, token: event.target.value },
-                  }))}
-                />
-              </label>
-              <label htmlFor="project-sentry-org">
-                <strong>Organisation Sentry</strong>
-                <input
-                  id="project-sentry-org"
-                  value={integrations.sentry.org}
-                  disabled={saving || !integrations.sentry.enabled}
-                  onChange={(event) => setIntegrations((current) => ({
-                    ...current,
-                    sentry: { ...current.sentry, org: event.target.value },
-                  }))}
-                />
-              </label>
-              <label htmlFor="project-sentry-projects">
-                <strong>Projets Sentry</strong>
-                <input
-                  id="project-sentry-projects"
-                  value={integrations.sentry.projects}
-                  disabled={saving || !integrations.sentry.enabled}
-                  onChange={(event) => setIntegrations((current) => ({
-                    ...current,
-                    sentry: { ...current.sentry, projects: event.target.value },
-                  }))}
-                />
-              </label>
-              <label htmlFor="project-sentry-url">
-                <strong>URL Sentry</strong>
-                <input
-                  id="project-sentry-url"
-                  value={integrations.sentry.baseUrl}
-                  disabled={saving || !integrations.sentry.enabled}
-                  onChange={(event) => setIntegrations((current) => ({
-                    ...current,
-                    sentry: { ...current.sentry, baseUrl: event.target.value },
-                  }))}
-                />
-              </label>
-              <p className="project-integration-note">
-                Production uniquement · Match AI, signup/onboarding, vectorisation, wishlists et Instagram.
-                Brand Search seul est exclu. Le token reste stocké localement et n’est jamais renvoyé à l’interface.
-              </p>
             </article>
 
             <article className="project-integration-card">

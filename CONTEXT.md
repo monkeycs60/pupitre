@@ -49,7 +49,7 @@ _Avoid_ : fenêtre principale, workspace
 ### Tableau de bord
 
 **Tableau de bord** :
-La vue de projet qui présente tickets, déploiements, MR à relire et backlog, chaque ligne avec ses actions d'agent.
+La vue de projet qui présente tickets, déploiements et MR à relire, chaque ligne avec ses actions d'agent.
 _Avoid_ : dashboard, agrégateur, poste
 
 **Ticket** :

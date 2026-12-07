@@ -34,8 +34,6 @@ test("remplace les choix sauvegardés de GPT-6 Sol par GPT-6.1 Sol high", () => 
     VALUES ('subtask-sol', ?, 'codex', 'gpt-6-sol', 'xhigh', 'Relire', ?, ?)`)
     .run(conversation.id, now, now);
   projectStore.setLaunchConfig(project.id, "default", { provider: "codex", model: "gpt-6-sol", effort: "xhigh", speed: "fast" });
-  projectStore.setLaunchConfig(project.id, "scout", { provider: "codex", model: "gpt-6-luna", effort: "xhigh", speed: "standard" });
-  projectStore.setLaunchConfig(project.id, "todo", { provider: "codex", model: "gpt-6-sol", effort: "low", speed: "standard" });
   new SettingsStore(db).set("ticketAuditConfig", { provider: "codex", model: "gpt-6-sol", effort: "xhigh", speed: "standard" });
   db.query("DELETE FROM settings WHERE key = ?").run(SOL_61_MIGRATION_KEY);
   db.close();
@@ -52,8 +50,6 @@ test("remplace les choix sauvegardés de GPT-6 Sol par GPT-6.1 Sol high", () => 
   }
   const configs = new ProjectStore(migrated).get(project.id)!;
   expect(configs.default_launch_config).toEqual({ provider: "codex", model: "gpt-6.1-sol", effort: "high", speed: "fast" });
-  expect(configs.scout_launch_config).toEqual({ provider: "codex", model: "gpt-6-luna", effort: "xhigh", speed: "standard" });
-  expect(configs.todo_launch_config).toEqual({ provider: "codex", model: "gpt-6.1-sol", effort: "high", speed: "standard" });
   expect(new SettingsStore(migrated).get<Record<string, unknown>>("ticketAuditConfig")).toEqual({
     provider: "codex", model: "gpt-6.1-sol", effort: "high", speed: "standard",
   });

@@ -50,8 +50,6 @@ import type {
   FilesystemScope,
   TimeSnapshot,
   HtmlDocument,
-  SentryInboxPayload,
-  SentryIssue,
   Problem,
   ProblemAxisRun,
   ProblemCapture,
@@ -93,7 +91,7 @@ export interface CreateConversationInput {
   ticketId?: string | null
   /** Sans branche choisie, la conversation reprend le worktree de cette source. */
   continuedFrom?: string | null
-  originType?: 'sentry' | 'problem' | null
+  originType?: 'problem' | null
   originKey?: string | null
   problemPlanIndex?: number | null
   problemIds?: string[]
@@ -207,7 +205,7 @@ export interface RunningApplication {
 export const getRunningApplications = (): Promise<RunningApplication[]> => fetchJson('/api/applications')
 
 export type ActivityEvidence = { motif_id: string; kind: 'conversation' | 'commit' | 'ticket' | 'problem'; ref: string; project_id: string; label: string; day: string }
-export type ActivityMotif = { id: string; project_id: string; kind: 'recurrence' | 'stabilize' | 'practice' | 'idea'; title: string; statement: string; status: 'open' | 'stabilized' | 'dismissed' | 'handled'; first_seen_day: string; last_seen_day: string; returned_at: string | null; todo_id: string | null; stars: number | null; stars_previous: number | null; stars_changed_day: string | null; rank: number | null; rank_reason: string | null; evidence: ActivityEvidence[] }
+export type ActivityMotif = { id: string; project_id: string; kind: 'recurrence' | 'stabilize' | 'practice' | 'idea'; title: string; statement: string; status: 'open' | 'stabilized' | 'dismissed' | 'handled'; first_seen_day: string; last_seen_day: string; returned_at: string | null; stars: number | null; stars_previous: number | null; stars_changed_day: string | null; rank: number | null; rank_reason: string | null; evidence: ActivityEvidence[] }
 export interface ActivityReportTicket { id: string; key: string; title: string; externalUrl: string | null }
 export interface ActivityReportMergeRequest { ref: string; iid: number; project: string; title: string; url: string; state: string; ticketKey: string; createdAt: string }
 export interface ActivityReportTicketReady { ticketId: string; key: string; title: string; externalUrl: string | null; toStatus: string; changedAt: string }
@@ -225,7 +223,6 @@ export interface ActivityReportProject {
   tickets: ActivityReportTicket[]
   mergeRequests: ActivityReportMergeRequest[]
   ticketsReady: ActivityReportTicketReady[]
-  todosDone: Array<{ id: string; title: string }>
 }
 export interface ActivityReport {
   day: string; generatedAt: string; summary: string | null
@@ -246,7 +243,6 @@ export const getActivityArchive = (year: number): Promise<AgendaArchive> => fetc
 export const runActivityTriage = (): Promise<{ errors: string[]; retro: ActivityReportIndex['retro'] }> => fetchJson('/api/activity-reports/triage', jsonPost({}))
 export const runActivityReport = (day: string): Promise<ActivityReport | null> => fetchJson('/api/activity-reports/run', jsonPost({ day }))
 export const dismissActivityMotif = (id: string): Promise<ActivityMotif> => fetchJson(`/api/activity-motifs/${routeId(id)}/dismiss`, jsonPost({}))
-export const createActivityMotifTask = (id: string): Promise<{ motif: ActivityMotif }> => fetchJson(`/api/activity-motifs/${routeId(id)}/task`, jsonPost({}))
 
 export interface UiEventPayload { at: string; name: string; projectId?: string | null; props?: Record<string, string | number | boolean> }
 export interface UsageReport {
@@ -1003,26 +999,6 @@ export function deleteProblem(problemId: string): Promise<void> {
   return fetchVoid(`/api/problems/${routeId(problemId)}`, { method: 'DELETE' })
 }
 
-export function getSentryInbox(projectId: string, signal?: AbortSignal): Promise<SentryInboxPayload> {
-  return fetchJson(`/api/projects/${routeId(projectId)}/sentry`, { signal })
-}
-
-export function refreshSentryInbox(projectId: string): Promise<SentryInboxPayload> {
-  return fetchJson(`/api/projects/${routeId(projectId)}/sentry/refresh`, jsonPost({}))
-}
-
-export function getSentryIssue(issueId: string, signal?: AbortSignal): Promise<SentryIssue> {
-  return fetchJson(`/api/sentry/issues/${routeId(issueId)}`, { signal })
-}
-
-export function startSentryScout(issueId: string): Promise<Conversation> {
-  return fetchJson(`/api/sentry/issues/${routeId(issueId)}/scout`, jsonPost({}))
-}
-
-export function createSentryFix(issueId: string): Promise<Conversation> {
-  return fetchJson(`/api/sentry/issues/${routeId(issueId)}/create-fix`, jsonPost({ confirmed: true }))
-}
-
 export function listProjectIntegrations(
   projectId: string,
   signal?: AbortSignal,
@@ -1033,7 +1009,7 @@ export function listProjectIntegrations(
 export function saveProjectIntegration(
   projectId: string,
   type: IntegrationType,
-  input: { config: Record<string, unknown>; branchPattern?: string | null; token?: string | null },
+  input: { config: Record<string, unknown>; branchPattern?: string | null },
 ): Promise<ProjectIntegration> {
   return fetchJson(`/api/projects/${routeId(projectId)}/integrations/${type}`, jsonPut(input))
 }

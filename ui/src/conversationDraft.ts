@@ -15,7 +15,7 @@ interface ConversationDraft {
   workspaces?: GitWorkspaceSelection[]
   ticketId?: string | null
   continuedFrom?: string | null
-  originType?: 'sentry' | 'problem' | null
+  originType?: 'problem' | null
   originKey?: string | null
   problemPlanIndex?: number | null
   problemIds?: string[]
@@ -30,7 +30,7 @@ interface ConversationDraft {
 export function newConversationDraftStorageKey(
   projectId: string,
   ticketId?: string | null,
-  originType?: 'sentry' | 'problem' | null,
+  originType?: 'problem' | null,
   originKey?: string | null,
   problemPlanIndex?: number | null,
   problemIds?: string[],

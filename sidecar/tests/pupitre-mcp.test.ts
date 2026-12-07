@@ -73,9 +73,7 @@ test("publish_html_document transmet un document au sidecar local", async () => 
     "read_maison_profile",
     "note_maison",
     "ask_maison_questions",
-    "add_todo",
     "report_incident_triage",
-    "report_sentry_triage",
     "git_commit",
   ]);
   expect(tools[0]?.description).toContain("jusqu’à suppression explicite");

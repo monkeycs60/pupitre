@@ -741,11 +741,6 @@ a.port-chip:hover {
   background: var(--accent-soft);
 }
 
-.conv-ticket-card .conv-group-toggle .conv-row-mark {
-  width: 11px;
-  height: 11px;
-}
-
 .conv-group-key {
   white-space: nowrap;
 }
@@ -1048,16 +1043,6 @@ a.port-chip:hover {
 .conv-row-provider.is-reasonix {
   color: var(--prov-reasonix);
   background: var(--prov-reasonix-soft);
-}
-
-.conv-row-provider.is-sentry {
-  color: var(--sentry-gold);
-  background: color-mix(in srgb, var(--sentry-gold) 12%, transparent);
-}
-
-.conv-row-provider .conv-row-mark {
-  width: 10px;
-  height: 10px;
 }
 
 .conv-row-line2 {
@@ -1429,31 +1414,22 @@ a.port-chip:hover {
   }
 }
 
-.conv-row-mark,
 .conversation-meta-mark {
   color: var(--text-muted);
 }
 
-.conv-row-mark.is-claude,
 .conversation-meta-mark.is-claude {
   color: var(--prov-claude);
 }
 
-.conv-row-mark.is-codex,
 .conversation-meta-mark.is-codex {
   color: var(--prov-codex);
 }
 
-.conv-row-mark.is-grok,
 .conversation-meta-mark.is-grok {
   color: var(--prov-grok);
 }
 
-.conv-row-mark.is-reasonix,
 .conversation-meta-mark.is-reasonix {
   color: var(--prov-reasonix);
-}
-
-.conv-row-mark.is-sentry {
-  color: var(--sentry-gold);
 }

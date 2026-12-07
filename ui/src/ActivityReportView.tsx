@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import {
-  createActivityMotifTask,
   dismissActivityMotif,
   getActivityReport,
   getActivityReportIndex,
@@ -171,13 +170,6 @@ function ProjectJournal({ project, onOpenConversation }: { project: ActivityRepo
           })}
         </ol>
       ) : null}
-
-      {project.todosDone.length > 0 ? (
-        <div className="activity-done">
-          <span>Tâches terminées</span>
-          {project.todosDone.map((todo) => <strong key={todo.id}>{todo.title}</strong>)}
-        </div>
-      ) : null}
     </article>
   )
 }
@@ -192,7 +184,7 @@ function Journal({ index, day, report, onDay, onOpenConversation }: {
   const days = index.days.map((item) => item.day)
   const older = days.find((item) => item < day) ?? null
   const newer = [...days].reverse().find((item) => item > day) ?? null
-  const projects = report?.projects.filter((project) => project.topics.length > 0 || project.mergeRequests.length > 0 || project.ticketsReady.length > 0 || project.todosDone.length > 0) ?? []
+  const projects = report?.projects.filter((project) => project.topics.length > 0 || project.mergeRequests.length > 0 || project.ticketsReady.length > 0) ?? []
   const meta = report ? [
     `${duration(report.totals.userMs)} de présence`,
     `${duration(report.totals.agentMs)} d’agent`,
@@ -226,12 +218,12 @@ function Stars({ count }: { count: number | null }) {
   return <span className="motif-stars" aria-label={`${count} étoile${count > 1 ? 's' : ''} sur 5`}>{'★'.repeat(count)}<i>{'★'.repeat(5 - count)}</i></span>
 }
 
-function MotifItem({ motif, position, projectName, busy, onAct, onOpenConversation }: {
+function MotifItem({ motif, position, projectName, busy, onDismiss, onOpenConversation }: {
   motif: ActivityMotif
   position: number | null
   projectName?: string
   busy: boolean
-  onAct: (id: string, action: 'dismiss' | 'task') => void
+  onDismiss: (id: string) => void
   onOpenConversation: (projectId: string, conversationId: string) => void
 }) {
   const rise = gain(motif) > 0
@@ -252,8 +244,7 @@ function MotifItem({ motif, position, projectName, busy, onAct, onOpenConversati
             : <span key={`${evidence.kind}-${evidence.ref}`}>{evidence.label}</span>)}
         </div>
         <footer>
-          <button type="button" className="primary-button" disabled={busy} onClick={() => onAct(motif.id, 'task')}>Créer une tâche</button>
-          <button type="button" className="secondary-button" disabled={busy} onClick={() => onAct(motif.id, 'dismiss')}>Écarter</button>
+          <button type="button" className="secondary-button" disabled={busy} onClick={() => onDismiss(motif.id)}>Écarter</button>
         </footer>
       </details>
       <span className="motif-score">
@@ -265,10 +256,10 @@ function MotifItem({ motif, position, projectName, busy, onAct, onOpenConversati
   )
 }
 
-function Recul({ retro, busy, onAct, onTriage, onOpenConversation }: {
+function Recul({ retro, busy, onDismiss, onTriage, onOpenConversation }: {
   retro: ActivityReportIndex['retro']
   busy: boolean
-  onAct: (id: string, action: 'dismiss' | 'task') => void
+  onDismiss: (id: string) => void
   onTriage: () => void
   onOpenConversation: (projectId: string, conversationId: string) => void
 }) {
@@ -284,7 +275,7 @@ function Recul({ retro, busy, onAct, onTriage, onOpenConversation }: {
   const rising = risingMotifs(retro.motifs, localDay(new Date()))
   if (!current) return <div className="empty-state"><p>Aucun constat ouvert. La passe du soir en relèvera dès qu’une friction revient.</p></div>
   const ranking = rankMotifs(current[1])
-  const itemProps = { busy, onAct, onOpenConversation }
+  const itemProps = { busy, onDismiss, onOpenConversation }
   return (
     <section className="recul">
       {rising.length > 0 ? (
@@ -357,9 +348,9 @@ export function ActivityReportView({ initialTab = 'agenda', onOpenConversation }
       if (result.errors.length > 0) setError(result.errors.join(' · '))
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Tri impossible') } finally { setBusy(false) }
   }
-  async function act(id: string, action: 'dismiss' | 'task') {
+  async function dismiss(id: string) {
     setBusy(true)
-    try { action === 'dismiss' ? await dismissActivityMotif(id) : await createActivityMotifTask(id); await refresh(selectedDay ?? undefined) } finally { setBusy(false) }
+    try { await dismissActivityMotif(id); await refresh(selectedDay ?? undefined) } finally { setBusy(false) }
   }
   if (!index) return <div className="empty-state"><p>{error ?? 'Chargement du rapport…'}</p></div>
   const risingList = risingMotifs(index.retro.motifs, today)
@@ -386,7 +377,7 @@ export function ActivityReportView({ initialTab = 'agenda', onOpenConversation }
       <div className="report-pane">
         {tab === 'agenda' ? <ActivityAgenda onOpenConversation={onOpenConversation} onOpenDay={(day) => { setTab('journal'); void loadDay(day) }} /> : null}
         {tab === 'journal' ? <Journal index={index} day={selectedDay ?? today} report={report} onDay={(day) => void loadDay(day)} onOpenConversation={onOpenConversation} /> : null}
-        {tab === 'recul' ? <Recul retro={index.retro} busy={busy} onAct={(id, action) => void act(id, action)} onTriage={() => void triage()} onOpenConversation={onOpenConversation} /> : null}
+        {tab === 'recul' ? <Recul retro={index.retro} busy={busy} onDismiss={(id) => void dismiss(id)} onTriage={() => void triage()} onOpenConversation={onOpenConversation} /> : null}
         {tab === 'usage' ? <ActivityUsage /> : null}
       </div>
     </section>

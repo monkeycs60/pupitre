@@ -12,10 +12,7 @@ import { archiveWithUndo } from './archiveToast'
 import { pushToast } from './toasts'
 import { WorkspaceInspector, inspectorGroupOf, storedInspectorWidth, type InspectorView } from './WorkspaceInspector'
 import { InactiveProjectResume } from './ProjectResume'
-import { TodoList } from './TodoList'
 import { WorkflowsView } from './WorkflowsView'
-import { linkTodo, useTodos, type TodoItem } from './todos'
-import { ticketLinksOf } from './ticketLinks'
 import { continueElsewhereDraft, newConversationDraftStorageKey } from './conversationDraft'
 import type { ConversationConfig } from './ConfigPanel'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
@@ -61,7 +58,7 @@ import { isCalledAgent } from './voiceCall'
 import { isVoiceConversation } from './voiceDefaults'
 import { startConversationInProject, type JarvisActionContext } from './jarvisActions'
 import { LevelCard } from './LevelCard'
-import { useSentryLinks, useTicketLinks } from './ticketLinks'
+import { useTicketLinks } from './ticketLinks'
 import { isAppRestartShortcut, restartApp } from './appRestart'
 import {
   locationForSelection,
@@ -161,14 +158,12 @@ function App() {
     ticketId?: string | null
     ticketKey?: string | null
     branch: string | null
-    originType?: 'sentry' | 'problem' | null
+    originType?: 'problem' | null
     originKey?: string | null
     problemPlanIndex?: number | null
     problemIds?: string[]
     problemPlanIndices?: Record<string, number[]>
     missionTitle?: string
-    /** Tâche ouverte « dans une conversation » : rattachée dès la création du fil. */
-    todoId?: string
     continuation?: ConversationContinuation
     config?: Partial<ConversationConfig>
   } | null>(null)
@@ -204,16 +199,9 @@ function App() {
   const [jarvisOpen, setJarvisOpen] = useState(false)
   const jarvisRef = useRef<JarvisHandle>(null)
   const [jarvisHighlight, setJarvisHighlight] = useState<{ conversationId: string; eventIds: number[] } | null>(null)
-  const [projectSurface, setProjectSurface] = useState<{
-    section: ProjectSection
-    layout: 'full' | 'docked'
-  } | null>(null)
-  const [todoPanelRequest, setTodoPanelRequest] = useState(0)
-  const [todoMode, setTodoMode] = useState(false)
-  const [editingTodo, setEditingTodo] = useState<TodoItem | null>(null)
+  const [projectSurface, setProjectSurface] = useState<{ section: ProjectSection } | null>(null)
   const lastInspectorViews = useRef<Partial<Record<string, InspectorView>>>({})
   const [focusEventId, setFocusEventId] = useState<number | null>(null)
-  const todos = useTodos(selectedProject?.id ?? null)
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>('conversations')
   const [reportRequest, setReportRequest] = useState<{ tab: ReportTab; nonce: number } | null>(null)
   const [sidebarWidth, setSidebarWidth] = useState(storedSidebarWidth)
@@ -248,7 +236,6 @@ function App() {
   const nudges = useConversationNudges()
   const instance = useInstance(fleet.connected)
   const ticketLinks = useTicketLinks(selectedProject?.id)
-  const sentryLinks = useSentryLinks(selectedProject?.id)
   useAppNotifications()
 
   useEffect(() => {
@@ -338,7 +325,7 @@ function App() {
   useEffect(() => {
     function handleProjectSectionShortcut(event: KeyboardEvent) {
       if (event.defaultPrevented) return
-      if (event.key === 'Escape' && projectSurface?.layout === 'full') {
+      if (event.key === 'Escape' && projectSurface !== null) {
         event.preventDefault()
         closeProjectSurface()
         return
@@ -617,16 +604,14 @@ function App() {
 
   function closeInspector() {
     if (!confirmLeaveMemory()) return
-    if (inspector === 'dashboard') setProjectSurface(null)
     setInspector(null)
   }
 
   function openProjectSection(section: ProjectSection) {
     if (selectedProject === null) return
-    const layout = section === 'todos' ? 'docked' : 'full'
     window.localStorage.setItem(`pupitre:dashboard-tab:${selectedProject.id}`, section)
-    setProjectSurface({ section, layout })
-    setInspector(layout === 'docked' ? 'dashboard' : null)
+    setProjectSurface({ section })
+    setInspector(null)
     setWorkspaceView('conversations')
   }
 
@@ -639,72 +624,6 @@ function App() {
 
   function closeProjectSurface() {
     setProjectSurface(null)
-    if (inspector === 'dashboard') setInspector(null)
-  }
-
-  function handleTodoCreated() {
-    setEditingTodo(null)
-    setNewConversationDraft('')
-    setNewConversationAttachments([])
-    todos.refresh()
-    openProjectSection('todos')
-    setTodoPanelRequest((value) => value + 1)
-  }
-
-  /** « Nouvelle tâche » : le composer d'une nouvelle conversation, en mode tâche. */
-  function handleTodoCreate(seed?: { ticketId: string; ticketKey: string; branch: string | null }) {
-    if (!confirmLeaveMemory() || selectedProject === null) return
-    setSelectedConversation(null)
-    setConversationSeed(seed ?? null)
-    setEditingTodo(null)
-    setNewConversationDraft('')
-    setNewConversationAttachments([])
-    setIsCreatingConversation(true)
-    setShowSwitchModel(false)
-    openProjectSection('todos')
-    setTodoPanelRequest((value) => value + 1)
-    setTodoMode(true)
-    setWorkspaceView('conversations')
-  }
-
-  /** Ouvre la conversation liée, ou une nouvelle conversation préremplie avec
-   *  la tâche : message, pièces jointes, modèle, branche et ticket. */
-  function handleTodoToConversation(item: TodoItem) {
-    if (item.conversation_id) { void handleGitConversationSelect(item.conversation_id); return }
-    loadTodoInComposer(item, false)
-  }
-
-  /** Recharge la tâche dans le composer en mode Tâche : l'envoi la remplace. */
-  function handleTodoEdit(item: TodoItem) {
-    loadTodoInComposer(item, true)
-  }
-
-  function loadTodoInComposer(item: TodoItem, edit: boolean) {
-    if (!confirmLeaveMemory() || selectedProject === null) return
-    // Le brouillon local du projet primerait sur le message de la tâche.
-    try { localStorage.removeItem(newConversationDraftStorageKey(selectedProject.id, item.ticket_id)) } catch { /* stockage indisponible */ }
-    setSelectedConversation(null)
-    setEditingTodo(edit ? item : null)
-    setConversationSeed({
-      todoId: item.id,
-      ticketId: item.ticket_id,
-      ticketKey: ticketLinks.get(item.ticket_id ?? '')?.ticketKey ?? null,
-      branch: item.target_branch || null,
-      config: {
-        presetId: item.preset_id ?? null,
-        provider: item.provider,
-        model: item.model,
-        effort: item.effort ?? 'high',
-        speed: item.speed ?? 'standard',
-        permissionMode: item.permission_mode ?? null,
-      },
-    })
-    setNewConversationDraft(item.message)
-    setNewConversationAttachments(item.attachments)
-    setIsCreatingConversation(true)
-    setShowSwitchModel(false)
-    setTodoMode(edit)
-    setWorkspaceView('conversations')
   }
 
   function confirmLeaveMemory(): boolean {
@@ -740,12 +659,8 @@ function App() {
 
   function handleProjectSelect(project: Project) {
     if (!confirmLeaveMemory()) return
-    setTodoPanelRequest(0)
     if (project.id !== selectedProject?.id) {
       setProjectSurface(null)
-      if (inspector === 'dashboard') setInspector(null)
-      setTodoMode(false)
-      setEditingTodo(null)
       setSelectedConversation(null)
       setConversationSeed(null)
       setNewConversationDraft('')
@@ -764,7 +679,6 @@ function App() {
     if (!confirmLeaveMemory()) return
     setMobileNavigationOpen(false)
     setSelectedConversation(conversation)
-    setEditingTodo(null)
     setConversationSeed(null)
     setNewConversationDraft('')
     setNewConversationAttachments([])
@@ -779,7 +693,6 @@ function App() {
     setMobileNavigationOpen(false)
     if (selectedProject === null) return
     setSelectedConversation(null)
-    setEditingTodo(null)
     setConversationSeed(null)
     setNewConversationDraft('')
     setNewConversationAttachments([])
@@ -815,7 +728,7 @@ function App() {
     setWorkspaceView('conversations')
   }
 
-  function handleStartFromContext(seed: { ticketId?: string | null; branch: string | null; ticketKey?: string | null; originType?: 'sentry' | 'problem' | null; originKey?: string | null }) {
+  function handleStartFromContext(seed: { ticketId?: string | null; branch: string | null; ticketKey?: string | null; originType?: 'problem' | null; originKey?: string | null }) {
     if (!confirmLeaveMemory() || selectedProject === null) return
     setConversationSeed(seed)
     setSelectedConversation(null)
@@ -861,8 +774,6 @@ function App() {
   }
 
   function handleConversationCreated(conversation: Conversation) {
-    const todoId = conversationSeed?.todoId
-    if (todoId) void linkTodo(todoId, conversation.id).then(todos.refresh, todos.refresh)
     setSelectedConversation(conversation)
     setConversationSeed(null)
     setNewConversationDraft('')
@@ -887,7 +798,6 @@ function App() {
     if (!confirmLeaveMemory() || selectedProject === null) return
     try { localStorage.removeItem(newConversationDraftStorageKey(selectedProject.id, source.ticket_id)) } catch { /* stockage indisponible */ }
     setSelectedConversation(null)
-    setEditingTodo(null)
     setConversationSeed({
       ticketId: source.ticket_id,
       ticketKey: source.ticket_key ?? null,
@@ -907,7 +817,6 @@ function App() {
     setNewConversationAttachments([])
     setIsCreatingConversation(true)
     setShowSwitchModel(false)
-    setTodoMode(false)
     setWorkspaceView('conversations')
   }
 
@@ -921,7 +830,7 @@ function App() {
   function handleDashboardSelect() {
     if (!confirmLeaveMemory()) return
     if (selectedProject === null) return
-    openProjectSection('todos')
+    openProjectSection('tickets')
     setShowSwitchModel(false)
   }
 
@@ -1112,21 +1021,12 @@ function App() {
   function renderProjectDashboard() {
     if (selectedProject === null || projectSurface === null) return null
     return <DashboardView
-      embedded={projectSurface.layout === 'docked'}
       sectionOnly
       showSectionNavigation={false}
-      key={`${selectedProject.id}-${projectSurface.layout}`}
+      key={selectedProject.id}
       project={selectedProject}
       activeSection={projectSurface.section}
       onSectionChange={openProjectSection}
-      todoCount={todos.items.filter((item) => item.status !== 'done').length}
-      todoPanelRequest={todoPanelRequest}
-      onRefreshTodos={todos.refresh}
-      onCreateTodoFromTicket={(ticket) => handleTodoCreate({ ticketId: ticket.id, ticketKey: ticket.key, branch: ticketLinksOf(ticket).branch ?? null })}
-      todoPanel={() => <div className="project-todos">
-        <header className="project-tasks-header"><h2>Tâches du projet</h2><button type="button" className="primary-button" onClick={() => handleTodoCreate()}>+ Nouvelle tâche</button></header>
-        <TodoList key={selectedProject.id} projectId={selectedProject.id} {...todos} selectedId={editingTodo?.id ?? conversationSeed?.todoId ?? null} ticketLinks={ticketLinks} onChanged={todos.refresh} onOpenConversation={handleTodoToConversation} onOpenOrigin={(conversationId) => void handleGitConversationSelect(conversationId)} onEdit={handleTodoEdit} />
-      </div>}
       onConversationSelect={(conversationId) => void handleGitConversationSelect(conversationId)}
       onStartConversation={handleStartFromTicket}
       onOpenSettings={() => setProjectSettingsOpen(true)}
@@ -1170,9 +1070,7 @@ function App() {
   ]
 
   const pendingContextBadge = selectedConversation !== null ? null
-    : conversationSeed?.originType === 'sentry' && conversationSeed.originKey ? (
-      <span className="conversation-context-badge" title={`Cette conversation sera rattachée à l'issue Sentry ${conversationSeed.originKey}`}>Pour l'issue Sentry {conversationSeed.originKey}</span>
-    ) : conversationSeed?.ticketKey ? (() => {
+    : conversationSeed?.ticketKey ? (() => {
       const key = conversationSeed.ticketKey
       const title = ticketLinks.get(key)?.title
       const label = title ? `${key} · ${ticketTitleWithoutKey(title, key)}` : key
@@ -1211,7 +1109,7 @@ function App() {
         destinations={destinations}
         workspaceView={railView}
         call={<VoiceCallPill
-          shownConversationId={workspaceView === 'conversations' && projectSurface?.layout !== 'full' ? selectedConversation?.id ?? null : null}
+          shownConversationId={workspaceView === 'conversations' && projectSurface === null ? selectedConversation?.id ?? null : null}
         />}
         island={<>
         <FleetIsland
@@ -1280,11 +1178,10 @@ function App() {
         activeSection={projectSurface?.section ?? null}
         onSectionSelect={(section) => {
           setMobileNavigationOpen(false)
-          track('project.tab', { tab: section === null ? 'conversations' : section === 'todos' ? 'tasks' : section }, selectedProject?.id ?? null)
+          track('project.tab', { tab: section ?? 'conversations' }, selectedProject?.id ?? null)
           if (section === null) handleConversationsSelect()
           else openProjectSection(section)
         }}
-        todoCount={todos.items.filter((item) => item.status !== 'done').length}
         onProjectSelect={stableProjectSelect}
         onConversationSelect={stableConversationSelect}
         onConversationCreate={stableConversationCreate}
@@ -1298,7 +1195,6 @@ function App() {
         workspaceView={workspaceView}
         activeFleet={fleet.items}
         ticketLinks={ticketLinks}
-        sentryLinks={sentryLinks}
       />
       <div
         className="sidebar-resize-handle"
@@ -1339,7 +1235,7 @@ function App() {
           </div>
         )
         : selectedProject === null ? <div className="empty-state"><p>Sélectionne un projet pour commencer.</p><button type="button" className="primary-button empty-state-navigation" onClick={() => setMobileNavigationOpen(true)}>Choisir un projet</button></div>
-        : projectSurface?.layout === 'full' ? (
+        : projectSurface !== null ? (
           <>
             <header className="conversation-header project-surface-header">
               <div className="conversation-title-block">
@@ -1353,7 +1249,7 @@ function App() {
           <div className="empty-state">
             <div className="workspace-welcome"><h1>{selectedProject.name}</h1>{selectedProject.maison
               ? <p>Le point de départ des demandes qui ne relèvent d’aucun projet. Tes agents y notent ce qu’ils apprennent sur toi, dans le dossier wiki, pour ne pas te le redemander.</p>
-              : <p>Retrouve les tâches et le suivi dans le panneau projet.</p>}<div className="todo-detail-actions">{selectedProject.maison ? <button className="primary-button" onClick={() => void handleMaisonInterview()} title="Cinq questions, chacune peut être passée">Faire connaissance</button> : null}<button className={selectedProject.maison ? 'secondary-button' : 'primary-button'} onClick={handleConversationCreate}>Nouvelle conversation</button>{selectedProject.maison ? null : <button className="secondary-button" onClick={() => openInspector('dashboard')}>Tâches du projet</button>}</div><InactiveProjectResume key={selectedProject.id} projectId={selectedProject.id} onResume={(conversationId) => void handleGitConversationSelect(conversationId)} /></div>
+              : null}<div className="todo-detail-actions">{selectedProject.maison ? <button className="primary-button" onClick={() => void handleMaisonInterview()} title="Cinq questions, chacune peut être passée">Faire connaissance</button> : null}<button className={selectedProject.maison ? 'secondary-button' : 'primary-button'} onClick={handleConversationCreate}>Nouvelle conversation</button></div><InactiveProjectResume key={selectedProject.id} projectId={selectedProject.id} onResume={(conversationId) => void handleGitConversationSelect(conversationId)} /></div>
           </div>
         ) : (
           <>
@@ -1362,7 +1258,6 @@ function App() {
               conversation={selectedConversation}
               pendingContext={pendingContextBadge}
               ticketLinks={ticketLinks}
-              sentryLinks={sentryLinks}
               threadTools={threadTools}
               onOpenAppearance={handleAppearanceSelect}
               answeredCount={answeredCount}
@@ -1386,11 +1281,6 @@ function App() {
               focusEventId={focusEventId}
               highlightEventIds={jarvisHighlight !== null && jarvisHighlight.conversationId === selectedConversation?.id ? jarvisHighlight.eventIds : null}
               onClearHighlight={() => setJarvisHighlight(null)}
-              todoMode={todoMode}
-              onTodoModeChange={(mode) => { setTodoMode(mode); if (!mode) setEditingTodo(null) }}
-              onTodoCreated={handleTodoCreated}
-              editingTodoId={editingTodo?.id ?? null}
-              initialFinish={editingTodo?.finish}
               onConversationRead={handleConversationRead}
               onRunningSubtasksChange={setRunningSubtasks}
               onThreadToolsChange={setThreadTools}
@@ -1435,7 +1325,6 @@ function App() {
           onWidthChange={setInspectorWidth}
           onViewChange={openInspector}
           onClose={closeInspector}
-          title={inspector === 'dashboard' && projectSurface ? PROJECT_SECTIONS.find((section) => section.id === projectSurface.section)?.label : undefined}
         >
           <Suspense fallback={<p className="list-empty">Chargement…</p>}>
         {inspector === 'library' ? (
@@ -1452,8 +1341,6 @@ function App() {
           <div className="empty-state">
             <p>Sélectionnez un projet pour commencer.</p>
           </div>
-        ) : inspector === 'dashboard' ? (
-          renderProjectDashboard()
         ) : inspector === 'workflows' && selectedProject ? (
           <WorkflowsView key={selectedProject.id} project={selectedProject} onConversationSelect={handleConversationSelect} />
         ) : null}

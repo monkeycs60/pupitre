@@ -262,12 +262,7 @@ export interface Project {
   maison?: boolean
   created_at: string
   default_preset_id: string | null
-  default_scout_preset_id?: string | null
-  /** Preset des nouvelles TODO ; `null` = suivre `default_preset_id`. */
-  default_todo_preset_id?: string | null
   default_launch_config?: ProjectLaunchConfig | null
-  scout_launch_config?: ProjectLaunchConfig | null
-  todo_launch_config?: ProjectLaunchConfig | null
   auto_rescan: boolean
   /** Couleur de la pastille, `#rrggbb`. */
   color?: string
@@ -280,7 +275,7 @@ export interface Project {
 
 export interface ProjectGroup { id: string; name: string; color: string; created_at: string }
 
-export type ProjectLaunchSlot = 'default' | 'scout' | 'todo'
+export type ProjectLaunchSlot = 'default'
 
 export interface ProjectLaunchConfig {
   provider: Provider
@@ -321,12 +316,11 @@ export interface Conversation {
   created_on_branch: string | null
   ticket_id: string | null
   ticket_key?: string | null
-  ticket_backlog_count?: number
   ticket_title?: string | null
   /** Dernière branche vue du ticket : celle où le sidecar crée le worktree d'une conversation sans branche. */
   ticket_branch?: string | null
   ticket_instruction: string | null
-  origin_type?: 'sentry' | 'problem' | 'promotion' | 'documents' | null
+  origin_type?: 'problem' | 'promotion' | 'documents' | null
   origin_key?: string | null
   remote_control?: boolean
   remote_control_url?: string | null
@@ -349,7 +343,7 @@ export interface Conversation {
   updated_at: string
 }
 
-export type IntegrationType = 'clickup' | 'gitlab' | 'github' | 'notion' | 'sentry'
+export type IntegrationType = 'clickup' | 'gitlab' | 'github' | 'notion'
 export type IntegrationStatus = 'ok' | 'dégradée' | 'hors ligne' | 'non configurée' | 'à reconfigurer'
 
 export interface ProjectIntegration {
@@ -376,7 +370,7 @@ export interface DashboardIntegration {
 }
 
 export type TicketSource = 'clickup' | 'notion' | 'git'
-export type TicketRefKind = 'branch' | 'mr' | 'pipeline' | 'deployment' | 'sentry_issue'
+export type TicketRefKind = 'branch' | 'mr' | 'pipeline' | 'deployment'
 
 export interface TicketRef {
   id: string
@@ -494,7 +488,6 @@ export interface Problem {
   project_id: string
   ticket_id: string | null
   ticket_key?: string | null
-  ticket_backlog_count?: number
   ticket_title?: string | null
   ticket_branch?: string | null
   title: string
@@ -526,51 +519,6 @@ export interface DashboardPayload {
   environments: EnvironmentState[]
   toReview: ReviewRequest[]
   problems?: ProblemProjectPayload
-}
-
-export type SentryLifecycle = 'new' | 'active' | 'quiet' | 'resolved_remote'
-export type SentryVerdict = 'real_fixable' | 'real_investigate' | 'noise' | 'uncertain'
-
-export interface SentryRelevance {
-  matched: boolean
-  reasons: Array<{ ticket: string; signal: string }>
-}
-
-export interface SentryTriage {
-  issue_id: string
-  conversation_id: string | null
-  correction_conversation_id: string | null
-  ticket_id: string | null
-  status: 'idle' | 'running' | 'done' | 'error'
-  verdict: SentryVerdict | null
-  report: Record<string, unknown>
-  created_at: string
-  updated_at: string
-}
-
-export interface SentryIssue {
-  id: string
-  integration_id: string
-  project_id: string
-  sentry_issue_id: string
-  payload: Record<string, unknown>
-  relevance: SentryRelevance
-  lifecycle: SentryLifecycle
-  first_seen_at: string
-  last_seen_at: string
-  last_scanned_at: string
-  triage?: SentryTriage | null
-}
-
-export interface SentryInboxPayload {
-  projectId: string
-  issues: SentryIssue[]
-  integration: {
-    status: IntegrationStatus
-    lastOkAt: string | null
-    lastError: string | null
-    tokenConfigured: boolean
-  } | null
 }
 
 export interface TimeCounter {

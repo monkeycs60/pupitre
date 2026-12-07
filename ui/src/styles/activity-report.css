@@ -127,9 +127,6 @@ a.activity-outcome:focus-visible { outline: 2px solid var(--accent); outline-off
 .activity-read span { font-weight: 400; color: var(--text-faint); }
 .activity-read.is-small { padding: 2px 8px; font-size: 11px; }
 
-.activity-done { display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 12px 22px; border-top: 1px solid var(--border-subtle); font-size: 12px; color: var(--text-faint); }
-.activity-done strong { color: var(--text-muted); font-weight: 500; }
-
 .activity-evidence { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--text-faint); }
 
 .recul { max-width: 900px; }

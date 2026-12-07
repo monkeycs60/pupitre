@@ -358,27 +358,6 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
       return text(`Questions impossibles à poser : ${error instanceof Error ? error.message : String(error)}`, true);
     }
   });
-  server.registerTool("add_todo", {
-    title: "Ajouter une tâche à la pile Pupitre",
-    description: "Ajoute une tâche au backlog du projet de cette conversation. À n’utiliser que si l’utilisateur le demande explicitement : n’ajoute jamais de tâche de ta propre initiative.",
-    inputSchema: {
-      title: z.string().min(1).describe("Titre court de la tâche."),
-      message: z.string().min(1).describe("Consigne complète que l’agent recevra pour réaliser la tâche."),
-    },
-  }, async (args: { title: string; message: string }) => {
-    try {
-      const response = await fetch(`${baseUrl()}/api/todo-inbox`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ conversationId: conversationId(), ...args }),
-      });
-      if (!response.ok) throw new Error(await errorMessage(response));
-      const created = await response.json() as { title: string; project: string };
-      return text(`Tâche ajoutée au backlog de ${created.project} : ${created.title}`);
-    } catch (error) {
-      return text(`Ajout impossible : ${error instanceof Error ? error.message : String(error)}`, true);
-    }
-  });
   server.registerTool("report_incident_triage", {
     title: "Rendre le triage d’un incident personnel",
     description: "Enregistre le verdict pour l’incident d’environnement lié à cette conversation.",
@@ -389,29 +368,6 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
       if(!response.ok)throw new Error(await errorMessage(response));
       return text("Triage enregistré dans l’inbox d’incidents du projet.");
     }catch(error){return text(String(error),true);}
-  });
-  server.registerTool("report_sentry_triage", {
-    title: "Rendre le verdict Scout Sentry",
-    description: "Enregistre le verdict structuré du Scout pour l'issue Sentry liée à cette conversation.",
-    inputSchema: {
-      verdict: z.enum(["real_fixable", "real_investigate", "noise", "uncertain"]),
-      summary: z.string().min(1),
-      evidence: z.array(z.string()).default([]),
-      proposed_fix: z.string().optional(),
-    },
-  }, async (args: { verdict: "real_fixable" | "real_investigate" | "noise" | "uncertain"; summary: string; evidence: string[]; proposed_fix?: string }) => {
-    try {
-      const id = conversationId();
-      const response = await fetch(`${baseUrl()}/api/sentry/triages/report`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ conversationId: id, verdict: args.verdict, report: args }),
-      });
-      if (!response.ok) throw new Error(await errorMessage(response));
-      return text("Verdict Scout enregistré dans l'inbox Sentry.");
-    } catch (error) {
-      return text(`Verdict impossible à enregistrer : ${error instanceof Error ? error.message : String(error)}`, true);
-    }
   });
   server.registerTool("git_commit", {
     title: "Committer des fichiers précis",

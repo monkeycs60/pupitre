@@ -18,7 +18,7 @@ afterEach(() => {
 function motif(id: string, overrides: Partial<ActivityMotif> = {}): ActivityMotif {
   return {
     id, project_id: 'a', kind: 'practice', title: `Motif ${id}`, statement: 'Constat.', status: 'open', first_seen_day: '2026-10-01', last_seen_day: '2026-10-10',
-    returned_at: null, todo_id: null, stars: null, stars_previous: null, stars_changed_day: null, rank: null, rank_reason: null, evidence: [],
+    returned_at: null, stars: null, stars_previous: null, stars_changed_day: null, rank: null, rank_reason: null, evidence: [],
     ...overrides,
   }
 }

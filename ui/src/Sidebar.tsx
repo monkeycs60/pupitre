@@ -15,7 +15,6 @@ import type { Conversation, ConversationNudge, FleetItem, Project, WorkspaceView
 import { ArchivedFilterResults } from './ArchivedFilterResults'
 import { ConversationTriageBar } from './ConversationTriage'
 import { ProjectSettingsDialog } from './ProjectSettingsDialog'
-import { ProviderMark } from './ProviderMark'
 import { shortenHomePath } from './projectInitials'
 import { useNow } from './useNow'
 import { useRowFlip } from './useRowFlip'
@@ -27,7 +26,7 @@ import type { ProjectSection } from './projectSections'
 import { useRunningApplications } from './runningApplicationsStore'
 import { pushArchiveToast } from './archiveToast'
 import { toolPresentation } from './toolPresentation'
-import { SentryLinkIcon, TicketLinkIcons } from './TicketLinkIcons'
+import { TicketLinkIcons } from './TicketLinkIcons'
 import type { TicketLinks } from './ticketLinks'
 import { formatShortDuration } from './formatActiveDuration'
 import { PROVIDER_LABELS } from './modelOptions'
@@ -43,13 +42,12 @@ interface SidebarProps {
   nudges?: ConversationNudge[]
   activeSection?: ProjectSection | null
   onSectionSelect?: (section: ProjectSection | null) => void
-  todoCount?: number
   selectedProject: Project | null
   selectedConversation: Conversation | null
   onProjectSelect: (project: Project) => void
   onConversationSelect: (conversation: Conversation) => void
   onConversationCreate: () => void
-  onConversationCreateFromContext?: (seed: { ticketId?: string | null; branch: string | null; ticketKey?: string | null; originType?: 'sentry' | 'problem' | null; originKey?: string | null }) => void
+  onConversationCreateFromContext?: (seed: { ticketId?: string | null; branch: string | null; ticketKey?: string | null; originType?: 'problem' | null; originKey?: string | null }) => void
   onConversationClosed?: () => void
   onConversationRead?: () => void
   onAskJarvis?: (question: string) => void
@@ -64,8 +62,6 @@ interface SidebarProps {
   workspaceView: WorkspaceView
   /** Liens ClickUp / MR par clé de ticket, pour les groupes contextuels. */
   ticketLinks?: Map<string, TicketLinks>
-  /** Permalinks Sentry par shortId d'issue, pour les groupes scout. */
-  sentryLinks?: Map<string, string>
 }
 
 function normalizeFilterText(text: string): string {
@@ -191,43 +187,30 @@ type ConversationGroup = {
   latestUpdatedAt?: number
   /** Clé du ticket pour les groupes contextuels : porte les liens externes. */
   ticketKey?: string | null
-  /** ShortId de l'issue pour les groupes Sentry : porte le permalink. */
-  sentryKey?: string | null
 }
 
 function groupConversations(items: Conversation[]): ConversationGroup[] {
   const conversationsByTicket = new Map<string, Conversation[]>()
-  const conversationsBySentryIssue = new Map<string, Conversation[]>()
   for (const conversation of items) {
-    if (conversation.origin_type === 'sentry' && conversation.origin_key) {
-      const grouped = conversationsBySentryIssue.get(conversation.origin_key) ?? []
-      grouped.push(conversation)
-      conversationsBySentryIssue.set(conversation.origin_key, grouped)
-      continue
-    }
     if (conversation.ticket_key) {
       const grouped = conversationsByTicket.get(conversation.ticket_key) ?? []
       grouped.push(conversation)
       conversationsByTicket.set(conversation.ticket_key, grouped)
     }
   }
-  return [
-    ...[...conversationsByTicket.entries()].map(([key, grouped]) => ({ type: 'ticket', key, grouped })),
-    ...[...conversationsBySentryIssue.entries()].map(([key, grouped]) => ({ type: 'sentry', key, grouped })),
-  ]
-    .map((context) => ({
-      key: `${context.type}-${context.key}`,
-      label: context.type === 'sentry' ? `Sentry · ${context.key}` : context.key,
-      ticketKey: context.type === 'ticket' ? context.key : null,
-      sentryKey: context.type === 'sentry' ? context.key : null,
-      items: context.grouped,
-      latestUpdatedAt: Math.max(...context.grouped.map((conversation) => Date.parse(conversation.updated_at))),
+  return [...conversationsByTicket.entries()]
+    .map(([key, grouped]) => ({
+      key: `ticket-${key}`,
+      label: key,
+      ticketKey: key,
+      items: grouped,
+      latestUpdatedAt: Math.max(...grouped.map((conversation) => Date.parse(conversation.updated_at))),
     }))
     .sort((left, right) => right.latestUpdatedAt - left.latestUpdatedAt)
 }
 
 function hasContextGroup(conversation: Conversation): boolean {
-  return Boolean(conversation.ticket_key) || (conversation.origin_type === 'sentry' && Boolean(conversation.origin_key))
+  return Boolean(conversation.ticket_key)
 }
 
 const TRUNK_BRANCHES = ['main', 'master', 'develop', 'dev', 'staging', 'preprod', 'production']
@@ -388,14 +371,7 @@ function activityLabel(item: FleetItem | undefined): string {
   return tool.detail ? `${tool.label} · ${tool.detail}` : tool.label
 }
 
-function providerBadge(conversation: Conversation, insideSentryGroup: boolean): ReactNode {
-  if (conversation.origin_type === 'sentry') {
-    return insideSentryGroup ? null : (
-      <span className="conv-row-provider is-sentry">
-        <ProviderMark provider="sentry" className="conv-row-mark" />Sentry
-      </span>
-    )
-  }
+function providerBadge(conversation: Conversation): ReactNode {
   if (conversation.provider === 'claude') return null
   return (
     <span className={`conv-row-provider is-${conversation.provider}`} title={PROVIDER_LABELS[conversation.provider]}>
@@ -424,7 +400,6 @@ export const Sidebar = memo(function Sidebar({
   nudges = [],
   activeSection = null,
   onSectionSelect,
-  todoCount = 0,
   selectedConversation,
   onProjectSelect,
   onConversationSelect,
@@ -439,7 +414,6 @@ export const Sidebar = memo(function Sidebar({
   activeFleet = [],
   workspaceView,
   ticketLinks,
-  sentryLinks,
 }: SidebarProps) {
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -995,7 +969,7 @@ export const Sidebar = memo(function Sidebar({
   function rowShell(conversation: Conversation, className: string, children: ReactNode, style?: CSSProperties) {
     return (
       <div
-        className={`navigation-row ${className}${conversation.pinned ? ' is-pinned' : ''}${conversation.origin_type === 'sentry' ? ' conv-row-sentry' : ''}`}
+        className={`navigation-row ${className}${conversation.pinned ? ' is-pinned' : ''}`}
         key={conversation.id}
         data-conversation-id={conversation.id}
         style={style}
@@ -1033,7 +1007,7 @@ export const Sidebar = memo(function Sidebar({
         >
           <span className="conv-row-line1">
             <span className="conv-row-title">{conversation.title}</span>
-            {providerBadge(conversation, false)}
+            {providerBadge(conversation)}
             <span className="conv-row-time">{formatShortDuration(now - (liveSince.get(conversation.id) ?? now))}</span>
           </span>
           <span className="conv-card-step">
@@ -1057,7 +1031,7 @@ export const Sidebar = memo(function Sidebar({
       >
         <span className="conv-row-line1">
           <span className="conv-row-title">{conversation.title}</span>
-          {providerBadge(conversation, false)}
+          {providerBadge(conversation)}
           <span className="conv-row-time">{shortConversationTime(conversation.updated_at)}</span>
         </span>
         {nudge ? (
@@ -1070,7 +1044,7 @@ export const Sidebar = memo(function Sidebar({
     ), style)
   }
 
-  function renderConversationRow(conversation: Conversation, variant: 'flat' | 'ticket', insideSentryGroup: boolean, style?: CSSProperties) {
+  function renderConversationRow(conversation: Conversation, variant: 'flat' | 'ticket', style?: CSSProperties) {
     const isSelected = selectedId === conversation.id
     const state = conversationRowState(conversation, displayedActiveConversationIds)
     const isLanded = state === 'unread' && now - (landedAt.get(conversation.id) ?? -Infinity) < 3_000
@@ -1092,7 +1066,7 @@ export const Sidebar = memo(function Sidebar({
           <span className="conv-row-line1">
             {conversation.pinned ? <span className="conv-row-pin" title="Épinglée"><Icon name="pin" size={12} /></span> : null}
             <span className="conv-row-title">{conversation.title}</span>
-            {providerBadge(conversation, insideSentryGroup)}
+            {providerBadge(conversation)}
             {variant === 'flat' && relation?.kind === 'continues' ? (
               <span className="conv-row-relation" title={relationTitle}><Icon name="corner-down-right" size={13} /></span>
             ) : null}
@@ -1196,7 +1170,7 @@ export const Sidebar = memo(function Sidebar({
         {isCollapsed ? null : shownItems.map((conversation) => (
           group.kind === 'live' ? renderLiveCard(conversation, enterStyle())
             : group.kind === 'asking' ? renderAskingCard(conversation, enterStyle())
-            : renderConversationRow(conversation, 'flat', false, enterStyle())
+            : renderConversationRow(conversation, 'flat', enterStyle())
         ))}
         {isCollapsed ? null : renderMoreRow(group, hiddenCount, hiddenCount, isExpanded)}
       </div>
@@ -1227,10 +1201,8 @@ export const Sidebar = memo(function Sidebar({
     const isCollapsed = collapsedGroups.has(group.key)
     const isContextual = group.kind === 'context'
     const groupLinks = group.ticketKey ? ticketLinks?.get(group.ticketKey) : undefined
-    const backlogCount = group.items[0]?.ticket_backlog_count ?? 0
     const rawTicketTitle = groupLinks?.title ?? group.items.find((conversation) => conversation.ticket_title)?.ticket_title ?? null
     const ticketTitle = group.ticketKey && rawTicketTitle ? ticketTitleWithoutKey(rawTicketTitle, group.ticketKey) : null
-    const groupSentryUrl = group.sentryKey ? sentryLinks?.get(group.sentryKey) : undefined
     const revealed = revealedByGroup.get(group.key) ?? 0
     const isExpanded = revealed > 0
     const compactItems = filterText.trim() !== '' ? group.items
@@ -1253,16 +1225,13 @@ export const Sidebar = memo(function Sidebar({
             className="conv-group-toggle"
             aria-expanded={!isCollapsed}
             aria-label={`${isCollapsed ? 'Déplier' : 'Replier'} ${group.label}`}
-            title={isContextual && backlogCount ? `${group.label} · ${backlogCount} à faire` : undefined}
             onClick={() => toggleGroupCollapsed(group.key)}
           >
-            {group.sentryKey ? <ProviderMark provider="sentry" className="conv-row-mark" /> : null}
             <span className="conv-group-key">{group.label}</span>
             {isCollapsed ? <Icon name="chevron-right" size={11} /> : null}
           </button>
           {ticketTitle ? <span className="conv-group-ticket-title" title={ticketTitle}>{ticketTitle}</span> : null}
           {groupLinks ? <TicketLinkIcons links={groupLinks} ticketKey={group.ticketKey!} /> : null}
-          {groupSentryUrl !== undefined ? <SentryLinkIcon url={groupSentryUrl} issueKey={group.sentryKey!} /> : null}
           {ticketStateBadge(groupLinks)}
           {isContextual && onConversationCreateFromContext ? (
             <button
@@ -1275,8 +1244,8 @@ export const Sidebar = memo(function Sidebar({
                 onConversationCreateFromContext({
                   ticketId: context.ticket_id,
                   ticketKey: context.ticket_key,
-                  branch: context.origin_type === 'sentry' ? null : groupLinks?.branch ?? context.ticket_branch ?? null,
-                  originType: context.origin_type === 'sentry' || context.origin_type === 'problem' ? context.origin_type : null,
+                  branch: groupLinks?.branch ?? context.ticket_branch ?? null,
+                  originType: context.origin_type === 'problem' ? context.origin_type : null,
                   originKey: context.origin_key,
                 })
               }}
@@ -1284,7 +1253,7 @@ export const Sidebar = memo(function Sidebar({
           ) : null}
           <span className="conv-group-count">{group.items.length}</span>
         </div>
-        {isCollapsed ? null : shownItems.map((conversation) => renderConversationRow(conversation, 'ticket', group.sentryKey != null))}
+        {isCollapsed ? null : shownItems.map((conversation) => renderConversationRow(conversation, 'ticket'))}
         {isCollapsed ? null : renderMoreRow(group, hiddenCount, nextCount, isExpanded)}
       </div>
     )
@@ -1399,7 +1368,6 @@ export const Sidebar = memo(function Sidebar({
         <ProjectSectionSwitch
           projectId={selectedProject.id}
           activeSection={activeSection}
-          todoCount={todoCount}
           onSelect={(section) => onSectionSelect?.(section)}
         />
       ) : null}
