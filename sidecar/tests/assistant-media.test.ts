@@ -79,6 +79,21 @@ test("laisse intacts les chemins d'un pupitre-ui hors racines et le texte hors b
   expect(importLocalMarkdownImages(markdown, new MediaStore(data), [root])).toBe(markdown);
 });
 
+test("importe une capture locale suivie d'une légende et garde la légende", () => {
+  const root = mkdtempSync(join(tmpdir(), "pupitre-assistant-image-"));
+  const data = mkdtempSync(join(tmpdir(), "pupitre-media-"));
+  directories.push(root, data);
+  const capture = join(root, "rendu.png");
+  writeFileSync(capture, new Uint8Array([137, 80, 78, 71]));
+  const media = new MediaStore(data);
+
+  const plain = importLocalMarkdownImages(`![Rendu](${capture} "La galerie (après)")`, media, [root]);
+  const angled = importLocalMarkdownImages(`![Rendu](<${capture}> "La galerie")`, media, [root]);
+
+  expect(plain).toMatch(/^!\[Rendu\]\(\/media\/[\w-]+\.png "La galerie \(après\)"\)$/u);
+  expect(angled).toMatch(/^!\[Rendu\]\(\/media\/[\w-]+\.png "La galerie"\)$/u);
+});
+
 test("refuse une image locale qui dépasse la limite média", () => {
   const root = mkdtempSync(join(tmpdir(), "pupitre-assistant-image-"));
   const data = mkdtempSync(join(tmpdir(), "pupitre-media-"));

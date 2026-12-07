@@ -4,7 +4,8 @@ import { configuredByteLimit, DEFAULT_MEDIA_MAX_BYTES, type MediaStore } from ".
 import { aiRoots, type FilesystemScope } from "./access";
 
 const IMAGE_EXTENSIONS = new Set([".gif", ".jpeg", ".jpg", ".png", ".svg", ".webp"]);
-const MARKDOWN_IMAGE = /(!\[[^\]]*\]\()(?:<(\/[^>\n]+)>|(\/(?:\\.|[^()\n]|\([^()\n]*\))+))(\))/gu;
+const MARKDOWN_IMAGE = /(!\[[^\]]*\]\()(?:<(\/[^>\n]+)>([ \t]+"[^"\n]*")?|(\/(?:\\.|[^()\n]|\([^()\n]*\))+))(\))/gu;
+const TRAILING_TITLE = /^(.+?)([ \t]+"[^"\n]*")$/u;
 const PUPITRE_UI_BLOCK = /```pupitre-ui[^\n]*\n[\s\S]*?```/gu;
 const JSON_PATH = /"\/(?:[^"\\\n]|\\.)*"/gu;
 const ATTACHMENT_IMAGE = /(!\[[^\]]*\]\()attachment(\))/gu;
@@ -66,17 +67,32 @@ export function importLocalMarkdownImages(
     return `/media/${name}`;
   };
 
-  const withImages = markdown.replace(MARKDOWN_IMAGE, (match, prefix: string, angledPath: string | undefined, plainPath: string | undefined, suffix: string) => {
-    const matchedPath = angledPath ?? plainPath;
-    if (!matchedPath) return match;
-    let rawPath: string;
+  const importMarkdownPath = (matchedPath: string): string | null => {
     try {
-      rawPath = decodeURIComponent(matchedPath.replace(/\\([\\()])/gu, "$1"));
+      return importPath(decodeURIComponent(matchedPath.replace(/\\([\\()])/gu, "$1")));
     } catch {
-      return match;
+      return null;
     }
-    const source = importPath(rawPath);
-    return source ? `${prefix}${source}${suffix}` : match;
+  };
+
+  const withImages = markdown.replace(MARKDOWN_IMAGE, (
+    match,
+    prefix: string,
+    angledPath: string | undefined,
+    angledTitle: string | undefined,
+    plainPath: string | undefined,
+    suffix: string,
+  ) => {
+    if (angledPath) {
+      const source = importMarkdownPath(angledPath);
+      return source ? `${prefix}${source}${angledTitle ?? ""}${suffix}` : match;
+    }
+    if (!plainPath) return match;
+    const source = importMarkdownPath(plainPath);
+    if (source) return `${prefix}${source}${suffix}`;
+    const titled = TRAILING_TITLE.exec(plainPath);
+    const titledSource = titled ? importMarkdownPath(titled[1]!) : null;
+    return titledSource ? `${prefix}${titledSource}${titled![2]}${suffix}` : match;
   });
 
   return withImages.replace(PUPITRE_UI_BLOCK, (block) => block.replace(JSON_PATH, (literal) => {

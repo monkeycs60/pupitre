@@ -793,3 +793,21 @@ done
     claudeSessions.shutdown();
   }
 });
+
+test("un tour autonome importe les captures locales citées par l'agent", () => {
+  const root = mkdtempSync(join(tmpdir(), "pupitre-autonome-"));
+  const capture = join(root, "apres.png");
+  writeFileSync(capture, new Uint8Array([137, 80, 78, 71]));
+  const project = projects.create({ name: "autonome", path: root });
+  const conversation = convs.create({ projectId: project.id, provider: "claude", model: "haiku", firstMessage: "lance un fork" });
+  const open = (runner as unknown as {
+    openAutonomousTurn(id: string, controls: { steer: () => Promise<void>; cancel: () => void }): (event: AppEvent) => void;
+  }).openAutonomousTurn.bind(runner);
+
+  const emit = open(conversation.id, { steer: async () => {}, cancel: () => {} });
+  emit({ type: "text-final", text: `![Après](${capture} "Le fil après le fork")` });
+  emit({ type: "status", state: "done" });
+
+  const final = convs.listEvents(conversation.id).find((event) => event.type === "text-final");
+  expect(final?.type === "text-final" ? final.text : "").toMatch(/^!\[Après\]\(\/media\/[\w-]+\.png "Le fil après le fork"\)$/u);
+});

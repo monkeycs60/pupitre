@@ -258,8 +258,7 @@ export class ConversationRunner {
     };
     const startedAtMs = Date.now();
     let firstResponseAt: string | undefined;
-    const importedAssistantImages = new Map<string, string>();
-    const pendingAssistantImages: string[] = [];
+    const withAssistantMedia = this.assistantMedia(project, conv);
     let lastUsage: Extract<AppEvent, { type: "usage" }> | null = null;
 
     const persist = (event: AppEvent) => {
@@ -286,28 +285,7 @@ export class ConversationRunner {
         : received.type === "user-message" && received.remote
         ? { ...received, steering: true }
         : received;
-      const event = incoming.type === "tool-end" && incoming.inlineImages?.length
-        ? (() => {
-            const imported = importInlineImages(incoming.inlineImages, this.media);
-            pendingAssistantImages.push(...imported);
-            const { inlineImages: _inlineImages, ...persisted } = incoming;
-            return { ...persisted, images: [...incoming.images, ...imported] };
-          })()
-        : incoming.type === "text-final"
-        ? {
-            ...incoming,
-            text: importLocalMarkdownImages(
-              resolveAttachmentImages(incoming.text, pendingAssistantImages),
-              this.media,
-              assistantImageRoots({
-                filesystemScope: project.filesystem_scope,
-                projectPath: project.path,
-                conversationPath: conversationCwd(project, conv),
-              }),
-              importedAssistantImages,
-            ),
-          }
-        : incoming;
+      const event = withAssistantMedia(incoming);
       if (
         firstResponseAt === undefined
         && (event.type === "text-delta"
@@ -619,12 +597,16 @@ export class ConversationRunner {
     };
     this.active.set(conversationId, entry);
 
+    const conv = this.convs.get(conversationId);
+    const project = conv ? this.projects.get(conv.project_id) : undefined;
+    const withAssistantMedia = conv && project ? this.assistantMedia(project, conv) : (event: AppEvent) => event;
+
     let opened = false;
     let firstResponseAt: string | undefined;
     let settled = false;
     return (received) => {
       if (settled) return;
-      let event = received;
+      let event = withAssistantMedia(received);
       if (!opened) {
         opened = true;
         // Un message tapé sur claude.ai ouvre son tour comme un message Pupitre :
@@ -666,6 +648,37 @@ export class ConversationRunner {
       if (this.active.get(conversationId) === entry) this.active.delete(conversationId);
       finish();
       releaseActivity();
+    };
+  }
+
+  /**
+   * Captures d'un tour : images rendues par les outils et chemins locaux cités
+   * par l'agent deviennent des médias Pupitre, seuls lisibles par le front.
+   */
+  private assistantMedia(project: Project, conv: Pick<Conversation, "worktree_path">): (event: AppEvent) => AppEvent {
+    const imported = new Map<string, string>();
+    const pending: string[] = [];
+    return (event) => {
+      if (event.type === "tool-end" && event.inlineImages?.length) {
+        const names = importInlineImages(event.inlineImages, this.media);
+        pending.push(...names);
+        const { inlineImages: _inlineImages, ...persisted } = event;
+        return { ...persisted, images: [...event.images, ...names] };
+      }
+      if (event.type !== "text-final") return event;
+      return {
+        ...event,
+        text: importLocalMarkdownImages(
+          resolveAttachmentImages(event.text, pending),
+          this.media,
+          assistantImageRoots({
+            filesystemScope: project.filesystem_scope,
+            projectPath: project.path,
+            conversationPath: conversationCwd(project, conv),
+          }),
+          imported,
+        ),
+      };
     };
   }
 
