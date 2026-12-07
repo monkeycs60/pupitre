@@ -4,9 +4,9 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex: none;
-  width: 52px;
+  width: 56px;
   padding: 4px 0 10px;
   background: color-mix(in srgb, var(--group-color) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--group-color) 28%, transparent);
@@ -15,8 +15,8 @@
 
 .rail-group .rail-project { width: 100%; }
 
-/* Le trait du projet actif s'aligne sur le bord du rail, hors du cadre : 8 px de marge et 1 px de bordure. */
-.rail-group .rail-project-bar { left: -9px; }
+/* Le trait du projet actif s'aligne sur le bord du rail, hors du cadre : 6 px de marge et 1 px de bordure. */
+.rail-group .rail-project-bar { left: -7px; }
 
 .rail-group-head {
   position: relative;

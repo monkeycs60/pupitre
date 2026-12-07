@@ -346,7 +346,7 @@ button.titlebar-instance {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
   padding-block: 6px 10px;
   min-height: 0;
@@ -372,8 +372,8 @@ button.titlebar-instance {
   left: 0;
   top: 50%;
   width: 4px;
-  height: 22px;
-  margin-top: -11px;
+  height: 26px;
+  margin-top: -13px;
   background: var(--accent);
   border-radius: 0 3px 3px 0;
   animation: rail-bar-in 380ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
@@ -381,15 +381,15 @@ button.titlebar-instance {
 
 .rail-avatar {
   display: grid;
-  grid-template-columns: 40px minmax(0, 0fr);
+  grid-template-columns: 44px minmax(0, 0fr);
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   color: var(--text-muted);
   background: transparent;
   border: 0;
-  border-radius: 12px;
+  border-radius: 13px;
   cursor: pointer;
   transition: width 140ms var(--ease), grid-template-columns 140ms var(--ease), gap 140ms var(--ease), padding 140ms var(--ease), color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
 }
@@ -437,23 +437,23 @@ button.titlebar-instance {
 }
 
 .rail-avatar .project-avatar {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   color: color-mix(in srgb, var(--project-color) 75%, var(--text-strong));
   font-family: var(--font-display);
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 700;
   letter-spacing: 0;
   text-transform: lowercase;
   background: color-mix(in srgb, var(--project-color) 20%, var(--bg-workspace));
-  border-radius: 12px;
+  border-radius: 13px;
   box-shadow: none;
 }
 
 .rail-avatar .project-avatar img {
-  inset: 10px;
-  width: calc(100% - 20px);
-  height: calc(100% - 20px);
+  inset: 7px;
+  width: calc(100% - 14px);
+  height: calc(100% - 14px);
 }
 
 .rail-avatar .project-avatar.is-filled img {
@@ -469,7 +469,7 @@ button.titlebar-instance {
 .rail-avatar-ring {
   position: absolute;
   inset: -2px;
-  border-radius: 14px;
+  border-radius: 15px;
   box-shadow: 0 0 0 2px var(--live);
   pointer-events: none;
   animation: rail-ring-in 380ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
@@ -505,39 +505,40 @@ button.titlebar-instance {
   position: relative;
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
 }
 
-.rail-live-dots {
+.rail-live-moon {
   position: absolute;
   z-index: 2;
-  bottom: -7px;
-  left: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  width: 28px;
-  height: 14px;
-  margin-left: -14px;
-  background: var(--ink);
-  border: 2px solid var(--bg-rail);
-  border-radius: 7px;
+  inset: -6px;
+  width: 56px;
+  height: 56px;
+  overflow: visible;
   pointer-events: none;
-  animation: rail-run-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
-.rail-live-dots i {
-  width: 4px;
-  height: 4px;
-  background: var(--live-bright);
-  border-radius: 50%;
-  animation: rail-run-dot 1.2s ease-in-out infinite;
+.rail-live-orbit {
+  transform-origin: 28px 28px;
+  animation: rail-moon-glide 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-.rail-live-dots i:nth-child(2) { animation-delay: 0.15s; }
-.rail-live-dots i:nth-child(3) { animation-delay: 0.3s; }
+.rail-live-trail {
+  fill: var(--live);
+}
+
+.rail-live-disc {
+  fill: var(--live);
+  stroke: var(--bg-rail);
+  stroke-width: 2;
+}
+
+.rail-live-moon text {
+  fill: #fff;
+  font: 800 10px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
 
 .rail-project-count {
   position: absolute;
@@ -566,13 +567,13 @@ button.titlebar-instance {
   align-items: center;
   justify-content: center;
   gap: 0;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   color: var(--text-faint);
   font-size: 18px;
   background: transparent;
   border: 1.5px dashed var(--border-strong);
-  border-radius: 12px;
+  border-radius: 13px;
   cursor: pointer;
   flex: none;
   transition: all var(--dur-fast) var(--ease);
@@ -605,16 +606,16 @@ button.titlebar-instance {
   justify-items: stretch;
 }
 
-/* 6 px de marge et 8 px de retrait gardent la tuile à 14 px du bord, comme
+/* 6 px de marge et 6 px de retrait gardent la tuile à 12 px du bord, comme
    dans le rail replié : le déploiement ne la décale pas. */
 .rail.is-label-expanded .rail-avatar {
-  grid-template-columns: 40px minmax(0, 1fr);
+  grid-template-columns: 44px minmax(0, 1fr);
   justify-items: stretch;
   justify-content: start;
   gap: 10px;
   width: calc(100% - 12px);
   margin: 0 6px;
-  padding: 0 8px;
+  padding: 0 6px;
   border-radius: var(--r-xl);
 }
 
@@ -775,14 +776,9 @@ button.titlebar-instance {
   to { opacity: 1; transform: none; }
 }
 
-@keyframes rail-run-in {
-  from { opacity: 0; transform: translateY(4px) scale(0.6); }
+@keyframes rail-moon-glide {
+  from { opacity: 0; transform: rotate(-70deg); }
   to { opacity: 1; transform: none; }
-}
-
-@keyframes rail-run-dot {
-  0%, 60%, 100% { opacity: 0.5; transform: translateY(0); }
-  30% { opacity: 1; transform: translateY(-2px); }
 }
 
 @keyframes rail-ring-busy {
@@ -790,8 +786,7 @@ button.titlebar-instance {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rail-live-dots,
-  .rail-live-dots i,
+  .rail-live-orbit,
   .rail-project-bar,
   .rail-avatar-ring,
   .quota-ring { animation: none; }

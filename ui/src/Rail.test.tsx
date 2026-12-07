@@ -102,7 +102,7 @@ test('archiver un projet le range dans le groupe Archives, replié par défaut',
   expect(screen.getByRole('button', { name: 'affilae mono' })).toBeTruthy()
 })
 
-test('montre la pastille en cours à trois points sur chaque projet actif, courant compris', async () => {
+test('montre une lune chiffrée sur chaque projet actif, courant compris, avec 9+ au-delà de neuf', async () => {
   globalThis.fetch = mock(async (input: RequestInfo | URL) => {
     if (String(input).includes('unread')) return Response.json({})
     return Response.json([
@@ -117,20 +117,18 @@ test('montre la pastille en cours à trois points sur chaque projet actif, coura
     workspaceView: 'conversations',
     onProjectSelect: () => {},
     onProjectCreated: () => {},
-    liveConversationsByProject: { p1: 5, p2: 1 },
+    liveConversationsByProject: { p1: 5, p2: 1, p3: 12 },
   }))
 
   const current = await screen.findByRole('button', { name: 'affilae mono, 5 conversations en cours' })
-  const dots = current.querySelector<HTMLElement>('.rail-live-dots')
-  expect(dots?.dataset.count).toBe('5')
-  expect(dots?.querySelectorAll('i')).toHaveLength(3)
+  expect(current.querySelector('.rail-live-moon text')?.textContent).toBe('5')
+  expect(current.querySelectorAll('.rail-live-trail')).toHaveLength(3)
   const single = screen.getByRole('button', { name: 'pupitre, 1 conversation en cours' })
-  expect(single.querySelectorAll('.rail-live-dots')).toHaveLength(1)
-  expect(single.querySelectorAll('.rail-live-dots i')).toHaveLength(3)
-  expect(single.querySelector<HTMLElement>('.rail-live-dots')?.dataset.count).toBe('1')
+  expect(single.querySelectorAll('.rail-live-moon')).toHaveLength(1)
+  expect(single.querySelector('.rail-live-moon text')?.textContent).toBe('1')
   expect(current.querySelectorAll('.rail-avatar-ring')).toHaveLength(1)
   expect(single.querySelector('.rail-avatar-ring')).toBeNull()
-  expect(screen.getByRole('button', { name: 'vrac' }).querySelector('.rail-live-dots')).toBeNull()
+  expect(screen.getByRole('button', { name: 'vrac, 12 conversations en cours' }).querySelector('.rail-live-moon text')?.textContent).toBe('9+')
 })
 
 const project = (id: string, group_id: string | null = null) => ({ id, name: id, path: `/tmp/${id}`, pinned: false, color: '#4f8cff', icon: 'initials' as const, archived_at: null, group_id, filesystem_scope: 'project-and-ai-roots' as const, created_at: '', default_preset_id: null, auto_rescan: false })

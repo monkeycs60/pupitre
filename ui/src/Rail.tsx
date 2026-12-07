@@ -82,13 +82,21 @@ function readFoldedGroups(): Set<string> {
 const isGroup = (value: unknown): value is ProjectGroup => typeof value === 'object' && value !== null
   && typeof (value as ProjectGroup).id === 'string' && typeof (value as ProjectGroup).name === 'string' && typeof (value as ProjectGroup).color === 'string'
 
-/** Pastille encre sous la tuile, trois points qui rebondissent tant qu'une
- *  conversation tourne. Le compte exact vit dans le titre de la tuile. */
-function LiveDots({ count }: { count: number }) {
+const MOON_TRAIL: Array<[number, number, number, number]> = [
+  [53.84, 41.17, 2.2, 0.55],
+  [56.14, 35.02, 1.7, 0.35],
+  [56.96, 29.52, 1.25, 0.2],
+]
+
+function LiveMoon({ count }: { count: number }) {
   return (
-    <span className="rail-live-dots" data-count={count} aria-hidden="true">
-      <i /><i /><i />
-    </span>
+    <svg className="rail-live-moon" viewBox="0 0 56 56" aria-hidden="true">
+      <g className="rail-live-orbit" key={count}>
+        {MOON_TRAIL.map(([cx, cy, r, opacity]) => <circle key={cx} className="rail-live-trail" cx={cx} cy={cy} r={r} opacity={opacity} />)}
+        <circle className="rail-live-disc" cx="48.51" cy="48.51" r="8.5" />
+        <text x="48.51" y="52.1" textAnchor="middle">{count > 9 ? '9+' : count}</text>
+      </g>
+    </svg>
   )
 }
 
@@ -390,7 +398,7 @@ export const Rail = memo(function Rail({
             <span className="rail-avatar-slot">
               <ProjectAvatar project={project} />
               {current ? <span className="rail-avatar-ring" aria-hidden="true" /> : null}
-              {liveCount > 0 ? <LiveDots count={liveCount} /> : null}
+              {liveCount > 0 ? <LiveMoon count={liveCount} /> : null}
               {unread > 0 ? (
                 <span className="rail-project-count" aria-hidden="true">{unread > 9 ? '9+' : unread}</span>
               ) : null}
