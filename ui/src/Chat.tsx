@@ -304,7 +304,7 @@ export function Chat({
 
   function addReviewToComposer(review: string) {
     setMessage((draft) => (draft.trim().length > 0 ? `${draft.trimEnd()}\n\n${review}` : review))
-    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.composer-area textarea')?.focus())
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('.composer-area .composer-field')?.focus())
   }
   const [searchOpen, setSearchOpen] = useState(false)
   const [assetsOpen, setAssetsOpen] = useState(false)

@@ -59,13 +59,27 @@ function renderComposer(isRunning: boolean) {
   render(createElement(Composer, composerProps(isRunning)))
 }
 
+function field(): HTMLElement {
+  return screen.getByRole('textbox')
+}
+
+async function typeInField(text: string, replaceAll = false) {
+  const { fireEvent } = await import('@testing-library/react')
+  const element = field()
+  element.focus()
+  const selection = document.getSelection()!
+  selection.selectAllChildren(element)
+  if (!replaceAll) selection.collapseToEnd()
+  fireEvent(element, new InputEvent('beforeinput', { inputType: 'insertText', data: text, bubbles: true, cancelable: true }))
+}
+
 test('ne superpose pas le faux placeholder avec celui du tour orientable', () => {
   renderComposer(true)
 
   const placeholders = document.querySelectorAll('.composer-placeholder')
   expect(placeholders).toHaveLength(1)
   expect(placeholders[0].textContent).toContain('Oriente-le sans l’arrêter')
-  expect(screen.getByRole('textbox').getAttribute('placeholder')).toBe('')
+  expect(field().getAttribute('aria-placeholder')).toContain('Oriente-le sans l’arrêter')
 })
 
 test('affiche le faux placeholder quand aucun tour ne court', () => {
@@ -73,24 +87,15 @@ test('affiche le faux placeholder quand aucun tour ne court', () => {
 
   expect(document.querySelector('.composer-placeholder')?.textContent).toBe('Réponds, ou lance la suite…')
   expect(document.querySelector('.composer-hints')?.textContent).toBe('/ action$ skill@ outil')
-  expect(screen.getByRole('textbox').getAttribute('placeholder')).toBe('')
+  expect(field().getAttribute('aria-placeholder')).toBe('Réponds, ou lance la suite…')
 })
 
-test('agrandit le champ avec son contenu puis le rend scrollable à sa hauteur maximale', () => {
-  const view = render(createElement(Composer, composerProps(false)))
-  const textarea = screen.getByRole('textbox') as HTMLTextAreaElement
-  Object.defineProperty(textarea, 'scrollHeight', { configurable: true, value: 148 })
-
-  view.rerender(createElement(Composer, composerProps(false, 'Un message sur plusieurs lignes')))
-
-  expect(textarea.style.height).toBe('148px')
-  expect(textarea.style.overflowY).toBe('hidden')
-
-  Object.defineProperty(textarea, 'scrollHeight', { configurable: true, value: 260 })
-  view.rerender(createElement(Composer, composerProps(false, 'Un message encore plus long')))
-
-  expect(textarea.style.height).toBe('200px')
-  expect(textarea.style.overflowY).toBe('auto')
+test('un tour non orientable verrouille le champ, qui reste un textbox nommé', () => {
+  render(createElement(Composer, { ...composerProps(true), provider: null }))
+  const element = screen.getByRole('textbox', { name: 'Message' })
+  expect(element.getAttribute('contenteditable')).toBe('false')
+  expect(element.getAttribute('aria-disabled')).toBe('true')
+  expect(document.querySelector('.composer-placeholder.is-locked')?.textContent).toBe('tour en cours…')
 })
 
 test('conserve la mission de problématiques dans le contrat de création', () => {
@@ -142,15 +147,15 @@ test('@ propose les conversations de tous les projets et insère la mention par 
       return createElement(Composer, { ...composerProps(false), message, onMessageChange: setMessage })
     }
     render(createElement(Harness))
-    const area = screen.getByRole('textbox') as HTMLTextAreaElement
-    fireEvent.change(area, { target: { value: '@checkout', selectionStart: 9 } })
+    await typeInField('@checkout')
 
     const option = await screen.findByRole('option', { name: /Refonte du checkout/ })
     expect(option.textContent).toContain('affilae-mono')
     expect(screen.queryByRole('option', { name: /Fil courant/ })).toBeNull()
 
     fireEvent.mouseDown(option)
-    await waitFor(() => expect(area.value).toBe('@[Refonte du checkout] '))
+    await waitFor(() => expect(field().textContent).toBe('@[Refonte du checkout] '))
+    expect(field().querySelector('.token.is-mention')?.textContent).toBe('@[Refonte du checkout]')
   } finally {
     globalThis.fetch = defaultFetch
   }
@@ -188,7 +193,7 @@ test('@continue pendant un tour se met en file et l’annonce jusqu’à la fin 
     const notice = await screen.findByRole('status')
     expect(notice.textContent).toContain('@continue en file')
     expect(continueBodies).toEqual([{ instruction: 'fais le bilan', images: [], attachments: [] }])
-    await waitFor(() => expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe(''))
+    await waitFor(() => expect(field().textContent).toBe(''))
     expect(screen.getByRole('button', { name: /Orienter/ })).toBeDefined()
 
     view.rerender(createElement(Harness, { isRunning: false }))
@@ -219,7 +224,7 @@ async function dropInto(initial: string, droppedFilePaths: boolean, paths: strin
     await act(async () => { dropHandler?.({ payload: { type: 'drop', paths } }) })
     await waitFor(() => expect(document.querySelectorAll('.composer-file')).toHaveLength(paths.length))
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
-    return (screen.getByRole('textbox') as HTMLTextAreaElement).value
+    return field().textContent
   } finally {
     delete (window as unknown as Record<string, unknown>).__TAURI__
     globalThis.fetch = defaultFetch
@@ -268,7 +273,7 @@ test('/btw part pendant un tour sans envoyer de message, et vide le champ', asyn
     fireEvent.click(screen.getByRole('button', { name: /Demander/ }))
     await waitFor(() => expect(bodies).toHaveLength(1))
     expect(bodies[0]).toEqual({ questionId: expect.any(String), question: 'quel port ?', duringTurn: true })
-    expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('')
+    expect(field().textContent).toBe('')
   })
 })
 
@@ -286,7 +291,7 @@ test('/fork envoie la consigne seule à la copie et vide le champ', async () => 
   try {
     render(createElement(ClaudeHarness, { initial: '/fork ajoute les tests' }))
     fireEvent.click(screen.getByRole('button', { name: /Copier/ }))
-    await waitFor(() => expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe(''))
+    await waitFor(() => expect(field().textContent).toBe(''))
     expect(calls.map((call) => call.url.replace(/^.*\/api/, '/api'))).toEqual(['/api/conversations/conversation-1/fork'])
     expect(calls[0]!.body).toEqual({ message: 'ajoute les tests', images: [], attachments: [] })
   } finally {
@@ -304,7 +309,8 @@ test('/fork garde la consigne et montre l’erreur quand la copie est impossible
     render(createElement(ClaudeHarness, { initial: '/fork ajoute les tests', isRunning: false }))
     fireEvent.click(screen.getByRole('button', { name: /Copier/ }))
     expect((await screen.findByRole('alert')).textContent).toContain('disque plein')
-    expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('/fork ajoute les tests')
+    expect(field().textContent).toBe('/fork ajoute les tests')
+    expect(field().querySelector('.token')?.textContent).toBe('/fork')
   } finally {
     globalThis.fetch = defaultFetch
   }
@@ -346,21 +352,20 @@ test('/ propose btw et fork dans une conversation Claude seulement et l’insèr
     })
   }
   const view = render(createElement(Harness, { provider: 'claude' }))
-  const area = screen.getByLabelText('Message') as HTMLTextAreaElement
   for (const command of ['/btw', '/fork']) {
-    fireEvent.change(area, { target: { value: command, selectionStart: command.length, selectionEnd: command.length } })
+    await typeInField(command, true)
     const option = await screen.findByRole('option')
     expect(option.querySelector('.token')?.textContent).toBe(command.slice(1))
-    fireEvent.keyDown(area, { key: 'Enter' })
-    expect(area.value).toBe(`${command} `)
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    expect(field().textContent).toBe(`${command} `)
+    expect(field().querySelector('.token')?.textContent).toBe(command)
   }
   expect(actions).toEqual([])
   view.unmount()
 
   render(createElement(Harness, { provider: 'codex' }))
-  const codexArea = screen.getByLabelText('Message') as HTMLTextAreaElement
   for (const command of ['/btw', '/fork']) {
-    fireEvent.change(codexArea, { target: { value: command, selectionStart: command.length, selectionEnd: command.length } })
+    await typeInField(command, true)
     expect(screen.queryByRole('option')).toBeNull()
   }
 })
@@ -382,11 +387,10 @@ test('Tab choisit l’option active de la palette', async () => {
     return createElement(Composer, { ...composerProps(false), provider: 'claude', message, onMessageChange: setMessage })
   }
   render(createElement(Harness))
-  const area = screen.getByLabelText('Message') as HTMLTextAreaElement
-  fireEvent.change(area, { target: { value: '/bt', selectionStart: 3, selectionEnd: 3 } })
+  await typeInField('/bt')
   await screen.findByRole('option')
-  fireEvent.keyDown(area, { key: 'Tab' })
-  expect(area.value).toBe('/btw ')
+  fireEvent.keyDown(field(), { key: 'Tab' })
+  expect(field().textContent).toBe('/btw ')
 })
 
 test('« Passer la main » et la puce du modèle lancent leurs actions', async () => {
@@ -413,6 +417,15 @@ test('le bandeau de contexte se pose en haut de la carte, la jauge dans la barre
   expect(document.querySelector('.composer-send-group .context-gauge-chip')?.textContent).toBe('33 % · 1M')
 })
 
+function caretAt(edge: 'start' | 'end') {
+  const element = field()
+  element.focus()
+  const selection = document.getSelection()!
+  selection.selectAllChildren(element)
+  if (edge === 'start') selection.collapseToStart()
+  else selection.collapseToEnd()
+}
+
 test('les flèches haut et bas rappellent les messages envoyés et leurs captures, puis rendent le brouillon', async () => {
   const { fireEvent, waitFor } = await import('@testing-library/react')
   const capture = { name: 'c.png', originalName: 'capture.png', mimeType: 'image/png', size: 9 }
@@ -426,22 +439,72 @@ test('les flèches haut et bas rappellent les messages envoyés et leurs capture
     })
   }
   render(createElement(Harness))
-  const area = screen.getByRole('textbox') as HTMLTextAreaElement
 
-  fireEvent.keyDown(area, { key: 'ArrowUp' })
-  await waitFor(() => expect(area.value).toBe('message annulé'))
+  caretAt('end')
+  fireEvent.keyDown(field(), { key: 'ArrowUp' })
+  await waitFor(() => expect(field().textContent).toBe('message annulé'))
   expect(screen.queryByRole('button', { name: 'Agrandir capture.png' })).toBeNull()
-  area.setSelectionRange(0, 0)
-  fireEvent.keyDown(area, { key: 'ArrowUp' })
-  await waitFor(() => expect(area.value).toBe('premier message'))
+  caretAt('start')
+  fireEvent.keyDown(field(), { key: 'ArrowUp' })
+  await waitFor(() => expect(field().textContent).toBe('premier message'))
   expect(screen.getByRole('button', { name: 'Agrandir capture.png' })).toBeTruthy()
-  area.setSelectionRange(area.value.length, area.value.length)
-  fireEvent.keyDown(area, { key: 'ArrowDown' })
-  await waitFor(() => expect(area.value).toBe('message annulé'))
+  caretAt('end')
+  fireEvent.keyDown(field(), { key: 'ArrowDown' })
+  await waitFor(() => expect(field().textContent).toBe('message annulé'))
   expect(screen.queryByRole('button', { name: 'Agrandir capture.png' })).toBeNull()
-  area.setSelectionRange(area.value.length, area.value.length)
-  fireEvent.keyDown(area, { key: 'ArrowDown' })
-  await waitFor(() => expect(area.value).toBe(''))
+  caretAt('end')
+  fireEvent.keyDown(field(), { key: 'ArrowDown' })
+  await waitFor(() => expect(field().textContent).toBe(''))
+})
+
+test('un brouillon commencé garde la flèche haut tant que le curseur n’est pas en tête', async () => {
+  const { fireEvent } = await import('@testing-library/react')
+  function Harness() {
+    const [message, setMessage] = useState('brouillon')
+    return createElement(Composer, {
+      ...composerProps(false, message),
+      onMessageChange: setMessage,
+      history: [{ text: 'premier message', attachments: [] }],
+    })
+  }
+  render(createElement(Harness))
+
+  caretAt('end')
+  expect(fireEvent.keyDown(field(), { key: 'ArrowUp' })).toBe(true)
+  expect(field().textContent).toBe('brouillon')
+  caretAt('start')
+  expect(fireEvent.keyDown(field(), { key: 'ArrowUp' })).toBe(false)
+  expect(field().textContent).toBe('premier message')
+})
+
+test('un message rappelé revient avec ses pastilles de skill et d’outil', async () => {
+  const { fireEvent, waitFor } = await import('@testing-library/react')
+  const defaultFetch = globalThis.fetch
+  globalThis.fetch = (async (input: RequestInfo | URL) => String(input).includes('/api/skills')
+    ? Response.json([{ invocation: 'message-humain', project_id: null }])
+    : Response.json([])) as unknown as typeof fetch
+  try {
+    function Harness() {
+      const [message, setMessage] = useState('')
+      return createElement(Composer, {
+        ...composerProps(false),
+        message,
+        onMessageChange: setMessage,
+        history: [{ text: 'relis avec $message-humain puis @browser', attachments: [] }],
+      })
+    }
+    render(createElement(Harness))
+
+    caretAt('end')
+    fireEvent.keyDown(field(), { key: 'ArrowUp' })
+    await waitFor(() => expect(field().querySelectorAll('.token.is-skill')).toHaveLength(1))
+    expect(field().textContent).toBe('relis avec $message-humain puis @browser')
+    expect([...field().querySelectorAll('.token')].map((pill) => pill.getAttribute('data-raw')))
+      .toEqual(['$message-humain', '@browser'])
+    expect(field().querySelector('.token.is-tool')?.getAttribute('contenteditable')).toBe('false')
+  } finally {
+    globalThis.fetch = defaultFetch
+  }
 })
 
 test('dans une nouvelle conversation, la flèche haut rappelle les messages envoyés dans le projet', async () => {
@@ -465,18 +528,19 @@ test('dans une nouvelle conversation, la flèche haut rappelle les messages envo
       return createElement(Composer, { ...composerProps(false), conversationId: null, message, onMessageChange: setMessage })
     }
     render(createElement(Harness))
-    const area = screen.getByRole('textbox') as HTMLTextAreaElement
 
-    fireEvent.keyDown(area, { key: 'ArrowUp' })
-    await waitFor(() => expect(area.value).toBe('dernier message du projet'))
+    caretAt('end')
+    fireEvent.keyDown(field(), { key: 'ArrowUp' })
+    await waitFor(() => expect(field().textContent).toBe('dernier message du projet'))
     expect(urls.some((url) => url.includes('/api/projects/project-1/sent-messages'))).toBe(true)
-    area.setSelectionRange(0, 0)
-    fireEvent.keyDown(area, { key: 'ArrowUp' })
-    await waitFor(() => expect(area.value).toBe('message d’une autre conversation'))
-    area.setSelectionRange(area.value.length, area.value.length)
-    fireEvent.keyDown(area, { key: 'ArrowDown' })
-    fireEvent.keyDown(area, { key: 'ArrowDown' })
-    await waitFor(() => expect(area.value).toBe(''))
+    caretAt('start')
+    fireEvent.keyDown(field(), { key: 'ArrowUp' })
+    await waitFor(() => expect(field().textContent).toBe('message d’une autre conversation'))
+    caretAt('end')
+    fireEvent.keyDown(field(), { key: 'ArrowDown' })
+    caretAt('end')
+    fireEvent.keyDown(field(), { key: 'ArrowDown' })
+    await waitFor(() => expect(field().textContent).toBe(''))
     expect(urls.filter((url) => url.includes('/sent-messages'))).toHaveLength(1)
   } finally {
     globalThis.fetch = defaultFetch

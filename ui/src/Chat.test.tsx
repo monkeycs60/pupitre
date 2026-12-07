@@ -57,7 +57,7 @@ test('une entrée ticket n’hérite pas du brouillon new:<project> existant', a
   }))
 
   await waitFor(() => {
-    expect(screen.getByLabelText('Message')).toHaveProperty('value', 'contexte du ticket TECH-1')
+    expect(screen.getByLabelText('Message').textContent).toBe('contexte du ticket TECH-1')
   })
 })
 
@@ -86,7 +86,7 @@ test('une nouvelle conversation sans ticket conserve le brouillon du projet', as
   }))
 
   await waitFor(() => {
-    expect(screen.getByLabelText('Message')).toHaveProperty('value', 'brouillon normal à reprendre')
+    expect(screen.getByLabelText('Message').textContent).toBe('brouillon normal à reprendre')
   })
 })
 
@@ -151,10 +151,10 @@ test('la piste ★ de la dernière réponse laisse le composer vide et décoché
     onOpenCode: () => undefined,
   }))
 
-  const composer = await screen.findByLabelText('Message') as HTMLTextAreaElement
+  const composer = await screen.findByLabelText('Message')
   const boxes = await screen.findAllByRole('checkbox') as HTMLInputElement[]
   expect(boxes.map((box) => box.checked)).toEqual([false, false])
-  expect(composer.value).toBe('')
+  expect(composer.textContent).toBe('')
 })
 
 test('les passages Jarvis recentrent le fil au clic, pas quand le fil se met à jour', async () => {

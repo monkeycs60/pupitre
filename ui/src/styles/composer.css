@@ -851,102 +851,116 @@
 
 /* --- Champ de saisie --------------------------------------------------------- */
 
-/* Le retrait de 3 × 4 px, rendu par la marge négative, laisse au calque des
-   pastilles la place de leur anneau : le calque coupe ce qui sort du champ. */
-.composer textarea {
-  display: block;
-  width: calc(100% + 8px);
+/* La marge négative compense le retrait : le texte reste aligné sur la carte,
+   et l'anneau d'entrée d'une pastille posée au bord du champ n'est pas coupé. */
+.composer-field {
   min-height: 54px;
   max-height: 200px;
   margin: -3px -4px;
   padding: 3px 4px;
-  overflow-y: hidden;
-  resize: none;
+  overflow-x: hidden;
+  overflow-y: auto;
   color: var(--text-strong);
   font-size: calc(15px * var(--reading-zoom, 1));
   line-height: 1.5;
-  background: transparent;
-  border: 0;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  caret-color: var(--accent);
   outline: none;
+  cursor: text;
 }
 
-.composer textarea::placeholder {
-  color: var(--text-faint);
-}
-
-.composer textarea:disabled {
+.composer-field.is-disabled {
   color: var(--text-faint);
   cursor: not-allowed;
-}
-
-.composer textarea:disabled::placeholder {
-  color: var(--text-muted);
-  font-style: italic;
 }
 
 .composer-input-wrap {
   position: relative;
 }
 
-/* Le textarea passe devant le calque des pastilles ; son fond reste
-   transparent, donc les pastilles se voient sous le texte. */
-.composer-input-wrap textarea {
-  position: relative;
-  z-index: 1;
+.composer-field .token {
+  --pill-ring: var(--tk-action-ring);
+  --pill-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Crect x='3' y='3' width='18' height='18' rx='5'/%3E%3Cpath d='M14.5 7.5l-5 9'/%3E%3C/svg%3E");
+  cursor: default;
 }
 
-/* Calque des pastilles : même texte, même boîte que le textarea (copiées par
-   ComposerHighlights), texte invisible, seuls les fonds des jetons se voient. */
-.composer-highlights {
+.composer-field .token::before {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  content: "";
+  background: currentColor;
+  mask: var(--pill-icon) center / 13px 13px no-repeat;
+}
+
+.composer-field .token.is-skill {
+  --pill-ring: var(--tk-skill-ring);
+  --pill-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2.5l2.1 6.1 6.4 1.9-6.4 1.9L12 18.5l-2.1-6.1-6.4-1.9 6.4-1.9z'/%3E%3C/svg%3E");
+}
+
+.composer-field .token.is-tool {
+  --pill-ring: var(--tk-tool-ring);
+  --pill-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z'/%3E%3C/svg%3E");
+}
+
+.composer-field .token.is-mention {
+  --pill-ring: var(--accent-border);
+  --pill-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z'/%3E%3C/svg%3E");
+  color: var(--accent-bright);
+  font-family: inherit;
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
+}
+
+.composer-field .token.is-new {
+  animation: composer-pill-in 650ms var(--ease-out) both;
+}
+
+@keyframes composer-pill-in {
+  0% {
+    transform: scale(0.86);
+    box-shadow: inset 0 0 0 1px var(--pill-ring), 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+  40% { transform: scale(1.06); }
+  100% {
+    transform: none;
+    box-shadow: inset 0 0 0 1px var(--pill-ring), 0 0 0 8px transparent;
+  }
+}
+
+/* Le caractère déclencheur reste dans le DOM pour les lecteurs d'écran et
+   textContent, qui lisent alors le message tel qu'il partira. */
+.composer-pill-sigil {
   position: absolute;
-  z-index: 0;
-  margin: 0;
+  width: 1px;
+  height: 1px;
   overflow: hidden;
-  color: transparent;
-  border-style: solid;
-  border-color: transparent;
-  pointer-events: none;
+  white-space: nowrap;
+  clip-path: inset(50%);
 }
 
-/* L'ombre élargit la pastille sans décaler une lettre : le texte du calque
-   doit rester aligné au pixel sur celui du textarea. Ni icône, ni police
-   mono, ni marge ici : chacune déplacerait le texte. */
-.composer-token {
-  --token-bg: var(--tk-action-bg);
-  --token-ring: var(--tk-action-ring);
-  color: transparent;
-  background: var(--token-bg);
-  border-radius: 5px;
-  box-shadow: 0 0 0 2px var(--token-bg), 0 0 0 3px var(--token-ring);
-  animation: composer-token-in 900ms var(--ease-out) both;
+.composer-separator {
+  display: inline;
+  margin: 0;
+  border: 0;
 }
 
-.composer-token.is-skill {
-  --token-bg: var(--tk-skill-bg);
-  --token-ring: var(--tk-skill-ring);
+.composer-pending {
+  color: var(--tk-action-fg);
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  font-weight: 600;
+  text-decoration: underline dashed color-mix(in srgb, currentColor 45%, transparent) 1.5px;
+  text-underline-offset: 4px;
 }
 
-.composer-token.is-tool {
-  --token-bg: var(--tk-tool-bg);
-  --token-ring: var(--tk-tool-ring);
-}
-
-.composer-token.is-mention {
-  --token-bg: var(--accent-soft);
-  --token-ring: var(--accent-border);
-}
-
-@keyframes composer-token-in {
-  from {
-    box-shadow: 0 0 0 2px var(--token-bg), 0 0 0 3px var(--token-ring), 0 0 0 3px color-mix(in srgb, var(--live) 55%, transparent);
-  }
-  to {
-    box-shadow: 0 0 0 2px var(--token-bg), 0 0 0 3px var(--token-ring), 0 0 0 10px transparent;
-  }
-}
+.composer-pending.is-skill { color: var(--tk-skill-fg); }
+.composer-pending.is-tool { color: var(--tk-tool-fg); }
+.composer-pending.is-mention { color: var(--accent-bright); font-family: inherit; }
 
 @media (prefers-reduced-motion: reduce) {
-  .composer-token { animation: none; }
+  .composer-field .token.is-new { animation: none; }
 }
 
 /* --- Palette `/` actions, `$` skills, `@` outils -------------------------- */
@@ -1093,6 +1107,11 @@
   pointer-events: none;
 }
 
+.composer-placeholder.is-locked {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
 /* --- Barre d'outils ---------------------------------------------------------- */
 
 .composer-actions {
@@ -1209,7 +1228,7 @@ button.composer-model:hover {
   gap: var(--space-2);
 }
 
-.composer-topbar ~ .composer-input-wrap textarea {
+.composer-topbar ~ .composer-input-wrap .composer-field {
   padding-right: 190px;
 }
 
@@ -1257,7 +1276,7 @@ button.composer-model:hover {
   background: var(--accent);
 }
 
-.composer.is-todo .composer-topbar ~ .composer-input-wrap textarea,
+.composer.is-todo .composer-topbar ~ .composer-input-wrap .composer-field,
 .composer.is-todo .composer-topbar ~ .composer-input-wrap .composer-placeholder {
   padding-right: 310px;
 }

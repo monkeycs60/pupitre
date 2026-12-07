@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { composerSegments, hasComposerToken } from './composerTokens'
+import { composerSegments } from './composerTokens'
 
 const options = {
   skills: new Set(['message-humain', 'design:design-critique']),
@@ -49,6 +49,4 @@ test('les segments recomposent le message à l’identique', () => {
   const message = 'Avec $message-humain\nreformule, puis @continue  '
   const segments = composerSegments(message, options)
   expect(segments.map((segment) => segment.text).join('')).toBe(message)
-  expect(hasComposerToken(segments)).toBe(true)
-  expect(hasComposerToken(composerSegments('rien de spécial', options))).toBe(false)
 })

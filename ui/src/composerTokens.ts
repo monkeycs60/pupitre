@@ -12,7 +12,7 @@ export interface ComposerSegment {
   kind: ComposerTokenKind | null
 }
 
-interface TokenOptions {
+export interface ComposerTokenOptions {
   /** Invocations des skills connus, sans le `$`. */
   skills: ReadonlySet<string>
   /** Libellés des outils `@`, sans le `@`. */
@@ -32,7 +32,7 @@ function escape(value: string): string {
 }
 
 /** Longueur du jeton qui commence en `start`, ou 0 s'il n'y en a pas. */
-function tokenAt(message: string, start: number, options: TokenOptions, toolPattern: RegExp | null): [number, ComposerTokenKind] | null {
+function tokenAt(message: string, start: number, options: ComposerTokenOptions, toolPattern: RegExp | null): [number, ComposerTokenKind] | null {
   const rest = message.slice(start)
   if (rest.startsWith('@[')) {
     const mention = MENTION.exec(rest)
@@ -51,7 +51,7 @@ function tokenAt(message: string, start: number, options: TokenOptions, toolPatt
   return null
 }
 
-export function composerSegments(message: string, options: TokenOptions): ComposerSegment[] {
+export function composerSegments(message: string, options: ComposerTokenOptions): ComposerSegment[] {
   const segments: ComposerSegment[] = []
   const toolPattern = options.tools.length > 0
     // `@sidequest(model="…")` garde sa parenthèse dans la pastille.
@@ -85,8 +85,4 @@ export function composerSegments(message: string, options: TokenOptions): Compos
   }
   if (plain) segments.push({ text: plain, kind: null })
   return segments
-}
-
-export function hasComposerToken(segments: readonly ComposerSegment[]): boolean {
-  return segments.some((segment) => segment.kind !== null)
 }

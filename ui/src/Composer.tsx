@@ -1,6 +1,6 @@
 import { openVoiceSetup } from './voiceCall'
 import { Icon } from './Icon'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { track } from './analytics'
 import type {
   ChangeEvent,
@@ -32,10 +32,9 @@ import { TodoFinishMenu } from './TodoFinishMenu'
 import { ConfigPanel, type ConversationConfig } from './ConfigPanel'
 import { ProviderMark } from './ProviderMark'
 import { COMPOSER_TOOLS, ComposerPalette, conversationMention, paletteTrigger, useComposerPaletteItems } from './ComposerPalette'
-import { ComposerHighlights } from './ComposerHighlights'
+import { ComposerField, type ComposerFieldHandle } from './ComposerField'
 import { ComposerBandSlot } from './ContextGauge'
 import { useKnownSkillInvocations } from './useKnownSkillInvocations'
-import { composerSegments, hasComposerToken } from './composerTokens'
 import type { ComposerAction, ComposerPaletteTrigger, ComposerSlashItem, ComposerToolItem } from './ComposerPalette'
 import type { Attachment, Conversation, ConversationContinuation, ConversationReference, Project, Provider, QuotaSnapshot, SkillSummary } from './types'
 import { PROVIDER_DEFAULTS, requiresLaunchConfirmation } from './modelOptions'
@@ -101,16 +100,8 @@ interface UploadedAttachment {
 }
 
 const IMAGE_EXTENSIONS = new Set(['.gif', '.jpeg', '.jpg', '.png', '.svg', '.webp'])
-const COMPOSER_MIN_HEIGHT = 54
-const COMPOSER_MAX_HEIGHT = 200
 
 const COMPOSER_TOOL_LABELS = COMPOSER_TOOLS.map((tool) => tool.label)
-
-function resizeComposerTextarea(area: HTMLTextAreaElement) {
-  area.style.height = 'auto'
-  area.style.height = `${Math.max(COMPOSER_MIN_HEIGHT, Math.min(area.scrollHeight, COMPOSER_MAX_HEIGHT))}px`
-  area.style.overflowY = area.scrollHeight > COMPOSER_MAX_HEIGHT ? 'auto' : 'hidden'
-}
 
 function imageMimeFromName(name: string): string | null {
   const extension = name.slice(name.lastIndexOf('.')).toLowerCase()
@@ -304,7 +295,7 @@ export function Composer({
   const [paletteIndex, setPaletteIndex] = useState(0)
   /** Échap sur un token : le popover reste fermé tant que ce `$`/`/` vit. */
   const dismissedAnchorRef = useRef<number | null>(null)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const fieldRef = useRef<ComposerFieldHandle>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const importPathsRef = useRef<(paths: string[]) => void>(() => {})
   const messageRef = useRef(message)
@@ -321,23 +312,15 @@ export function Composer({
     configReady
   const paletteItems = useComposerPaletteItems(trigger, project.id, conversationId, provider)
   const knownSkills = useKnownSkillInvocations(project.id, message.includes('$'))
-  const tokenSegments = useMemo(() => composerSegments(message, {
+  const fieldTokens = {
     skills: knownSkills,
     tools: COMPOSER_TOOL_LABELS,
     directives: SLASH_DIRECTIVE_KINDS,
     actionPending: trigger?.mode === 'actions',
-  }), [message, knownSkills, trigger?.mode])
-
-  useLayoutEffect(() => {
-    const area = textareaRef.current
-    if (area !== null) resizeComposerTextarea(area)
-  }, [message])
+  }
 
   useEffect(() => {
-    const area = textareaRef.current
-    if (area === null || document.activeElement !== area) return
-    area.setSelectionRange(area.value.length, area.value.length)
-    area.scrollTop = area.scrollHeight
+    if (focusRequest > 0) fieldRef.current?.focus()
   }, [focusRequest])
 
   useEffect(() => {
@@ -361,65 +344,39 @@ export function Composer({
     setTrigger(next)
   }
 
-  function handleCaretSync() {
-    const area = textareaRef.current
-    if (area !== null) syncPaletteTrigger(message, area.selectionStart)
+  function handleFieldChange(value: string, caret: number) {
+    historyBrowseRef.current = null
+    onMessageChange(value)
+    syncPaletteTrigger(value, caret)
+  }
+
+  function replaceTriggerToken(inserted: string) {
+    if (trigger === null) return
+    const cursor = fieldRef.current?.selection()?.[1] ?? message.length
+    fieldRef.current?.replace(trigger.anchor, cursor, inserted)
+    setTrigger(null)
+    dismissedAnchorRef.current = null
   }
 
   function handleSkillPick(skill: SkillSummary) {
-    if (trigger === null) return
-    const cursor = textareaRef.current?.selectionStart ?? message.length
-    const inserted = `$${skill.invocation} `
-    onMessageChange(`${message.slice(0, trigger.anchor)}${inserted}${message.slice(cursor)}`)
-    setTrigger(null)
-    dismissedAnchorRef.current = null
-    const caret = trigger.anchor + inserted.length
-    requestAnimationFrame(() => {
-      const area = textareaRef.current
-      if (area !== null) {
-        area.focus()
-        area.setSelectionRange(caret, caret)
-      }
-    })
+    replaceTriggerToken(`$${skill.invocation} `)
   }
 
   function handleToolPick(tool: ComposerToolItem) {
-    insertMention(`@${tool.label} `)
+    replaceTriggerToken(`@${tool.label} `)
   }
 
   function handleConversationPick(conversation: ConversationReference) {
-    insertMention(`${conversationMention(conversation.title)} `)
-  }
-
-  function insertMention(inserted: string) {
-    if (trigger === null) return
-    const cursor = textareaRef.current?.selectionStart ?? message.length
-    onMessageChange(`${message.slice(0, trigger.anchor)}${inserted}${message.slice(cursor)}`)
-    setTrigger(null)
-    dismissedAnchorRef.current = null
-    focusAt(trigger.anchor + inserted.length)
-  }
-
-  function focusAt(caret: number) {
-    requestAnimationFrame(() => {
-      const area = textareaRef.current
-      if (area !== null) {
-        area.focus()
-        area.setSelectionRange(caret, caret)
-      }
-    })
+    replaceTriggerToken(`${conversationMention(conversation.title)} `)
   }
 
   function handlePaletteAction(action: ComposerSlashItem) {
     if (trigger === null) return
     if (action === 'btw' || action === 'fork') {
-      insertMention(`/${action} `)
+      replaceTriggerToken(`/${action} `)
       return
     }
-    const cursor = textareaRef.current?.selectionStart ?? message.length
-    onMessageChange(`${message.slice(0, trigger.anchor)}${message.slice(cursor)}`)
-    setTrigger(null)
-    dismissedAnchorRef.current = null
+    replaceTriggerToken('')
     void onAction?.(action)
   }
 
@@ -450,12 +407,11 @@ export function Composer({
   async function addDroppedPaths(paths: string[]) {
     const settings = await getSettings().catch(() => null)
     if (settings?.droppedFilePaths !== true) return
-    const area = textareaRef.current
     const current = messageRef.current
-    const caret = area !== null && document.activeElement === area ? area.selectionStart : current.length
+    const caret = fieldRef.current?.selection()?.[1] ?? current.length
     const next = insertPaths(current, caret, paths)
-    onMessageChange(next.message)
-    focusAt(next.caret)
+    if (fieldRef.current === null) onMessageChange(next.message)
+    else fieldRef.current.replace(caret, caret, next.message.slice(caret, next.caret))
   }
 
   async function importPaths(paths: string[]) {
@@ -483,16 +439,10 @@ export function Composer({
     setPendingUploads((current) => current - paths.length)
   }
 
-  async function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
-    const hasImageItem = Array.from(event.clipboardData.items)
-      .some((item) => item.type.startsWith('image/'))
+  async function handlePaste(event: ClipboardEvent<HTMLDivElement>) {
     const imageFiles = imageFilesFromTransfer(event.clipboardData)
-    if (hasImageItem) event.preventDefault()
     const clipboardImages = imageFiles.length > 0 ? imageFiles : await readClipboardImages()
-    if (clipboardImages.length === 0) return
-
-    event.preventDefault()
-    await importFiles(clipboardImages)
+    if (clipboardImages.length > 0) await importFiles(clipboardImages)
   }
 
   function handleDragEnter(event: DragEvent<HTMLFormElement>) {
@@ -691,7 +641,7 @@ export function Composer({
     }
   }
 
-  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     // WebKitGTK ouvre son sélecteur d'emoji natif sur Ctrl+; et Ctrl+. — ce
     // raccourci est réservé à la dictée vocale, on le neutralise ici.
     if (event.ctrlKey && (event.key === ';' || event.key === '.' || event.key === ':')) {
@@ -729,7 +679,7 @@ export function Composer({
       }
     }
     if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && recallHistory(event)) return
-    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) {
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) {
       return
     }
 
@@ -737,46 +687,44 @@ export function Composer({
     void handleSubmit()
   }
 
-  function recallHistory(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
-    const area = event.currentTarget
+  function recallHistory(event: KeyboardEvent<HTMLDivElement>): boolean {
     if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return false
-    if (area.selectionStart !== area.selectionEnd) return false
+    const selection = fieldRef.current?.selection() ?? null
+    if (selection === null || selection[0] !== selection[1]) return false
+    const caret = selection[0]
     const older = event.key === 'ArrowUp'
     const scope = conversationId ?? `project:${project.id}`
     const session = historyBrowseRef.current?.scope === scope ? historyBrowseRef.current : null
-    const current: HistoryEntry = { text: area.value, attachments: attachments.map((item) => item.attachment) }
+    const current: HistoryEntry = { text: message, attachments: attachments.map((item) => item.attachment) }
     if (session === null && conversationId === null) {
-      if (!older || !canBrowseOlder(null, current.text, area.selectionStart)) return false
+      if (!older || !canBrowseOlder(null, current.text, caret)) return false
       event.preventDefault()
       void listProjectSentMessages(project.id).then((events) => {
         if (historyBrowseRef.current !== null || messageRef.current !== current.text) return
-        applyHistoryStep(area, scope, sentMessages(events), null, current, true)
+        applyHistoryStep(scope, sentMessages(events), null, current, true, caret)
       }).catch(() => undefined)
       return true
     }
-    if (!applyHistoryStep(area, scope, session?.entries ?? history, session?.browse ?? null, current, older)) return false
+    if (!applyHistoryStep(scope, session?.entries ?? history, session?.browse ?? null, current, older, caret)) return false
     event.preventDefault()
     return true
   }
 
   function applyHistoryStep(
-    area: HTMLTextAreaElement,
     scope: string,
     entries: readonly HistoryEntry[],
     browse: HistoryBrowse | null,
     current: HistoryEntry,
     older: boolean,
+    caret: number,
   ): boolean {
-    const step = stepHistory(entries, browse, older ? 'older' : 'newer', current, area.selectionStart)
+    const step = stepHistory(entries, browse, older ? 'older' : 'newer', current, caret)
     if (step === null) return false
     historyBrowseRef.current = step.browse === null ? null : { scope, browse: step.browse, entries }
     onMessageChange(step.entry.text)
     setAttachments(step.entry.attachments.map((attachment) => ({ id: crypto.randomUUID(), attachment })))
-    const caret = older ? 0 : step.entry.text.length
-    requestAnimationFrame(() => {
-      area.setSelectionRange(caret, caret)
-      area.scrollTop = older ? 0 : area.scrollHeight
-    })
+    const recalledCaret = older ? 0 : step.entry.text.length
+    requestAnimationFrame(() => fieldRef.current?.focus(recalledCaret))
     return true
   }
 
@@ -798,7 +746,7 @@ export function Composer({
   const [bandSlot, setBandSlot] = useState<HTMLDivElement | null>(null)
   const inputLocked = isRunning && !canSteer
   const showHints = message === '' && !isTodoMode && conversationId !== null && !inputLocked
-  const placeholder = inputLocked ? null
+  const placeholder = inputLocked ? 'tour en cours…'
     : isTodoMode ? (editingTodoId ? 'Modifie la tâche : la première ligne sert de titre' : 'Décris la tâche à empiler : la première ligne sert de titre')
     : canSteer ? 'L’agent travaille. Oriente-le sans l’arrêter : ta consigne lui arrive à sa prochaine étape.'
     : isNewConversation ? 'Décris la tâche, ou tape $ pour un skill, @ pour un outil…'
@@ -949,31 +897,21 @@ export function Composer({
           ) : null}
 
           <div className="composer-input-wrap">
-            {hasComposerToken(tokenSegments) ? <ComposerHighlights segments={tokenSegments} textareaRef={textareaRef} /> : null}
-            <textarea
-              key={`composer-message-${focusRequest}`}
-              ref={textareaRef}
+            <ComposerField
+              ref={fieldRef}
               value={message}
-              onChange={(event) => {
-                historyBrowseRef.current = null
-                onMessageChange(event.target.value)
-                syncPaletteTrigger(event.target.value, event.target.selectionStart)
-              }}
-              onKeyDown={handleKeyDown}
-              onKeyUp={(event) => {
-                if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) handleCaretSync()
-              }}
-              onClick={handleCaretSync}
-              onBlur={() => setTrigger(null)}
-              onPaste={(event) => void handlePaste(event)}
-              placeholder={inputLocked ? 'tour en cours…' : ''}
-              aria-label="Message"
-              rows={2}
+              tokens={fieldTokens}
               disabled={inputLocked}
               autoFocus={isNewConversation || focusRequest > 0}
+              placeholder={placeholder}
+              onChange={handleFieldChange}
+              onCaretChange={(caret) => syncPaletteTrigger(messageRef.current, caret)}
+              onKeyDown={handleKeyDown}
+              onPaste={(event) => void handlePaste(event)}
+              onBlur={() => setTrigger(null)}
             />
-            {message === '' && placeholder !== null ? (
-              <div className="composer-placeholder" aria-hidden="true">{placeholder}</div>
+            {message === '' ? (
+              <div className={`composer-placeholder${inputLocked ? ' is-locked' : ''}`} aria-hidden="true">{placeholder}</div>
             ) : null}
           </div>
 
@@ -1101,7 +1039,7 @@ export function Composer({
           isTodo={isTodoMode}
           onCancel={() => {
             setConfirmingLaunch(false)
-            textareaRef.current?.focus()
+            fieldRef.current?.focus()
           }}
           onConfirm={() => {
             setConfirmingLaunch(false)
