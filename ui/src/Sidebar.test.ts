@@ -419,7 +419,9 @@ test('affiche toutes les conversations dans un flux strictement récent', async 
   installApi([], () => Promise.reject(new Error('aucun lancement attendu')), [oldest, newestTicket, middleSentry])
   renderSidebar()
 
-  fireEvent.click(await screen.findByRole('button', { name: 'Grouper par ticket', pressed: true }))
+  await waitFor(() => expect(document.querySelector('.conv-ticket-card')).not.toBeNull())
+  expect(sortModeChecked('Par ticket')).toBe(true)
+  chooseSortMode('Par jour')
 
   expect(document.querySelectorAll('.conv-ticket-card')).toHaveLength(0)
   expect([...document.querySelectorAll('.conv-section')].every((section) => section.classList.contains('is-day'))).toBe(true)
@@ -429,7 +431,7 @@ test('affiche toutes les conversations dans un flux strictement récent', async 
     'Ancienne sans ticket',
   ])
   expect(localStorage.getItem('pupitre:conversation-sort:pupitre')).toBe('recent')
-  expect(screen.getByRole('button', { name: 'Grouper par ticket' }).getAttribute('aria-pressed')).toBe('false')
+  expect(sortModeChecked('Par jour')).toBe(true)
 })
 
 test('le tri choisi reste propre à chaque projet', async () => {
@@ -438,11 +440,12 @@ test('le tri choisi reste propre à chaque projet', async () => {
   installApi([], () => Promise.reject(new Error('aucun lancement attendu')), [{ ...startedConversation, ticket_id: 'ticket-1', ticket_key: 'TECH-1' }])
   renderSidebar()
 
-  expect((await screen.findByRole('button', { name: 'Grouper par ticket' })).getAttribute('aria-pressed')).toBe('true')
-  fireEvent.click(screen.getByRole('button', { name: 'Grouper par ticket' }))
+  await waitFor(() => expect(document.querySelector('.conv-ticket-card')).not.toBeNull())
+  expect(sortModeChecked('Par ticket')).toBe(true)
+  chooseSortMode('Par jour')
   expect(localStorage.getItem('pupitre:conversation-sort:pupitre')).toBe('recent')
   expect(localStorage.getItem('pupitre:conversation-sort')).toBe('recent')
-  fireEvent.click(screen.getByRole('button', { name: 'Grouper par ticket' }))
+  chooseSortMode('Par ticket')
   expect(localStorage.getItem('pupitre:conversation-sort:pupitre')).toBe('context')
   expect(localStorage.getItem('pupitre:conversation-sort')).toBe('recent')
 })
@@ -576,7 +579,7 @@ test('le menu du filtre bascule vers les archives', async () => {
   renderSidebar()
 
   await waitFor(() => expect(document.querySelector('.navigation-row')).not.toBeNull())
-  fireEvent.click(screen.getByRole('button', { name: /Périmètre/ }))
+  fireEvent.click(screen.getByRole('button', { name: /Affichage/ }))
   expect(screen.getByRole('menuitemradio', { name: 'Actives' }).getAttribute('aria-checked')).toBe('true')
   expect(screen.getByRole('menuitemradio', { name: 'Corbeille' })).toBeTruthy()
 })
@@ -644,7 +647,7 @@ test('les conversations récentes gardent la clé du ticket et la recherche acce
   installApi([], () => Promise.reject(new Error('aucun lancement attendu')), [linked, { ...startedConversation, id: 'general', title: 'Autre travail', updated_at: now }])
   renderSidebar()
   await waitFor(() => expect(document.querySelectorAll('.navigation-row').length).toBe(2))
-  fireEvent.click(screen.getByRole('button', { name: 'Grouper par ticket' }))
+  chooseSortMode('Par jour')
   expect(document.querySelector('.conv-row-ticket')?.textContent).toBe('TECH-25267')
   expect(document.querySelector('.conv-row-branch')?.textContent).toContain('feature/TECH-25267')
   fireEvent.change(screen.getByRole('textbox', { name: /Filtrer les conversations/ }), { target: { value: 'tech 25267 geographique' } })
@@ -903,15 +906,29 @@ test('une question d’agent devient une carte « À toi » avec l’action atte
   expect(document.querySelectorAll(`[data-conversation-id="${conversation.id}"]`)).toHaveLength(1)
 })
 
-test('sans conversation de ticket ni Sentry, la bascule « Grouper par ticket » n’apparaît pas', async () => {
+test('sans conversation de ticket ni Sentry, le menu d’affichage ne propose pas de rangement', async () => {
   installApi([], () => Promise.reject(new Error('aucun lancement attendu')), [{ ...startedConversation, updated_at: new Date().toISOString() }])
   renderSidebar()
 
   await waitFor(() => expect(document.querySelector('.navigation-row')).not.toBeNull())
-  expect(screen.queryByRole('button', { name: 'Grouper par ticket' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /Affichage/ }))
+  expect(screen.getByRole('menuitemradio', { name: 'Actives' })).toBeTruthy()
+  expect(screen.queryByRole('menuitemradio', { name: 'Par ticket' })).toBeNull()
   expect(document.querySelector('.conv-day-card.is-today .conv-day-chip')?.textContent).toBe('Aujourd’hui')
   expect(document.querySelector('.conv-day-card.is-today .conv-day-count')?.textContent).toBe('1')
 })
+
+function chooseSortMode(label: 'Par jour' | 'Par ticket') {
+  fireEvent.click(screen.getByRole('button', { name: /Affichage/ }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: label }))
+}
+
+function sortModeChecked(label: 'Par jour' | 'Par ticket') {
+  fireEvent.click(screen.getByRole('button', { name: /Affichage/ }))
+  const checked = screen.getByRole('menuitemradio', { name: label }).getAttribute('aria-checked') === 'true'
+  fireEvent.click(screen.getByRole('button', { name: /Affichage/ }))
+  return checked
+}
 
 function renderWithJarvis(onAskJarvis: (question: string) => void) {
   render(createElement(Sidebar, {
@@ -960,7 +977,7 @@ test('hors des conversations actives, le filtre reste déplié pour montrer le p
   const input = screen.getByRole('textbox', { name: /Filtrer les conversations/ })
 
   fireEvent.click(screen.getByRole('button', { name: 'Filtrer les conversations' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Périmètre : actives, archives, corbeille' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Affichage : périmètre et rangement' }))
   fireEvent.click(screen.getByRole('menuitemradio', { name: 'Archives' }))
   fireEvent.focusOut(input, { relatedTarget: null })
   expect(field.classList.contains('is-open')).toBe(true)

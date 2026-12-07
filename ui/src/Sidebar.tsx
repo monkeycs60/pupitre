@@ -109,6 +109,10 @@ const CONVERSATION_SCOPES: Array<[ConversationScope, string]> = [
   ['archived', 'Archives'],
   ['trash', 'Corbeille'],
 ]
+const CONVERSATION_SORT_MODES: Array<[ConversationSortMode, string]> = [
+  ['recent', 'Par jour'],
+  ['context', 'Par ticket'],
+]
 
 const SCOPE_PLACEHOLDERS: Record<ConversationScope, string> = {
   active: 'Filtrer les conversations…',
@@ -1199,6 +1203,26 @@ export const Sidebar = memo(function Sidebar({
     )
   }
 
+  function renderScopeMenuItem(label: string, checked: boolean, onSelect: () => void) {
+    return (
+      <button
+        type="button"
+        key={label}
+        role="menuitemradio"
+        aria-checked={checked}
+        className={checked ? 'is-selected' : ''}
+        onClick={onSelect}
+      >
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          {checked ? (
+            <path d="M2.5 8.5 6 12l7.5-8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          ) : null}
+        </svg>
+        {label}
+      </button>
+    )
+  }
+
   function renderTicketCard(group: ConversationGroup) {
     const isCollapsed = collapsedGroups.has(group.key)
     const isContextual = group.kind === 'context'
@@ -1269,9 +1293,13 @@ export const Sidebar = memo(function Sidebar({
 
   return (
     <aside className={`sidebar${enteringProjectId !== null ? ' is-entering' : ''}`}>
-      <div className="conv-sidebar-header">
+      <div className={`conv-sidebar-header${filterExpanded ? ' is-filtering' : ''}`}>
         <div className="conv-sidebar-project">
-          <h2 className="conv-sidebar-name" title={selectedProject ? shortenHomePath(selectedProject.path) : undefined}>
+          <h2
+            className="conv-sidebar-name"
+            title={selectedProject ? shortenHomePath(selectedProject.path) : undefined}
+            style={{ '--name-chars': (selectedProject?.name ?? 'Aucun projet').length } as CSSProperties}
+          >
             <span key={selectedProject?.id ?? 'none'}>{selectedProject ? selectedProject.name : 'Aucun projet'}</span>
           </h2>
           {selectedProject ? null : <div className="conv-sidebar-path">Choisis un projet dans le rail</div>}
@@ -1289,7 +1317,84 @@ export const Sidebar = memo(function Sidebar({
             <Icon name="sliders" size={18} />
           </button>
         ) : null}
+        {selectedProject ? (
+          <div className="conv-sidebar-filter">
+            <div className={`conversation-filter-input${filterExpanded ? ' is-open' : ''}`} onBlur={collapseFilterOnLeave}>
+              <button
+                type="button"
+                className="conversation-filter-open"
+                tabIndex={filterExpanded ? -1 : 0}
+                aria-label="Filtrer les conversations"
+                aria-expanded={filterExpanded}
+                title="Filtrer les conversations · tape une lettre dans la liste"
+                onClick={() => filterInputRef.current?.focus()}
+              >
+                <Icon name="search" size={17} />
+              </button>
+              <input
+                ref={filterInputRef}
+                type="text"
+                value={filterText}
+                tabIndex={filterExpanded ? 0 : -1}
+                onFocus={() => setFilterOpen(true)}
+                onChange={(event) => {
+                  if (filterText === '' && event.target.value !== '') track('list.filter', {}, selectedProject.id)
+                  setFilterText(event.target.value)
+                }}
+                onKeyDown={handleFilterKeyDown}
+                placeholder={SCOPE_PLACEHOLDERS[conversationScope]}
+                aria-label={onAskJarvis ? 'Filtrer les conversations, Entrée pour demander à Jarvis' : 'Filtrer les conversations'}
+              />
+              {onAskJarvis && filterText.trim() !== '' ? (
+                <span className="conversation-filter-hint" title="Entrée pose la question à Jarvis">↵ Jarvis</span>
+              ) : null}
+              <button
+                type="button"
+                className={`conversation-scope-toggle${conversationScope !== 'active' ? ' is-active' : ''}`}
+                aria-label="Affichage : périmètre et rangement"
+                aria-haspopup="menu"
+                aria-expanded={scopeMenuOpen}
+                title="Affichage"
+                onClick={() => setScopeMenuOpen((open) => !open)}
+              >
+                <Icon name="filter" size={14} />
+              </button>
+            </div>
+          </div>
+        ) : null}
+        {selectedProject ? (
+          <button
+            type="button"
+            className="conversation-new-button"
+            onClick={onConversationCreate}
+            title="Nouvelle conversation dans ce projet"
+            aria-label="Nouvelle conversation"
+          >
+            <Icon name="plus" size={18} />
+          </button>
+        ) : null}
       </div>
+      {scopeMenuOpen ? (
+        <div className="conversation-scope-anchor">
+          <div className="conversation-scope-menu" role="menu" aria-label="Affichage des conversations">
+            <span className="conversation-scope-menu-label">Afficher</span>
+            {CONVERSATION_SCOPES.map(([scope, label]) => renderScopeMenuItem(label, conversationScope === scope, () => {
+              closeConversationMenu()
+              setConversationScope(scope)
+              setScopeMenuOpen(false)
+            }))}
+            {projectHasContexts ? (
+              <>
+                <span className="conversation-scope-menu-label">Ranger</span>
+                {CONVERSATION_SORT_MODES.map(([mode, label]) => renderScopeMenuItem(label, conversationSortMode === mode, () => {
+                  selectConversationSortMode(mode)
+                  setScopeMenuOpen(false)
+                }))}
+              </>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
       {selectedProject ? (
         <ProjectSectionSwitch
           projectId={selectedProject.id}
@@ -1309,104 +1414,6 @@ export const Sidebar = memo(function Sidebar({
 
       <section className="sidebar-section conversations" aria-label="Conversations du projet" ref={conversationListRef}>
         <div id="sidebar-conversations-panel" className="conversation-panel">
-          <div className="conversation-search-row">
-            <div className={`conversation-filter-input${filterExpanded ? ' is-open' : ''}`} onBlur={collapseFilterOnLeave}>
-              <button
-                type="button"
-                className="conversation-filter-open"
-                tabIndex={filterExpanded ? -1 : 0}
-                aria-label="Filtrer les conversations"
-                aria-expanded={filterExpanded}
-                title="Filtrer les conversations · tape une lettre dans la liste"
-                onClick={() => filterInputRef.current?.focus()}
-              >
-                <Icon name="search" size={16} />
-              </button>
-              <input
-                ref={filterInputRef}
-                type="text"
-                value={filterText}
-                tabIndex={filterExpanded ? 0 : -1}
-                onFocus={() => setFilterOpen(true)}
-                onChange={(event) => {
-                  if (filterText === '' && event.target.value !== '') track('list.filter', {}, selectedProject?.id ?? null)
-                  setFilterText(event.target.value)
-                }}
-                onKeyDown={handleFilterKeyDown}
-                placeholder={SCOPE_PLACEHOLDERS[conversationScope]}
-                aria-label={onAskJarvis ? 'Filtrer les conversations, Entrée pour demander à Jarvis' : 'Filtrer les conversations'}
-              />
-              {onAskJarvis && filterText.trim() !== '' ? (
-                <span className="conversation-filter-hint" title="Entrée pose la question à Jarvis">↵ Jarvis</span>
-              ) : null}
-              <button
-                type="button"
-                className={`conversation-scope-toggle${conversationScope !== 'active' ? ' is-active' : ''}`}
-                aria-label="Périmètre : actives, archives, corbeille"
-                aria-haspopup="menu"
-                aria-expanded={scopeMenuOpen}
-                title="Périmètre"
-                onClick={() => setScopeMenuOpen((open) => !open)}
-              >
-                <Icon name="filter" size={14} />
-              </button>
-            </div>
-            {projectHasContexts ? (
-              <button
-                type="button"
-                className={`conversation-group-toggle${conversationSortMode === 'context' ? ' is-active' : ''}`}
-                aria-label="Grouper par ticket"
-                aria-pressed={conversationSortMode === 'context'}
-                title={conversationSortMode === 'context'
-                  ? 'Groupées par ticket · cliquer pour ranger par jour'
-                  : 'Rangées par jour · cliquer pour grouper par ticket'}
-                disabled={selectedProject === null}
-                onClick={() => selectConversationSortMode(conversationSortMode === 'context' ? 'recent' : 'context')}
-              >
-                <Icon name="stack" size={17} />
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className="conversation-new-button"
-              onClick={onConversationCreate}
-              disabled={selectedProject === null}
-              title="Nouvelle conversation dans ce projet"
-              aria-label="Nouvelle conversation"
-            >
-              <Icon name="plus" size={18} />
-            </button>
-          </div>
-
-          {scopeMenuOpen ? (
-            <div className="conversation-scope-anchor">
-              <div className="conversation-scope-menu" role="menu" aria-label="Périmètre des conversations">
-                <span className="conversation-scope-menu-label">Afficher</span>
-                {CONVERSATION_SCOPES.map(([scope, label]) => (
-                  <button
-                    type="button"
-                    key={scope}
-                    role="menuitemradio"
-                    aria-checked={conversationScope === scope}
-                    className={conversationScope === scope ? 'is-selected' : ''}
-                    onClick={() => {
-                      closeConversationMenu()
-                      setConversationScope(scope)
-                      setScopeMenuOpen(false)
-                    }}
-                  >
-                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                      {conversationScope === scope ? (
-                        <path d="M2.5 8.5 6 12l7.5-8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                      ) : null}
-                    </svg>
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
           {conversationScope === 'trash' && conversations.length > 0 ? (
             <button type="button" className="trash-purge-button" onClick={() => void handleTrashPurge()}>
               Vider la corbeille ({conversations.length})

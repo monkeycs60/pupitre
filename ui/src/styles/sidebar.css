@@ -362,8 +362,8 @@
 
 .conversation-scope-menu {
   position: absolute;
-  top: 0;
-  right: var(--space-2);
+  top: -12px;
+  right: 44px;
   z-index: 30;
   display: grid;
   gap: 1px;
