@@ -1,7 +1,7 @@
 import { summarizeTurnError } from './turnError'
 import { track } from './analytics'
 import { useStableHandler } from './useStableHandler'
-import { FleetIsland, type BoardTab } from './FleetIsland'
+import { FleetIsland } from './FleetIsland'
 import { mergeRecentConversations, visitOf } from './recentConversations'
 import { useConversationSwitcher } from './useConversationSwitcher'
 import { useViewedConversations } from './useViewedConversations'
@@ -187,7 +187,7 @@ function App() {
   const [inspector, setInspector] = useState<InspectorView | null>(null)
   const [inspectorWidth, setInspectorWidth] = useState(storedInspectorWidth)
   const [activityOpen, setActivityOpen] = useState(false)
-  const [activityTab, setActivityTab] = useState<BoardTab | null>(null)
+  const [activityShortcutPresses, setActivityShortcutPresses] = useState(0)
   const [conversationVisits, setConversationVisits] = useState<{
     current: ViewedConversation | null
     previous: ViewedConversation | null
@@ -374,7 +374,7 @@ function App() {
     : mergeRecentConversations(viewedConversations.items ?? [], pinnedConversation, onConversationView ? selectedConversationId : null)
   const conversationSwitcher = useConversationSwitcher(recentConversations ?? [], (item) => {
     track('shortcut', { key: 'Ctrl Tab' })
-    handleActivityOpenChange(false)
+    setActivityOpen(false)
     void handleRoutineConversationSelect(item.project_id, item.id)
   })
   const selectedConversationAnsweredTurn = selectedConversation?.answered_turn ?? 0
@@ -946,23 +946,19 @@ function App() {
     setShowSwitchModel(false)
   }
 
-  function handleActivityOpenChange(open: boolean, tab: BoardTab | null = null) {
-    setActivityOpen(open)
-    setActivityTab(open ? tab : null)
-  }
-
   function handleFleetSelect() {
-    handleActivityOpenChange(!activityOpen)
+    setActivityOpen(!activityOpen)
   }
 
   recentShortcutRef.current = () => {
     track('shortcut', { key: 'Ctrl Maj L' })
-    handleActivityOpenChange(!(activityOpen && activityTab === 'viewed'), 'viewed')
+    setActivityOpen(true)
+    setActivityShortcutPresses((presses) => presses + 1)
   }
 
   function handleRecentOpen(item: ViewedConversation) {
     conversationSwitcher.cancel()
-    handleActivityOpenChange(false)
+    setActivityOpen(false)
     void handleRoutineConversationSelect(item.project_id, item.id)
   }
 
@@ -1224,9 +1220,9 @@ function App() {
           recent={recentConversations}
           recentError={viewedConversations.error}
           open={activityOpen}
-          requestedTab={activityTab}
+          shortcutPresses={activityShortcutPresses}
           switchIndex={conversationSwitcher.state?.visible ? conversationSwitcher.state.index : null}
-          onOpenChange={handleActivityOpenChange}
+          onOpenChange={setActivityOpen}
           onRecentRefresh={refreshViewedConversations}
           onOpenRunning={(item) => void handleRoutineConversationSelect(item.projectId, item.conversationId)}
           onOpenUnread={(item) => void handleAttentionOpen(item)}

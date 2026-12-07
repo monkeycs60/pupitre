@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { createElement, useState } from 'react'
-import { FleetIsland, type BoardTab } from './FleetIsland'
+import { FleetIsland } from './FleetIsland'
 import type { FleetItem, UnreadConversation, ViewedConversation } from './types'
 
 if (typeof document === 'undefined') GlobalRegistrator.register()
@@ -47,18 +47,18 @@ function Harness({ items = [], unread = [], recent, switchIndex = null, onOpenVi
   onRead?: (item: UnreadConversation) => Promise<void>
 }) {
   const [open, setOpen] = useState(false)
-  const [requestedTab, setRequestedTab] = useState<BoardTab | null>(null)
+  const [presses, setPresses] = useState(0)
   return createElement('div', null, createElement('button', {
     type: 'button',
-    onClick: () => { setRequestedTab('viewed'); setOpen(true) },
+    onClick: () => { setOpen(true); setPresses((count) => count + 1) },
   }, 'Raccourci'), createElement(FleetIsland, {
     items,
     unread,
     recent,
     open,
-    requestedTab,
+    shortcutPresses: presses,
     switchIndex,
-    onOpenChange: (next: boolean) => { setOpen(next); if (!next) setRequestedTab(null) },
+    onOpenChange: setOpen,
     onRecentRefresh,
     onOpenRunning: () => {},
     onOpenUnread,
@@ -104,9 +104,26 @@ test("avec de l'activité, l'île s'ouvre sur l'activité et l'onglet des lues s
   expect(recentRows().map((row) => row.querySelector('.activity-board-viewed-state')?.textContent ?? null)).toEqual(['en cours', 'nouvelle réponse', null])
 })
 
-test("le raccourci ouvre les lues récemment malgré l'activité, focus sur la première, flèches pour descendre", async () => {
+test("le raccourci ouvre l'activité quand un agent travaille, puis bascule à chaque appui entre les deux onglets", async () => {
+  render(createElement(Harness, { items: [running], recent: [viewed(1), viewed(2)] }))
+  const shortcut = screen.getByRole('button', { name: 'Raccourci' })
+  const selected = () => screen.getAllByRole('tab').find((tab) => tab.getAttribute('aria-selected') === 'true')?.textContent
+
+  fireEvent.click(shortcut)
+  expect(selected()).toMatch(/^Activité/)
+  await waitFor(() => expect(document.activeElement?.classList.contains('activity-card')).toBe(true))
+
+  fireEvent.click(shortcut)
+  expect(selected()).toBe('Lues récemment')
+  await waitFor(() => expect(document.activeElement).toBe(recentRows()[0]!))
+
+  fireEvent.click(shortcut)
+  expect(selected()).toMatch(/^Activité/)
+})
+
+test("sans activité, le raccourci ouvre les lues récemment, focus sur la première, flèches pour descendre", async () => {
   const opened: string[] = []
-  render(createElement(Harness, { items: [running], recent: [viewed(1), viewed(2), viewed(3)], onOpenViewed: (item) => opened.push(item.id) }))
+  render(createElement(Harness, { recent: [viewed(1), viewed(2), viewed(3)], onOpenViewed: (item) => opened.push(item.id) }))
 
   fireEvent.click(screen.getByRole('button', { name: 'Raccourci' }))
 

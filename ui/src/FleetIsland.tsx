@@ -30,7 +30,7 @@ const BOARD_HEAD_HEIGHT = 36
 const BOARD_MARGIN = 8
 const CASCADE_STEPS = 8
 
-export type BoardTab = 'activity' | 'viewed'
+type BoardTab = 'activity' | 'viewed'
 
 function since(value: string, now: number): string {
   const at = Date.parse(value)
@@ -69,13 +69,13 @@ function moveRowFocus(root: HTMLElement | null, event: ReactKeyboardEvent) {
 const UNREAD_PING_MS = 15_000
 const UNREAD_BUMP_MS = 1_500
 
-export function FleetIsland({ items, unread, recent, recentError = false, open, requestedTab = null, switchIndex = null, onOpenChange, onRecentRefresh, onOpenRunning, onOpenUnread, onOpenViewed, onRead, onReadAll }: {
+export function FleetIsland({ items, unread, recent, recentError = false, open, shortcutPresses = 0, switchIndex = null, onOpenChange, onRecentRefresh, onOpenRunning, onOpenUnread, onOpenViewed, onRead, onReadAll }: {
   items: FleetItem[]
   unread: UnreadConversation[]
   recent: ViewedConversation[] | null
   recentError?: boolean
   open: boolean
-  requestedTab?: BoardTab | null
+  shortcutPresses?: number
   switchIndex?: number | null
   onOpenChange: (open: boolean) => void
   onRecentRefresh?: () => void
@@ -91,8 +91,7 @@ export function FleetIsland({ items, unread, recent, recentError = false, open, 
   const pillRef = useRef<HTMLButtonElement>(null)
   const [position, setPosition] = useState<CSSProperties | null>(null)
   const [chosenTab, setChosenTab] = useState<BoardTab>('activity')
-  const openKey = open ? `open:${requestedTab ?? ''}` : 'closed'
-  const [previousOpenKey, setPreviousOpenKey] = useState(openKey)
+  const [seen, setSeen] = useState({ open, presses: shortcutPresses })
   const [focusFirstRow, setFocusFirstRow] = useState(false)
   const now = useNow(1000)
   const windowActive = useWindowActive()
@@ -111,11 +110,15 @@ export function FleetIsland({ items, unread, recent, recentError = false, open, 
   const tab = switching ? 'viewed' : chosenTab
   const label = activityLabel(items.length, unread.length)
 
-  if (openKey !== previousOpenKey) {
-    setPreviousOpenKey(openKey)
-    if (open) {
-      setChosenTab(requestedTab ?? (busy ? 'activity' : 'viewed'))
-      setFocusFirstRow(requestedTab !== null)
+  if (seen.open !== open || seen.presses !== shortcutPresses) {
+    const pressed = seen.presses !== shortcutPresses
+    setSeen({ open, presses: shortcutPresses })
+    if (open && !seen.open) {
+      setChosenTab(busy ? 'activity' : 'viewed')
+      setFocusFirstRow(pressed)
+    } else if (open && pressed) {
+      setChosenTab(chosenTab === 'activity' ? 'viewed' : 'activity')
+      setFocusFirstRow(true)
     }
   }
 
@@ -165,11 +168,14 @@ export function FleetIsland({ items, unread, recent, recentError = false, open, 
 
   useEffect(() => {
     if (!open || !focusFirstRow) return
-    const firstRow = rootRef.current?.querySelector<HTMLButtonElement>('.activity-board-target')
-    if (!firstRow) return
+    const root = rootRef.current
+    const loading = tab === 'viewed' && recent === null
+    const target = root?.querySelector<HTMLButtonElement>('.activity-board-target')
+      ?? (loading ? null : root?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]'))
+    if (!target) return
     setFocusFirstRow(false)
-    firstRow.focus()
-  }, [open, focusFirstRow, position, recent])
+    target.focus()
+  }, [open, focusFirstRow, position, recent, tab])
 
   useEffect(() => {
     if (!open) return
@@ -235,7 +241,7 @@ export function FleetIsland({ items, unread, recent, recentError = false, open, 
           aria-expanded={open}
           aria-haspopup="dialog"
           aria-label={label}
-          title="Activité : en cours, à lire et lues récemment (Ctrl Maj L) · Ctrl Tab : conversation précédente, Ctrl maintenu pour parcourir"
+          title="Activité : en cours, à lire et lues récemment (Ctrl Maj L, puis Ctrl Maj L pour changer d'onglet) · Ctrl Tab : conversation précédente, Ctrl maintenu pour parcourir"
         >
           {summary}
         </button>
@@ -252,11 +258,11 @@ export function FleetIsland({ items, unread, recent, recentError = false, open, 
                 <button type="button" role="tab" aria-selected={tab === 'activity'} onClick={() => setChosenTab('activity')}>
                   Activité{busy ? <> <span>{items.length + unread.length}</span></> : null}
                 </button>
-                <button type="button" role="tab" aria-selected={tab === 'viewed'} onClick={() => setChosenTab('viewed')} title="Ctrl Maj L">
+                <button type="button" role="tab" aria-selected={tab === 'viewed'} onClick={() => setChosenTab('viewed')}>
                   Lues récemment
                 </button>
               </div>
-              <kbd className="activity-board-shortcut" title="Ouvrir les lues récemment">Ctrl Maj L</kbd>
+              <kbd className="activity-board-shortcut" title="Passer d'un onglet à l'autre">Ctrl Maj L</kbd>
             </div>
             <div className="activity-board-scroll">
               {tab === 'viewed' ? (

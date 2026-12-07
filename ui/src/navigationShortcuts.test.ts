@@ -25,7 +25,7 @@ test('associe Ctrl+Maj aux cinq vues de travail par leur lettre', () => {
   expect(navigationViewForShortcut(key({ ctrlKey: true, altKey: true, shiftKey: true, key: 't' }))).toBeNull()
 })
 
-test('Ctrl Maj L ouvre les lues récemment ; Ctrl Tab avance et Ctrl Maj Tab recule dans le sélecteur', () => {
+test('Ctrl Maj L ouvre l\'île d\'activité ; Ctrl Tab avance et Ctrl Maj Tab recule dans le sélecteur', () => {
   expect(isRecentConversationsShortcut(key({ ctrlKey: true, shiftKey: true, key: 'L' }))).toBe(true)
   expect(isRecentConversationsShortcut(key({ ctrlKey: true, key: 'l' }))).toBe(false)
   expect(navigationViewForShortcut(key({ ctrlKey: true, shiftKey: true, key: 'L' }))).toBeNull()
