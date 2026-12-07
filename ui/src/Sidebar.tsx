@@ -326,6 +326,7 @@ export function groupConversationsByStatus(
 }
 
 const DAY_NAME_FORMAT = new Intl.DateTimeFormat('fr-FR', { weekday: 'long' })
+const DAY_DATE_FORMAT = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' })
 const MONTH_FORMAT = new Intl.DateTimeFormat('fr-FR', { month: 'long' })
 const MONTH_YEAR_FORMAT = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric' })
 
@@ -354,6 +355,12 @@ export function groupConversationsByDay(items: Conversation[], now = Date.now())
     groups.set(key, group)
   }
   return [...groups.values()]
+}
+
+export function dayCardDate(group: ConversationGroup): string | null {
+  const first = group.items[0]
+  if (!group.key.startsWith('day:') || !first) return null
+  return DAY_DATE_FORMAT.format(new Date(first.updated_at))
 }
 
 export function conversationSections(
@@ -829,10 +836,6 @@ export const Sidebar = memo(function Sidebar({
   )
   const projectHasContexts = useMemo(() => conversations.some(hasContextGroup), [conversations])
   const listLayout: 'tickets' | 'days' = projectHasContexts && conversationSortMode === 'context' ? 'tickets' : 'days'
-  const filteredConversationCount = useMemo(
-    () => conversations.filter((item) => matchesConversationFilter(item, filterTerms)).length,
-    [conversations, filterTerms],
-  )
   const conversationGroups = useMemo(() => {
     const filtered = conversations.filter((item) => matchesConversationFilter(item, filterTerms))
     return conversationSections(filtered, waitingSince, liveSince, askingConversationIds, listLayout)
@@ -1140,7 +1143,7 @@ export const Sidebar = memo(function Sidebar({
     )
   }
 
-  function renderSection(group: ConversationGroup, isFirstDay: boolean) {
+  function renderSection(group: ConversationGroup) {
     const isCollapsed = group.kind !== 'day' && collapsedGroups.has(group.key)
     const isFiltering = filterText.trim() !== ''
     const revealed = revealedByGroup.get(group.key) ?? 0
@@ -1151,11 +1154,22 @@ export const Sidebar = memo(function Sidebar({
     const shownItems = isExpanded ? group.items : compactItems
     const hiddenCount = group.items.length - shownItems.length
     const counted = group.kind === 'asking' || group.kind === 'unread'
+    const isDay = group.kind === 'day'
+    const dayDate = isDay ? dayCardDate(group) : null
     return (
-      <div className={`conv-section is-${group.kind}`} key={group.key} data-group-key={group.key}>
+      <div
+        className={`conv-section is-${group.kind}${isDay ? ' conv-day-card' : ''}${group.key === 'day:today' ? ' is-today' : ''}`}
+        key={group.key}
+        data-group-key={group.key}
+        style={isDay ? enterStyle() : undefined}
+      >
         <div className="conv-section-label" data-flip-key={`head:${group.key}`} style={enterStyle()}>
-          {group.kind === 'day' ? (
-            <span className="conv-group-key">{group.label}</span>
+          {isDay ? (
+            <>
+              <span className="conv-group-key conv-day-chip">{group.label}</span>
+              {dayDate ? <span className="conv-day-date">{dayDate}</span> : null}
+              <span className="conv-day-count" aria-label={`${group.items.length} conversation${group.items.length > 1 ? 's' : ''}`}>{group.items.length}</span>
+            </>
           ) : (
             <button
               type="button"
@@ -1170,7 +1184,6 @@ export const Sidebar = memo(function Sidebar({
               {isCollapsed ? <Icon name="chevron-right" size={12} /> : null}
             </button>
           )}
-          {isFirstDay ? <span className="conv-section-total">{filteredConversationCount} au total</span> : null}
         </div>
         {isCollapsed ? null : shownItems.map((conversation) => (
           group.kind === 'live' ? renderLiveCard(conversation, enterStyle())
@@ -1249,7 +1262,6 @@ export const Sidebar = memo(function Sidebar({
     )
   }
 
-  const firstDayKey = conversationGroups.find((group) => group.kind === 'day')?.key ?? null
 
   return (
     <aside className={`sidebar${enteringProjectId !== null ? ' is-entering' : ''}`}>
@@ -1422,7 +1434,7 @@ export const Sidebar = memo(function Sidebar({
                 {conversationGroups.map((group) => (
                   group.kind === 'plain' || group.kind === 'context'
                     ? renderTicketCard(group)
-                    : renderSection(group, group.key === firstDayKey)
+                    : renderSection(group)
                 ))}
                 {conversationScope === 'active' && selectedProject !== null ? (
                   <ConversationTriageBar

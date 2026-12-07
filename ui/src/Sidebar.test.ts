@@ -7,7 +7,7 @@ import { formatActiveDuration } from './formatActiveDuration'
 if (typeof document === 'undefined') GlobalRegistrator.register()
 
 const { cleanup, fireEvent, render, screen, waitFor } = await import('@testing-library/react')
-const { Sidebar, compactGroupItems, compactPlainItems, compactWaitingItems, conversationSections, groupConversationsByDay, groupConversationsByStatus, revealedGroupItems, workBranchLabel } = await import('./Sidebar')
+const { Sidebar, compactGroupItems, compactPlainItems, compactWaitingItems, conversationSections, dayCardDate, groupConversationsByDay, groupConversationsByStatus, revealedGroupItems, workBranchLabel } = await import('./Sidebar')
 const { WorkflowsView } = await import('./WorkflowsView')
 
 const project: Project = {
@@ -856,6 +856,7 @@ test('sans ticket, la liste se range par jour puis par mois, les plus récentes 
   ], now)
   expect(groups.map((group) => group.label)).toEqual(['Aujourd’hui', 'Hier', 'Mardi', 'Septembre', 'Août 2025'])
   expect(groups[0]!.items.map((item) => item.id)).toEqual(['today-late', 'today'])
+  expect(groups.map(dayCardDate)).toEqual(['2 oct.', '1 oct.', '29 sept.', null, null])
 })
 
 test('par jour, les sections de statut restent en tête et ne répètent pas leurs conversations', () => {
@@ -908,5 +909,6 @@ test('sans conversation de ticket ni Sentry, la bascule « Grouper par ticket »
 
   await waitFor(() => expect(document.querySelector('.navigation-row')).not.toBeNull())
   expect(screen.queryByRole('button', { name: 'Grouper par ticket' })).toBeNull()
-  expect(document.querySelector('.conv-section.is-day .conv-section-total')?.textContent).toBe('1 au total')
+  expect(document.querySelector('.conv-day-card.is-today .conv-day-chip')?.textContent).toBe('Aujourd’hui')
+  expect(document.querySelector('.conv-day-card.is-today .conv-day-count')?.textContent).toBe('1')
 })
