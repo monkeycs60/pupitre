@@ -1320,6 +1320,7 @@
 }
 
 .pui-error {
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
   border-left: 2px solid var(--warn);
   color: var(--text-muted);

@@ -51,6 +51,34 @@ test("importe les chemins Markdown avec parenthèses ou espaces encodées", () =
   expect(encoded).toMatch(/^!\[Capture\]\(\/media\/[\w-]+\.png\)$/u);
 });
 
+test("importe les captures locales d'un bloc pupitre-ui", () => {
+  const root = mkdtempSync(join(tmpdir(), "pupitre-assistant-image-"));
+  const data = mkdtempSync(join(tmpdir(), "pupitre-media-"));
+  directories.push(root, data);
+  const capture = join(root, "accueil.png");
+  writeFileSync(capture, new Uint8Array([137, 80, 78, 71]));
+  const block = (src: string) => `Voici la capture.\n\n\`\`\`pupitre-ui\n{"type":"gallery","images":[{"src":${JSON.stringify(src)},"caption":"Accueil"}]}\n\`\`\``;
+
+  const result = importLocalMarkdownImages(block(capture), new MediaStore(data), [root]);
+
+  const src = JSON.parse(result.split("\n")[3]!).images[0].src as string;
+  expect(src).toMatch(/^\/media\/[\w-]+\.png$/u);
+});
+
+test("laisse intacts les chemins d'un pupitre-ui hors racines et le texte hors bloc", () => {
+  const root = mkdtempSync(join(tmpdir(), "pupitre-allowed-"));
+  const outside = mkdtempSync(join(tmpdir(), "pupitre-outside-"));
+  const data = mkdtempSync(join(tmpdir(), "pupitre-media-"));
+  directories.push(root, outside, data);
+  const allowed = join(root, "a.png");
+  const forbidden = join(outside, "b.png");
+  writeFileSync(allowed, new Uint8Array([137, 80, 78, 71]));
+  writeFileSync(forbidden, new Uint8Array([137, 80, 78, 71]));
+  const markdown = `Fichier "${allowed}"\n\n\`\`\`pupitre-ui\n{"type":"gallery","images":["${forbidden}","/media/deja.png"]}\n\`\`\``;
+
+  expect(importLocalMarkdownImages(markdown, new MediaStore(data), [root])).toBe(markdown);
+});
+
 test("refuse une image locale qui dépasse la limite média", () => {
   const root = mkdtempSync(join(tmpdir(), "pupitre-assistant-image-"));
   const data = mkdtempSync(join(tmpdir(), "pupitre-media-"));
