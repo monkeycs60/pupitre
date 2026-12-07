@@ -20,6 +20,7 @@ import { ActivityBusyError, ActivityNotFoundError, AGENDA_MAX_DAYS, type Activit
 import type { ServerWebSocket } from "bun";
 import { basename, extname, isAbsolute, join } from "node:path";
 import { detectProjectLogo, LOGO_MIME_TYPES } from "./project-logo";
+import { trimmedLogo } from "./icon-trim";
 import { existsSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { AppEvent, MediaAttachment, Provider, StoredEvent } from "./events";
@@ -2545,6 +2546,8 @@ export function createServer(deps: ServerDeps) {
           if (source === "custom") throw new HttpError(404, "aucune image");
           const logo = detectProjectLogo(project.path);
           if (!logo) throw new HttpError(404, "aucun logo");
+          const cropped = extname(logo).toLowerCase() === ".png" ? await trimmedLogo(logo) : null;
+          if (cropped) return new Response(new Uint8Array(cropped), { headers: { ...headers, "content-type": "image/png" } });
           return new Response(Bun.file(logo), {
             headers: { ...headers, "content-type": LOGO_MIME_TYPES[extname(logo).toLowerCase()] ?? "application/octet-stream" },
           });
