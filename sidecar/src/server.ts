@@ -2625,6 +2625,15 @@ export function createServer(deps: ServerDeps) {
           return json(deps.conversations.listViewed(Number.isInteger(limit) && limit > 0 ? Math.min(limit, 50) : 8));
         }
 
+        const projectSentMessagesId = routeId(pathname, /^\/api\/projects\/([^/]+)\/sent-messages$/);
+        if (request.method === "GET" && projectSentMessagesId !== null) {
+          const limit = Number(url.searchParams.get("limit") ?? 50);
+          return json(deps.conversations.sentMessagesByProject(
+            projectSentMessagesId,
+            Number.isInteger(limit) && limit > 0 ? Math.min(limit, 200) : 50,
+          ));
+        }
+
         const projectCostsId = routeId(pathname, /^\/api\/projects\/([^/]+)\/costs$/);
         if (request.method === "GET" && projectCostsId !== null) {
           if (!deps.projects.get(projectCostsId)) throw new HttpError(404, "projet inconnu");

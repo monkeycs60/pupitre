@@ -1,5 +1,6 @@
 import type { ActionFormat } from './actionHeadings'
 import type {
+  AppEvent,
   Conversation,
   ConversationSpeed,
   Debrief,
@@ -1124,6 +1125,10 @@ export function listConversationReferences(
 ): Promise<ConversationReference[]> {
   const params = new URLSearchParams({ q: query, limit: String(limit) })
   return fetchJson(`/api/conversation-references?${params}`, { signal })
+}
+
+export function listProjectSentMessages(projectId: string, limit = 60): Promise<AppEvent[]> {
+  return fetchJson(`/api/projects/${routeId(projectId)}/sent-messages?limit=${limit}`)
 }
 
 export function getProjectCosts(

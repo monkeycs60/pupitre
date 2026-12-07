@@ -413,15 +413,16 @@ test('le bandeau de contexte se pose en haut de la carte, la jauge dans la barre
   expect(document.querySelector('.composer-send-group .context-gauge-chip')?.textContent).toBe('33 % · 1M')
 })
 
-test('les flèches haut et bas rappellent les messages envoyés puis rendent le brouillon', async () => {
+test('les flèches haut et bas rappellent les messages envoyés et leurs captures, puis rendent le brouillon', async () => {
   const { fireEvent, waitFor } = await import('@testing-library/react')
+  const capture = { name: 'c.png', originalName: 'capture.png', mimeType: 'image/png', size: 9 }
   function Harness() {
     const [message, setMessage] = useState('')
     return createElement(Composer, {
       ...composerProps(false),
       message,
       onMessageChange: setMessage,
-      history: ['premier message', 'message annulé'],
+      history: [{ text: 'premier message', attachments: [capture] }, { text: 'message annulé', attachments: [] }],
     })
   }
   render(createElement(Harness))
@@ -429,13 +430,55 @@ test('les flèches haut et bas rappellent les messages envoyés puis rendent le 
 
   fireEvent.keyDown(area, { key: 'ArrowUp' })
   await waitFor(() => expect(area.value).toBe('message annulé'))
+  expect(screen.queryByRole('button', { name: 'Agrandir capture.png' })).toBeNull()
   area.setSelectionRange(0, 0)
   fireEvent.keyDown(area, { key: 'ArrowUp' })
   await waitFor(() => expect(area.value).toBe('premier message'))
+  expect(screen.getByRole('button', { name: 'Agrandir capture.png' })).toBeTruthy()
   area.setSelectionRange(area.value.length, area.value.length)
   fireEvent.keyDown(area, { key: 'ArrowDown' })
   await waitFor(() => expect(area.value).toBe('message annulé'))
+  expect(screen.queryByRole('button', { name: 'Agrandir capture.png' })).toBeNull()
   area.setSelectionRange(area.value.length, area.value.length)
   fireEvent.keyDown(area, { key: 'ArrowDown' })
   await waitFor(() => expect(area.value).toBe(''))
+})
+
+test('dans une nouvelle conversation, la flèche haut rappelle les messages envoyés dans le projet', async () => {
+  const { fireEvent, waitFor } = await import('@testing-library/react')
+  const defaultFetch = globalThis.fetch
+  const urls: string[] = []
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input)
+    urls.push(url)
+    if (url.includes('/sent-messages')) {
+      return Response.json([
+        { type: 'user-message', text: 'message d’une autre conversation', images: [] },
+        { type: 'user-message', text: 'dernier message du projet', images: [] },
+      ])
+    }
+    return Response.json([])
+  }) as typeof fetch
+  try {
+    function Harness() {
+      const [message, setMessage] = useState('')
+      return createElement(Composer, { ...composerProps(false), conversationId: null, message, onMessageChange: setMessage })
+    }
+    render(createElement(Harness))
+    const area = screen.getByRole('textbox') as HTMLTextAreaElement
+
+    fireEvent.keyDown(area, { key: 'ArrowUp' })
+    await waitFor(() => expect(area.value).toBe('dernier message du projet'))
+    expect(urls.some((url) => url.includes('/api/projects/project-1/sent-messages'))).toBe(true)
+    area.setSelectionRange(0, 0)
+    fireEvent.keyDown(area, { key: 'ArrowUp' })
+    await waitFor(() => expect(area.value).toBe('message d’une autre conversation'))
+    area.setSelectionRange(area.value.length, area.value.length)
+    fireEvent.keyDown(area, { key: 'ArrowDown' })
+    fireEvent.keyDown(area, { key: 'ArrowDown' })
+    await waitFor(() => expect(area.value).toBe(''))
+    expect(urls.filter((url) => url.includes('/sent-messages'))).toHaveLength(1)
+  } finally {
+    globalThis.fetch = defaultFetch
+  }
 })

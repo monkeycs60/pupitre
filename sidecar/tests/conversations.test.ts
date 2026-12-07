@@ -668,3 +668,22 @@ test("retrouve le dernier outil du tour sans relire les événements déjà vus"
   convs.appendEvent(c.id, { type: "tool-start", toolId: "b", toolName: "Bash", input: { command: "bun test" } }, "2026-10-07T10:00:04.000Z");
   expect(convs.latestToolStartSince(c.id, second.lastId, since).tool?.toolName).toBe("Bash");
 });
+
+test("liste les messages envoyés dans le projet, du plus ancien au plus récent, sans la corbeille ni les autres projets", () => {
+  const first = convs.create({ projectId, provider: "claude", model: "opus", firstMessage: "a" });
+  const second = convs.create({ projectId, provider: "claude", model: "opus", firstMessage: "b" });
+  const trashed = convs.create({ projectId, provider: "claude", model: "opus", firstMessage: "c" });
+  const otherProject = new ProjectStore(db).create({ name: "autre", path: "/tmp/autre" }).id;
+  const elsewhere = convs.create({ projectId: otherProject, provider: "claude", model: "opus", firstMessage: "d" });
+  convs.appendEvent(first.id, { type: "user-message", text: "lance la stack", images: [] });
+  convs.appendEvent(first.id, { type: "text-final", text: "c'est lancé" });
+  convs.appendEvent(second.id, { type: "user-message", text: "regarde la capture", images: ["x.png"], attachments: [{ name: "x.png", originalName: "capture.png", mimeType: "image/png", size: 3 }] });
+  convs.appendEvent(trashed.id, { type: "user-message", text: "à la corbeille", images: [] });
+  convs.appendEvent(elsewhere.id, { type: "user-message", text: "autre projet", images: [] });
+  db.query("UPDATE conversations SET deleted_at = ? WHERE id = ?").run(new Date().toISOString(), trashed.id);
+
+  const sent = convs.sentMessagesByProject(projectId, 50);
+  expect(sent.map((event) => event.text)).toEqual(["lance la stack", "regarde la capture"]);
+  expect(sent[1]?.attachments?.[0]?.originalName).toBe("capture.png");
+  expect(convs.sentMessagesByProject(projectId, 1).map((event) => event.text)).toEqual(["regarde la capture"]);
+});

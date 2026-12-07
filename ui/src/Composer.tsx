@@ -18,6 +18,7 @@ import {
   forkConversation,
   getSettings,
   importMediaPath,
+  listProjectSentMessages,
   sendMessage,
   uploadMedia,
 } from './api'
@@ -46,7 +47,7 @@ import { parseContinueDirective } from './continueDirective'
 import { insertPaths } from './droppedPaths'
 import { askSideQuestion } from './sideQuestions'
 import { parseSlashDirective, SLASH_DIRECTIVE_KINDS } from './slashDirective'
-import { stepHistory, type HistoryBrowse } from './composerHistory'
+import { canBrowseOlder, sentMessages, stepHistory, type HistoryBrowse, type HistoryEntry } from './composerHistory'
 
 interface ComposerProps {
   /** Mode tâche d'une nouvelle conversation : le même formulaire alimente la
@@ -89,8 +90,9 @@ interface ComposerProps {
   onImageOpen?: (src: string, alt: string) => void
   contextGauge?: ReactNode
   /** Messages déjà envoyés dans la conversation, du plus ancien au plus récent :
-   *  les flèches haut et bas les rappellent dans le champ. */
-  history?: readonly string[]
+   *  les flèches haut et bas les rappellent dans le champ. Une nouvelle
+   *  conversation rappelle ceux du projet. */
+  history?: readonly HistoryEntry[]
 }
 
 interface UploadedAttachment {
@@ -307,7 +309,7 @@ export function Composer({
   const importPathsRef = useRef<(paths: string[]) => void>(() => {})
   const messageRef = useRef(message)
   messageRef.current = message
-  const historyBrowseRef = useRef<{ conversationId: string | null; browse: HistoryBrowse } | null>(null)
+  const historyBrowseRef = useRef<{ scope: string; browse: HistoryBrowse; entries: readonly HistoryEntry[] } | null>(null)
   const canSteer = conversationId !== null && isRunning && providerCanSteer(provider)
   const continuesElsewhere = parseContinueDirective(message) !== null
   const slash = isTodoMode ? null : parseSlashDirective(message)
@@ -739,15 +741,38 @@ export function Composer({
     const area = event.currentTarget
     if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return false
     if (area.selectionStart !== area.selectionEnd) return false
-    const current = historyBrowseRef.current
-    const browse = current?.conversationId === conversationId ? current.browse : null
     const older = event.key === 'ArrowUp'
-    const step = stepHistory(history, browse, older ? 'older' : 'newer', area.value, area.selectionStart)
-    if (step === null) return false
+    const scope = conversationId ?? `project:${project.id}`
+    const session = historyBrowseRef.current?.scope === scope ? historyBrowseRef.current : null
+    const current: HistoryEntry = { text: area.value, attachments: attachments.map((item) => item.attachment) }
+    if (session === null && conversationId === null) {
+      if (!older || !canBrowseOlder(null, current.text, area.selectionStart)) return false
+      event.preventDefault()
+      void listProjectSentMessages(project.id).then((events) => {
+        if (historyBrowseRef.current !== null || messageRef.current !== current.text) return
+        applyHistoryStep(area, scope, sentMessages(events), null, current, true)
+      }).catch(() => undefined)
+      return true
+    }
+    if (!applyHistoryStep(area, scope, session?.entries ?? history, session?.browse ?? null, current, older)) return false
     event.preventDefault()
-    historyBrowseRef.current = step.browse === null ? null : { conversationId, browse: step.browse }
-    onMessageChange(step.message)
-    const caret = older ? 0 : step.message.length
+    return true
+  }
+
+  function applyHistoryStep(
+    area: HTMLTextAreaElement,
+    scope: string,
+    entries: readonly HistoryEntry[],
+    browse: HistoryBrowse | null,
+    current: HistoryEntry,
+    older: boolean,
+  ): boolean {
+    const step = stepHistory(entries, browse, older ? 'older' : 'newer', current, area.selectionStart)
+    if (step === null) return false
+    historyBrowseRef.current = step.browse === null ? null : { scope, browse: step.browse, entries }
+    onMessageChange(step.entry.text)
+    setAttachments(step.entry.attachments.map((attachment) => ({ id: crypto.randomUUID(), attachment })))
+    const caret = older ? 0 : step.entry.text.length
     requestAnimationFrame(() => {
       area.setSelectionRange(caret, caret)
       area.scrollTop = older ? 0 : area.scrollHeight

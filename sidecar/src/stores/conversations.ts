@@ -400,6 +400,26 @@ export class ConversationStore {
     return rows.flatMap((row) => (row.name ? [row.name] : []));
   }
 
+  /** Messages utilisateur des conversations récentes du projet, du plus ancien au plus récent. */
+  sentMessagesByProject(projectId: string, limit: number): Array<Extract<AppEvent, { type: "user-message" }>> {
+    // Le LIKE évite d'analyser le JSON de chaque event : la sérialisation place `type` en première clé.
+    const rows = this.db.query(
+      `SELECT payload FROM events
+       WHERE conversation_id IN (
+         SELECT id FROM conversations
+         WHERE project_id = ? AND deleted_at IS NULL
+         ORDER BY updated_at DESC LIMIT 40
+       )
+         AND payload LIKE '{"type":"user-message"%'
+       ORDER BY id DESC
+       LIMIT ?`
+    ).all(projectId, limit) as Array<{ payload: string }>;
+    return rows.reverse().flatMap((row) => {
+      const event = JSON.parse(row.payload) as AppEvent;
+      return event.type === "user-message" ? [event] : [];
+    });
+  }
+
   /** Nombre de messages utilisateur : sert de compteur de tours pour le digest. */
   turnCount(id: string): number {
     const row = this.db.query(
