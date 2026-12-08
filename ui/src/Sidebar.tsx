@@ -33,6 +33,7 @@ import { TicketLinkIcons } from './TicketLinkIcons'
 import type { TicketLinks } from './ticketLinks'
 import { formatShortDuration } from './formatActiveDuration'
 import { PROVIDER_LABELS } from './modelOptions'
+import { ConversationListSkeleton } from './ConversationListSkeleton'
 
 declare global {
   interface Window {
@@ -1112,7 +1113,7 @@ export const Sidebar = memo(function Sidebar({
   const [listProjectId, setListProjectId] = useState(shownProjectId)
   const [enteringProjectId, setEnteringProjectId] = useState<string | null>(null)
   const [rowLimit, setRowLimit] = useState<number | null>(null)
-  const [listPending, setListPending] = useState(false)
+  const [listPending, setListPending] = useState(true)
   if (listProjectId !== shownProjectId) {
     setListProjectId(shownProjectId)
     setEnteringProjectId(shownProjectId)
@@ -1525,7 +1526,7 @@ export const Sidebar = memo(function Sidebar({
                 onSelect={handleConversationSelect}
               />
             ) : conversations.length === 0 ? (
-              listPending ? null : <p className="list-empty">Aucune conversation</p>
+              listPending ? <ConversationListSkeleton /> : <p className="list-empty">Aucune conversation</p>
             ) : conversationGroups.length === 0 ? (
               <p className="list-empty">Aucune conversation ne correspond</p>
             ) : (

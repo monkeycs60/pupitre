@@ -1016,6 +1016,39 @@ test('une lettre tapée dans la liste ouvre le filtre, un raccourci ou une touch
   expect(document.querySelector('.conversation-filter-input')!.classList.contains('is-open')).toBe(true)
 })
 
+test('le premier chargement d’un projet montre un squelette, puis les lignes à sa place', async () => {
+  const freshProject: Project = { ...project, id: 'projet-neuf', name: 'Projet neuf' }
+  const conversation: Conversation = { ...startedConversation, id: 'conversation-neuve', project_id: freshProject.id, title: 'Première conversation' }
+  let release: () => void = () => undefined
+  const listed = new Promise<void>((resolve) => { release = resolve })
+  globalThis.fetch = mock(async (input: RequestInfo | URL) => {
+    const path = String(input)
+    if (path === `/api/projects/${freshProject.id}/conversations?scope=active`) {
+      await listed
+      return jsonResponse([conversation])
+    }
+    throw new Error(`Requête inattendue : ${path}`)
+  }) as unknown as typeof fetch
+  render(createElement(Sidebar, {
+    selectedProject: freshProject,
+    selectedConversation: null,
+    onProjectSelect: () => undefined,
+    onConversationSelect: () => undefined,
+    onConversationCreate: () => undefined,
+    conversationListVersion: 0,
+    runningSubtasks: 0,
+    activeFleet: [],
+    workspaceView: 'conversations',
+  }))
+
+  expect(screen.getByRole('status', { name: 'Chargement des conversations' })).not.toBeNull()
+  expect(document.querySelectorAll('.conv-skeleton-row').length).toBeGreaterThan(0)
+  expect(screen.queryByText('Aucune conversation')).toBeNull()
+  release()
+  await waitFor(() => expect(screen.queryByText('Première conversation')).not.toBeNull())
+  expect(document.querySelector('.conv-skeleton')).toBeNull()
+})
+
 test('une conversation lue ailleurs perd son point dans la liste sans la recharger', async () => {
   const { announceConversationUpdate } = await import('./conversationUpdates')
   const unread: Conversation = {

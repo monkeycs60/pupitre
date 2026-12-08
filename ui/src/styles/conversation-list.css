@@ -526,6 +526,65 @@ a.port-chip:hover {
   border-radius: var(--r-full);
 }
 
+/* --- Squelette du premier chargement --------------------------------------- */
+
+.conv-skeleton {
+  animation: skeleton-in 160ms var(--ease-out) both;
+}
+
+.conv-skeleton-card {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 10px;
+  padding: 6px;
+  background: var(--sidebar-card);
+  border-radius: 16px;
+  box-shadow: var(--sidebar-card-ring);
+}
+
+.conv-skeleton-chip,
+.conv-skeleton-title,
+.conv-skeleton-time {
+  display: block;
+  background: var(--chip-bg);
+  animation: skeleton-pulse 1.4s ease-in-out 600ms infinite;
+}
+
+.conv-skeleton-chip {
+  height: 18px;
+  margin: 5px 6px 6px;
+  border-radius: 6px;
+}
+
+.conv-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 30px;
+  padding: 0 8px;
+}
+
+.conv-skeleton-title {
+  height: 9px;
+  border-radius: 5px;
+}
+
+.conv-skeleton-time {
+  flex: none;
+  width: 34px;
+  height: 7px;
+  margin-left: auto;
+  border-radius: 4px;
+}
+
+@keyframes skeleton-in {
+  from { opacity: 0; }
+}
+
+@keyframes skeleton-pulse {
+  50% { opacity: 0.45; }
+}
+
 /* --- Cartes de jour ------------------------------------------------------- */
 
 .conv-section.conv-day-card {
@@ -1431,6 +1490,10 @@ a.port-chip:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .conv-skeleton,
+  .conv-skeleton-chip,
+  .conv-skeleton-title,
+  .conv-skeleton-time,
   .conv-sidebar-name > span,
   .sidebar.is-entering .servers-block,
   .sidebar.is-entering .navigation-list > .conv-ticket-card,
