@@ -15,6 +15,8 @@ export type AppEvent =
       remote?: boolean;
       /** Consigne écrite par Pupitre pour que l'agent parle le premier ; l'interface ne l'affiche pas. */
       kickoff?: boolean;
+      /** Relance écrite par Pupitre après un redémarrage qui a coupé le tour précédent. */
+      autoResume?: boolean;
     }
   | { type: "text-delta"; text: string }
   | { type: "text-final"; text: string }

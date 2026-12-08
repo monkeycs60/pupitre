@@ -77,6 +77,7 @@ import { jevRouter } from "./jarvis-router";
 import { VoiceAgents, VoiceAgentStore } from "./voice-agents";
 import { VoiceDiffere } from "./voice-differe";
 import { LocalSpeech } from "./speech";
+import { RestartResume } from "./restart-resume";
 import { WebPushService } from "./web-push";
 import { storedWebGateway, WEB_GATEWAY_KEY, WebGateway } from "./web-gateway";
 
@@ -546,4 +547,5 @@ if (process.argv.includes("--pupitre-mcp")) {
   void runner.resumeRemoteControls().catch((error) => {
     console.error("Rattachement des conversations suivies sur le téléphone impossible", error);
   });
+  if (backgroundJobsEnabled()) new RestartResume({ conversations, runner }).schedule();
 }

@@ -218,7 +218,13 @@ export class ConversationRunner {
     prompt: string,
     imageNames: string[],
     attachments: MediaAttachment[] = [],
-    options: { preamble?: string | Promise<string | null>; preamblePhase?: string; responseFormat?: boolean; kickoff?: boolean } = {},
+    options: {
+      preamble?: string | Promise<string | null>;
+      preamblePhase?: string;
+      responseFormat?: boolean;
+      kickoff?: boolean;
+      autoResume?: boolean;
+    } = {},
   ): Promise<TurnOutcome> {
     const conv = this.convs.get(conversationId);
     if (!conv) throw new Error("conversation inconnue");
@@ -325,6 +331,7 @@ export class ConversationRunner {
         images: imageNames,
         ...(attachments.length > 0 ? { attachments } : {}),
         ...(options.kickoff ? { kickoff: true } : {}),
+        ...(options.autoResume ? { autoResume: true } : {}),
       });
       emit({ type: "turn-timing", phase: "started", startedAt });
       const worktrees = conversationWorktrees(conv)

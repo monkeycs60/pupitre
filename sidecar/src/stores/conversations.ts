@@ -48,6 +48,12 @@ export interface Conversation {
   created_at: string; updated_at: string;
 }
 
+export interface RestartInterruption {
+  conversationId: string;
+  statusId: number;
+  lastActivityAt: string;
+}
+
 export interface UnreadConversation {
   id: string;
   project_id: string;
@@ -781,6 +787,62 @@ export class ConversationStore {
         AND json_extract(payload, '$.state') = 'running'
     `).run(INTERRUPTED_BY_RESTART);
     return result.changes;
+  }
+
+  listRestartInterruptions(since: string, limit: number): RestartInterruption[] {
+    const rows = this.db.query(`
+      WITH last_status AS (
+        SELECT events.conversation_id AS conversation_id, MAX(events.id) AS id
+        FROM events
+        INNER JOIN conversations c ON c.id = events.conversation_id
+        WHERE c.deleted_at IS NULL
+          AND c.archived = 0
+          AND c.handoff_pending = 0
+          AND COALESCE(c.origin_type, '') <> 'promotion'
+          AND json_valid(events.payload)
+          AND json_extract(events.payload, '$.type') = 'status'
+        GROUP BY events.conversation_id
+      ),
+      interrupted AS (
+        SELECT last_status.conversation_id, last_status.id AS status_id,
+          (SELECT created_at FROM events latest
+            WHERE latest.conversation_id = last_status.conversation_id
+            ORDER BY latest.id DESC LIMIT 1) AS last_activity_at,
+          (SELECT payload FROM events prompt
+            WHERE prompt.conversation_id = last_status.conversation_id
+              AND prompt.id < last_status.id
+              AND json_valid(prompt.payload)
+              AND json_extract(prompt.payload, '$.type') = 'user-message'
+              AND COALESCE(json_extract(prompt.payload, '$.steering'), 0) = 0
+            ORDER BY prompt.id DESC LIMIT 1) AS prompt_payload
+        FROM last_status
+        INNER JOIN events status ON status.id = last_status.id
+        WHERE json_extract(status.payload, '$.state') = 'error'
+          AND json_extract(status.payload, '$.error') = ?
+          AND NOT EXISTS (
+            SELECT 1 FROM events later
+            WHERE later.conversation_id = last_status.conversation_id
+              AND later.id > last_status.id
+              AND json_valid(later.payload)
+              AND json_extract(later.payload, '$.type') = 'user-message'
+          )
+      )
+      SELECT conversation_id, status_id, last_activity_at
+      FROM interrupted
+      WHERE last_activity_at >= ?
+        AND COALESCE(json_extract(prompt_payload, '$.autoResume'), 0) = 0
+      ORDER BY last_activity_at DESC
+      LIMIT ?
+    `).all(INTERRUPTED_BY_RESTART, since, limit) as Array<{
+      conversation_id: string;
+      status_id: number;
+      last_activity_at: string;
+    }>;
+    return rows.map((row) => ({
+      conversationId: row.conversation_id,
+      statusId: Number(row.status_id),
+      lastActivityAt: row.last_activity_at,
+    }));
   }
 
   listEvents(conversationId: string): StoredEvent[] {
