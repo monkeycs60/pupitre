@@ -61,8 +61,8 @@ Les deux instances gardent des historiques séparés. L'outil `read_conversation
 cherche aussi dans l'instance jumelle quand le réglage `peerInstance` est
 renseigné : il essaie l'id puis le titre, et précise sur quelle instance il a
 lu. Une jumelle éteinte rend la recherche incomplète, signalée à l'agent, sans
-bloquer les résultats locaux. Les photos jointes aux derniers échanges suivent
-le texte, six au plus et 3,75 Mo chacune.
+bloquer les résultats locaux. Les six dernières photos jointes à la
+conversation suivent le texte, 3,75 Mo au plus chacune.
 
 Chaque sidecar sert en lecture seule, sous `/api/peer/`, la recherche par titre,
 le brief, la discussion complète et les photos jointes d'une conversation

@@ -1141,12 +1141,15 @@ test("les routes partagées avec l'instance jumelle restent en lecture et renden
 
   const brief = await fetch(`${current.baseUrl}/api/peer/conversations/${conversation.id}/brief?source=autre`);
   expect(brief.status).toBe(200);
-  expect((await brief.json() as { exchanges: unknown[] }).exchanges).toContainEqual({
-    role: "user",
-    text: "Voici les vélos",
-    attachments: ["velos.jpg"],
-    images: [{ name, label: "velos.jpg" }],
-  });
+  for (let index = 0; index < 12; index += 1) {
+    conversations.appendEvent(conversation.id, { type: "text-final", text: `Étape ${index}` });
+  }
+  const read = await brief.json() as { images: unknown[] };
+  expect(read.images).toEqual([{ name, label: "velos.jpg" }]);
+  const later = await fetch(`${current.baseUrl}/api/peer/conversations/${conversation.id}/brief`);
+  const { exchanges, images } = await later.json() as { exchanges: Array<{ text: string }>; images: unknown[] };
+  expect(exchanges.map((exchange) => exchange.text)).not.toContain("Voici les vélos");
+  expect(images).toEqual([{ name, label: "velos.jpg" }]);
 
   const image = await fetch(`${current.baseUrl}/api/peer/conversations/${conversation.id}/media/${name}`);
   expect(image.status).toBe(200);

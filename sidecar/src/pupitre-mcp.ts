@@ -42,7 +42,8 @@ interface ConversationBrief {
   title: string;
   summary: string;
   debrief: string | null;
-  exchanges: Array<{ role: string; text: string; attachments?: string[]; images?: Array<{ name: string; label: string }> }>;
+  exchanges: Array<{ role: string; text: string; attachments?: string[] }>;
+  images?: Array<{ name: string; label: string }>;
 }
 
 type ToolContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
@@ -285,7 +286,7 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
     description: "Lit n’importe quelle conversation Pupitre, tous projets confondus, désignée par son id ou par son titre (celui de la barre latérale). "
       + "Cherche aussi sur l’instance jumelle quand elle est configurée (le Pupitre du VPS, utilisé depuis le téléphone, ou celui du PC). "
       + "Par défaut : titre, résumé, dernier débrief et derniers échanges. `full: true` rend la discussion complète. "
-      + "Les photos jointes aux derniers échanges suivent le texte, six au plus. "
+      + "Les six dernières photos jointes à la conversation suivent le texte. "
       + "Utilise-le quand l’utilisateur cite une conversation (« @[Titre] », un id ou un nom).",
     inputSchema: {
       conversation: z.string().min(1).describe("Id ou titre de la conversation."),
@@ -318,7 +319,7 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
           const { contentMd } = await response.json() as { contentMd: string };
           body = truncatedDiscussion(contentMd, source.origin);
         }
-        const images = brief.exchanges.flatMap((exchange) => exchange.images ?? []);
+        const images = brief.images ?? [];
         const content: ToolContent[] = [];
         const joined: string[] = [];
         const missing: string[] = [];

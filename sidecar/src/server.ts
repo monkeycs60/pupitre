@@ -3672,22 +3672,12 @@ export function createServer(deps: ServerDeps) {
               throw new HttpError(403, "conversation sœur inaccessible");
             }
           }
-          const exchanges = deps.conversations.listEvents(conversation.id)
-            .flatMap<Array<{
-              role: "user" | "assistant";
-              text: string;
-              attachments?: string[];
-              images?: Array<{ name: string; label: string }>;
-            }>>((event) => {
+          const events = deps.conversations.listEvents(conversation.id);
+          const exchanges = events
+            .flatMap<Array<{ role: "user" | "assistant"; text: string; attachments?: string[] }>>((event) => {
               if (event.type === "user-message") {
                 const attachments = attachmentNames(event);
-                const images = attachedImages(event);
-                return [{
-                  role: "user" as const,
-                  text: event.text.slice(0, 2_000),
-                  ...(attachments.length > 0 ? { attachments } : {}),
-                  ...(images.length > 0 ? { images } : {}),
-                }];
+                return [{ role: "user" as const, text: event.text.slice(0, 2_000), ...(attachments.length > 0 ? { attachments } : {}) }];
               }
               if (event.type === "text-final") {
                 return [{ role: "assistant" as const, text: event.text.slice(0, 2_000) }];
@@ -3703,6 +3693,7 @@ export function createServer(deps: ServerDeps) {
             updated_at: conversation.updated_at,
             debrief: deps.debriefs.latest(conversation.id)?.content_md ?? null,
             exchanges,
+            images: events.flatMap((event) => event.type === "user-message" ? attachedImages(event) : []),
           });
         }
         const conversationMedia = pathname.match(/^\/api\/conversations\/([^/]+)\/media\/([^/]+)$/);

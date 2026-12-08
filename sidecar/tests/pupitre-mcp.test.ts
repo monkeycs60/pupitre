@@ -198,7 +198,7 @@ async function readConversationThrough(fetchHandler: (url: URL) => Response, arg
   };
 }
 
-test("read_conversation joint les photos des derniers échanges, même lues sur la jumelle", async () => {
+test("read_conversation joint les dernières photos de la conversation, même lues sur la jumelle", async () => {
   const requested: string[] = [];
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
   const result = await readConversationThrough((url) => {
@@ -210,12 +210,8 @@ test("read_conversation joint les photos des derniers échanges, même lues sur 
         title: "Poubelle jaune",
         summary: "",
         debrief: null,
-        exchanges: [{
-          role: "user",
-          text: "Voici le bac",
-          attachments: ["bac.png", "rue.png"],
-          images: [{ name: "a.png", label: "bac.png" }, { name: "b.png", label: "rue.png" }],
-        }],
+        exchanges: [{ role: "assistant", text: "Le bac est plein." }],
+        images: [{ name: "a.png", label: "bac.png" }, { name: "b.png", label: "rue.png" }],
       });
     }
     if (url.pathname === "/api/remote/conversations/conv-vps/media/a.png") {
