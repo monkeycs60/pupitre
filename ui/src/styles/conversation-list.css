@@ -662,41 +662,70 @@ a.port-chip:hover {
   margin-bottom: 18px;
 }
 
-@property --live-sweep {
-  syntax: '<percentage>';
-  inherits: true;
-  initial-value: 80%;
-}
-
+/* Reflet des cartes « En cours » : teinte du fond et liseré suivent la même
+   bande, qui balaie en aller-retour. Chaque carte reçoit au montage
+   --live-sweep-delay, sa phase calée sur l'horloge du document, donc toutes
+   les cartes balaient ensemble. Seul transform s'anime : sur une autre
+   propriété, WebKitGTK repeint toute la vue à chaque image. La bande fait
+   250 % de sa boîte, sa translation va de -48 % à -12 % : le centre du
+   reflet passe de 5 % à 95 % de la carte. */
 @keyframes live-sweep {
-  from { --live-sweep: 80%; }
-  to { --live-sweep: 20%; }
-}
-
-/* Le reflet des cartes « En cours » n'a qu'une horloge, ici : chaque carte
-   lit --live-sweep par héritage. Une animation posée sur une carte la
-   déphaserait des autres. */
-.conv-section.is-live {
-  animation: live-sweep 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+  from { transform: translateX(-48%); }
+  to { transform: translateX(-12%); }
 }
 
 .conv-live-comet {
+  position: relative;
+  isolation: isolate;
   border-radius: var(--r-xl);
 }
 
-.comet.conv-live-comet::before {
-  background: linear-gradient(90deg, transparent 32%, var(--live) 50%, transparent 68%)
-    var(--live-sweep) 0 / 250% 100% no-repeat;
-  animation: none;
+.conv-live-ring,
+.conv-live-tint {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
 }
 
-.conv-row-state-live .shimmer-text.conv-row-activity-label {
+.conv-live-ring {
+  z-index: 2;
+  inset: -1px;
+  padding: 1.5px;
+  border-radius: inherit;
+  -webkit-mask: linear-gradient(black 0 0) content-box, linear-gradient(black 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(black 0 0) content-box exclude, linear-gradient(black 0 0);
+}
+
+.conv-live-tint {
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.conv-live-ring > i,
+.conv-live-tint > i {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 250%;
+  height: 100%;
+  animation: live-sweep 2.4s cubic-bezier(0.45, 0, 0.55, 1) var(--live-sweep-delay, 0ms) infinite alternate;
+}
+
+.conv-live-ring > i {
+  background: linear-gradient(90deg, transparent 32%, var(--live) 50%, transparent 68%);
+}
+
+.conv-live-tint > i {
+  background: linear-gradient(90deg, transparent 30%, color-mix(in srgb, var(--live) 13%, transparent) 50%, transparent 70%);
+}
+
+.conv-row-activity-label {
   display: block;
   overflow: hidden;
+  color: var(--text-muted);
   text-overflow: ellipsis;
-  background-image: linear-gradient(90deg, var(--text-muted) 34%, var(--live) 50%, var(--text-muted) 66%);
-  background-position: var(--live-sweep) 0;
-  animation: none;
 }
 
 .conv-card {
@@ -715,10 +744,7 @@ a.port-chip:hover {
 }
 
 .conv-row-state-live .conv-card {
-  background:
-    linear-gradient(90deg, transparent 30%, color-mix(in srgb, var(--live) 13%, transparent) 50%, transparent 70%)
-      var(--live-sweep) 0 / 250% 100% no-repeat,
-    var(--sidebar-card);
+  isolation: isolate;
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--accent-border) 45%, var(--sidebar-card)),
     0 8px 24px -12px color-mix(in srgb, var(--accent) 40%, transparent);
@@ -1508,9 +1534,9 @@ a.port-chip:hover {
     animation: none;
   }
 
-  .conv-section.is-live {
-    --live-sweep: -100%;
-    animation: none;
+  .conv-live-ring > i,
+  .conv-live-tint > i {
+    display: none;
   }
 
   .conv-row::before,

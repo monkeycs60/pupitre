@@ -451,6 +451,24 @@ interface ConversationRowProps {
   actions: RowActions
 }
 
+const LIVE_SWEEP_PERIOD_MS = 4_800
+
+/** Cale la phase du reflet sur l'horloge du document : toutes les cartes en
+ *  cours balaient ensemble, quel que soit leur moment d'apparition. */
+function liveSweepPhase(): CSSProperties {
+  return { '--live-sweep-delay': `${-Math.round(performance.now() % LIVE_SWEEP_PERIOD_MS)}ms` } as CSSProperties
+}
+
+function LiveCard({ children }: { children: ReactNode }) {
+  const [phase] = useState(liveSweepPhase)
+  return (
+    <div className="conv-live-comet" style={phase}>
+      {children}
+      <span className="conv-live-ring" aria-hidden="true"><i /></span>
+    </div>
+  )
+}
+
 const STRUCTURAL_ROW_PROPS = new Set<keyof ConversationRowProps>(['nudge', 'relation', 'branch', 'ports'])
 
 function sameRowProps(previous: ConversationRowProps, next: ConversationRowProps): boolean {
@@ -477,24 +495,25 @@ const ConversationRow = memo(function ConversationRow({
   if (kind === 'live') {
     className = `conv-card-row conv-row-state-live${isSelected ? ' is-selected' : ''}`
     body = (
-      <div className="comet no-glow conv-live-comet">
+      <LiveCard>
         <button
           type="button"
           className="navigation-main conv-card"
           aria-current={isSelected || undefined}
           onClick={() => actions.select(conversation)}
         >
+          <span className="conv-live-tint" aria-hidden="true"><i /></span>
           <span className="conv-row-line1">
             <span className="conv-row-title">{conversation.title}</span>
             {providerBadge(conversation)}
             <span className="conv-row-time">{time}</span>
           </span>
           <span className="conv-card-step">
-            <span className="shimmer-text is-soft conv-row-activity-label">{activity}</span>
+            <span className="conv-row-activity-label">{activity}</span>
           </span>
           {portChips.length > 0 ? <span className="conv-row-line2">{portChips}</span> : null}
         </button>
-      </div>
+      </LiveCard>
     )
   } else if (kind === 'asking') {
     className = `conv-card-row is-waiting conv-row-state-${state}${isSelected ? ' is-selected' : ''}`

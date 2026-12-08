@@ -596,18 +596,15 @@ pre {
 }
 
 /* Comète qui fait le tour d'une bordure : le signe d'un agent au travail.
-   `.comet` occupe ::before (le contour) et ::after (le halo flou) de son
-   élément : un composant qui la porte ne peut pas utiliser ces deux
-   pseudo-éléments. `.is-ink` pour un fond encre, `.no-glow` sans halo.
-   L'angle est une propriété enregistrée pour que le dégradé conique s'anime. */
-@property --comet-angle {
-  syntax: '<angle>';
-  inherits: false;
-  initial-value: 0deg;
-}
-
+   <CometLayers> pose dans l'élément `.comet` un contour (.comet-ring) et, au
+   besoin, un halo flou (.comet-glow). `.is-ink` pour un fond encre.
+   Le dégradé conique reste fixe dans un carré qui tourne : WebKitGTK
+   repeint toute la vue à chaque image quand une animation touche autre chose
+   que transform ou opacity (plus d'un cœur occupé dès qu'un agent tourne).
+   Le carré (150 % de la largeur) ne couvre que les éléments plus larges que
+   hauts. */
 @keyframes comet-orbit {
-  to { --comet-angle: 360deg; }
+  to { transform: rotate(360deg); }
 }
 
 .comet {
@@ -615,26 +612,16 @@ pre {
   isolation: isolate;
 }
 
-.comet::before,
-.comet::after {
-  --comet-angle: 0deg;
+.comet-ring,
+.comet-glow {
   position: absolute;
   inset: -1px;
+  overflow: hidden;
   border-radius: inherit;
-  background: conic-gradient(
-    from var(--comet-angle),
-    transparent 0deg 170deg,
-    color-mix(in srgb, var(--live-bright) 60%, transparent) 250deg,
-    var(--live) 310deg,
-    var(--accent) 340deg,
-    transparent 360deg
-  );
   pointer-events: none;
-  animation: comet-orbit 3.2s linear infinite;
-  content: '';
 }
 
-.comet::before {
+.comet-ring {
   z-index: 2;
   padding: 1.5px;
   -webkit-mask: linear-gradient(black 0 0) content-box, linear-gradient(black 0 0);
@@ -642,16 +629,33 @@ pre {
   mask: linear-gradient(black 0 0) content-box exclude, linear-gradient(black 0 0);
 }
 
-.comet::after {
+.comet-glow {
   z-index: -1;
   opacity: 0.45;
   filter: blur(14px);
 }
 
-.comet.is-ink::before,
-.comet.is-ink::after {
+.comet-ring > i,
+.comet-glow > i {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 150%;
+  aspect-ratio: 1;
+  translate: -50% -50%;
   background: conic-gradient(
-    from var(--comet-angle),
+    transparent 0deg 170deg,
+    color-mix(in srgb, var(--live-bright) 60%, transparent) 250deg,
+    var(--live) 310deg,
+    var(--accent) 340deg,
+    transparent 360deg
+  );
+  animation: comet-orbit 3.2s linear infinite;
+}
+
+.comet.is-ink > .comet-ring > i,
+.comet.is-ink > .comet-glow > i {
+  background: conic-gradient(
     transparent 0deg 170deg,
     color-mix(in srgb, var(--live-bright) 55%, transparent) 250deg,
     var(--live-bright) 305deg,
@@ -660,16 +664,29 @@ pre {
   );
 }
 
-.comet.no-glow::after { display: none; }
-
-/* Point « en cours » qui émet une onde. */
+/* Point « en cours » qui émet une onde : un disque derrière lui grandit et
+   s'efface. */
 .live-dot {
+  position: relative;
   flex: none;
   width: 8px;
   height: 8px;
   background: var(--live);
   border-radius: 50%;
-  animation: live-pulse 1.6s ease-out infinite;
+}
+
+.live-dot::after {
+  position: absolute;
+  inset: -7px;
+  content: '';
+  background: color-mix(in srgb, var(--live) 70%, transparent);
+  border-radius: 50%;
+  animation: live-dot-wave 1.6s ease-out infinite;
+}
+
+@keyframes live-dot-wave {
+  from { opacity: 1; transform: scale(0.36); }
+  to { opacity: 0; transform: scale(1); }
 }
 
 @keyframes live-pulse {
@@ -763,9 +780,9 @@ pre {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .comet::before,
-  .comet::after,
-  .live-dot,
+  .comet-ring > i,
+  .comet-glow > i,
+  .live-dot::after,
   .shimmer-text { animation: none; }
 }
 

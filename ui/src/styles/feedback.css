@@ -176,6 +176,29 @@
 .island-drop > * { flex: none; transition: opacity 140ms var(--ease); }
 .island-drop strong { font-weight: 600; }
 
+.island-drop .island-drop-text {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.island-drop-text > * { flex: none; }
+
+/* is-out sort du flux : la largeur de l'étiquette suit le texte entrant, et
+   IslandDrop l'anime depuis l'ancienne. */
+.island-drop .island-drop-text.is-out {
+  position: absolute;
+  top: 0;
+  right: 10px;
+  bottom: 0;
+  left: 24px;
+  animation: island-drop-text-out 300ms var(--ease) both;
+}
+
+.island-drop-text.is-in { animation: island-drop-text-in 380ms var(--ease-out) both; }
+
 .island-drop .island-drop-detail {
   flex: 0 1 auto;
   min-width: 0;
@@ -212,6 +235,15 @@
 @keyframes island-drop-in {
   from { opacity: 0; transform: translate(-4px, -50%) scale(0.7); }
   to { opacity: 1; transform: translate(0, -50%); }
+}
+
+@keyframes island-drop-text-in {
+  from { opacity: 0; transform: translateY(70%); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes island-drop-text-out {
+  to { opacity: 0; transform: translateY(-70%); }
 }
 
 @keyframes island-drop-draw {
@@ -661,8 +693,10 @@ button.activity-card-title:hover { color: var(--accent-hover); }
   .fleet-island-ping,
   .island-drop,
   .island-drop-mark path,
+  .island-drop-text.is-in,
   .activity-board-cascade,
   .activity-board.is-closing .activity-board-cascade { animation: none; }
+  .island-drop .island-drop-text.is-out { display: none; }
 }
 
 /* --- Toasts ---------------------------------------------------------------- */

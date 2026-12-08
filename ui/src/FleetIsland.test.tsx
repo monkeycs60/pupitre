@@ -168,6 +168,7 @@ test("la pilule d'un agent au travail suit la maquette : point vivant, projet, t
   expect(pill().querySelector('.fleet-island-title')?.textContent).toBe('Conversation 1')
   expect(pill().querySelector('.fleet-island-badge')?.textContent).toBe('1 à lire')
   expect(pill().parentElement?.className).toBe('fleet-island-shell comet is-ink')
+  expect(pill().parentElement?.querySelectorAll(':scope > .comet-ring > i, :scope > .comet-glow > i')).toHaveLength(2)
 })
 
 test("sans agent au travail, la pilule montre la dernière réponse à lire, sans comète", () => {
@@ -180,6 +181,7 @@ test("sans agent au travail, la pilule montre la dernière réponse à lire, san
   expect(pill().querySelector('.fleet-island-title')?.textContent).toBe('Récente')
   expect(pill().querySelector('.fleet-island-badge')?.textContent).toBe('2 à lire')
   expect(pill().parentElement?.className).toBe('fleet-island-shell')
+  expect(pill().parentElement?.querySelector('.comet-ring')).toBeNull()
 })
 
 test("l'île dépliée reprend la pilule en tête et la referme, avec onglets, raccourcis et cartes", () => {
@@ -194,7 +196,9 @@ test("l'île dépliée reprend la pilule en tête et la referme, avec onglets, r
   expect(within(board).getByRole('tab', { name: 'Activité 2' }).getAttribute('aria-selected')).toBe('true')
   expect(board.querySelector('.activity-board-shortcut')?.textContent).toBe('Ctrl Maj L')
   expect([...board.querySelectorAll('.activity-board-label')].map((label) => label.textContent)).toEqual(['En cours', 'Terminé, à lire'])
-  expect(board.querySelector('.activity-card-shell')?.className).toContain('comet is-ink no-glow')
+  expect(board.querySelector('.activity-card-shell')?.className).toContain('comet is-ink')
+  expect(board.querySelector('.activity-card-shell > .comet-ring > i')).not.toBeNull()
+  expect(board.querySelector('.activity-card-shell > .comet-glow')).toBeNull()
   expect(board.querySelector('.activity-board-foot')?.textContent).toBe('Ctrl Tab conversation précédenteCtrl maintenu pour parcourir')
   const steps = [...board.querySelectorAll<HTMLElement>('.activity-board-cascade')].map((element) => element.style.getPropertyValue('--cascade-step'))
   expect(steps).toEqual(['0', '1', '2', '3', '4', '5'])
@@ -282,4 +286,22 @@ test("le badge « à lire » attend la fin de l'annonce pour compter la conversa
   act(() => finishAnnouncement(getIslandAnnouncement()!.id))
   await waitFor(() => expect(pill().textContent).toContain('2 à lire'))
   expect(document.querySelector('.fleet-island-badge')?.className).toContain('is-bumped')
+})
+
+test("quand une deuxième fin rejoint l'annonce, l'ancien libellé sort par le haut et le nouveau entre", async () => {
+  render(createElement(Harness, { items: [running], recent: [] }))
+  act(() => announceRun(finished(5)))
+  const drop = await screen.findByRole('button', { name: 'affilae-mono · Veille 5' })
+  expect(drop.querySelector('.island-drop-text.is-out')).toBeNull()
+
+  act(() => announceRun(finished(6)))
+  const outgoing = drop.querySelector('.island-drop-text.is-out')
+  const incoming = drop.querySelector('.island-drop-text.is-in')
+  expect(outgoing?.textContent).toBe('affilae-monoVeille 5')
+  expect(outgoing?.getAttribute('aria-hidden')).toBe('true')
+  expect(incoming?.textContent).toBe('2 tours terminés')
+  expect(drop.getAttribute('aria-label')).toBe('2 tours terminés')
+
+  fireEvent.animationEnd(outgoing!)
+  expect(drop.querySelector('.island-drop-text.is-out')).toBeNull()
 })

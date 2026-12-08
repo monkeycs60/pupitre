@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { CometLayers } from './CometLayers'
 import type { FleetItem, UnreadConversation, ViewedConversation } from './types'
 import { ProviderMark } from './ProviderMark'
 import { useNow } from './useNow'
@@ -282,6 +283,7 @@ export function FleetIsland({ items, unread, recent, recentError = false, open, 
   return (
     <div className="fleet-island-wrap" ref={rootRef} onKeyDown={open && !switching ? (event) => moveRowFocus(rootRef.current, event) : undefined}>
       <span className={`fleet-island-shell${boardShown ? ' is-covered' : lead ? ' comet is-ink' : ''}`}>
+        {!boardShown && lead ? <CometLayers glow /> : null}
         <button
           ref={pillRef}
           type="button"
@@ -356,7 +358,8 @@ export function FleetIsland({ items, unread, recent, recentError = false, open, 
                   {items.length === 0 ? <p className="activity-board-empty activity-board-cascade" style={cascade()}>Aucun agent ne travaille.</p> : items.map((item) => {
                     const tool = toolLine(item)
                     return (
-                      <div key={item.id} className="activity-card-shell comet is-ink no-glow activity-board-cascade" style={cascade()}>
+                      <div key={item.id} className="activity-card-shell comet is-ink activity-board-cascade" style={cascade()}>
+                        <CometLayers />
                         <button type="button" className="activity-card is-running activity-board-target" onClick={() => { onOpenChange(false); onOpenRunning(item) }}>
                           <span className="activity-card-meta">
                             <span className="activity-card-project">{item.projectName}</span>

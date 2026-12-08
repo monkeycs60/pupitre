@@ -257,7 +257,7 @@ test('affiche le loading state sans infobulle de détail sur la conversation', a
   renderSidebar([activeItem])
 
   expect(await screen.findByText('écrit la réponse')).toBeTruthy()
-  expect(document.querySelector('.conv-card-step .shimmer-text')?.textContent).toBe('écrit la réponse')
+  expect(document.querySelector('.conv-card-step .conv-row-activity-label')?.textContent).toBe('écrit la réponse')
   expect(screen.queryByText('appelle un outil')).toBeNull()
   expect(screen.queryByRole('tooltip')).toBeNull()
   expect(screen.queryByText('Aperçu de la conversation')).toBeNull()
@@ -306,7 +306,8 @@ test('une conversation en cours passe dans « En cours » avec son action du mom
   expect(document.querySelector('.conv-group-key')?.textContent).toBe('En cours')
   expect(document.querySelector('.conv-section.is-live .live-dot')).not.toBeNull()
   expect(document.querySelectorAll(`[data-conversation-id="${conversation.id}"]`)).toHaveLength(1)
-  expect(document.querySelector('.conv-row-state-live .comet.no-glow .conv-card-step')?.textContent).toBe('écrit la réponse')
+  expect(document.querySelector('.conv-row-state-live .conv-live-comet .conv-card-step')?.textContent).toBe('écrit la réponse')
+  expect(document.querySelectorAll('.conv-live-comet .conv-live-ring > i, .conv-live-comet .conv-live-tint > i')).toHaveLength(2)
 })
 
 test('place « Sans ticket » en tête, puis les groupes ticket selon leur dernière activité', async () => {

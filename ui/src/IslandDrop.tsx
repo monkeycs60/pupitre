@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type RefObject } from 'react'
-import { finishAnnouncement, leaveAnnouncement, summarizeAnnouncement, type AnnouncementTone, type IslandAnnouncement } from './islandAnnouncement'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
+import { finishAnnouncement, leaveAnnouncement, summarizeAnnouncement, type AnnouncementSummary, type AnnouncementTone, type IslandAnnouncement } from './islandAnnouncement'
 
 const HOLD_MS: Record<AnnouncementTone, number> = { ok: 2200, info: 2200, danger: 5000 }
 const DROP_LEFT = 6
@@ -11,6 +11,17 @@ function subscribeVisibility(listener: () => void) {
 }
 
 const pageVisible = () => document.visibilityState !== 'hidden'
+const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+
+function SummaryText({ summary, phase, onAnimationEnd }: { summary: AnnouncementSummary; phase?: 'in' | 'out'; onAnimationEnd?: () => void }) {
+  return (
+    <span className={`island-drop-text${phase ? ` is-${phase}` : ''}`} aria-hidden={phase === 'out' ? 'true' : undefined} onAnimationEnd={onAnimationEnd}>
+      <strong>{summary.lead}</strong>
+      {summary.detail ? <span className="island-drop-detail">{summary.detail}</span> : null}
+      {summary.word ? <span className="island-drop-word">{summary.word}</span> : null}
+    </span>
+  )
+}
 
 function ToneMark({ tone }: { tone: AnnouncementTone }) {
   const path = tone === 'danger' ? 'M3.4 3.4l5.2 5.2M8.6 3.4 3.4 8.6'
@@ -46,30 +57,47 @@ export function IslandDrop({ announcement, pillRef, hidden, onOpen }: {
   const summary = summarizeAnnouncement(announcement.runs)
   const hold = HOLD_MS[summary.tone]
   const { id, leaving } = announcement
-  const count = announcement.runs.length
+  const summaryKey = [summary.tone, summary.lead, summary.detail, summary.word].join('|')
+  const [label, setLabel] = useState({ key: summaryKey, summary, outgoing: null as AnnouncementSummary | null, swaps: 0 })
+  if (label.key !== summaryKey) setLabel({ key: summaryKey, summary, outgoing: label.summary, swaps: label.swaps + 1 })
+  const lastWidth = useRef(0)
+  const widthAnimation = useRef<Animation | null>(null)
 
   useLayoutEffect(() => {
     const pill = pillRef.current
     const drop = ref.current
     if (!pill || !drop) return
+    const running = widthAnimation.current?.playState === 'running' ? widthAnimation.current : null
+    const from = running ? drop.offsetWidth : lastWidth.current
+    running?.cancel()
+    const to = drop.offsetWidth
+    lastWidth.current = to
     const badge = pill.querySelector<HTMLElement>('.fleet-island-badge')
-    pill.style.minWidth = `${DROP_LEFT + drop.offsetWidth + (badge ? badge.offsetWidth + 20 : 10)}px`
-    return () => { pill.style.minWidth = '' }
-  }, [pillRef, id, count])
+    pill.style.minWidth = `${DROP_LEFT + to + (badge ? badge.offsetWidth + 20 : 10)}px`
+    if (from > 0 && from !== to && typeof drop.animate === 'function' && !reducedMotion()) {
+      widthAnimation.current = drop.animate([{ width: `${from}px` }, { width: `${to}px` }], { duration: 380, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' })
+    }
+  }, [pillRef, summaryKey])
+
+  useLayoutEffect(() => {
+    const pill = pillRef.current
+    return () => { if (pill) pill.style.minWidth = '' }
+  }, [pillRef])
 
   useEffect(() => {
     if (leaving || !visible) return
     const timer = window.setTimeout(() => leaveAnnouncement(id), hold)
     return () => window.clearTimeout(timer)
-  }, [id, count, leaving, visible, hold])
+  }, [id, summaryKey, leaving, visible, hold])
 
   useLayoutEffect(() => {
     if (!leaving) return
     const drop = ref.current
     const finish = () => finishAnnouncement(id)
     if (!drop || typeof drop.animate !== 'function') return finish()
+    widthAnimation.current?.cancel()
     let animation: Animation
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    if (reducedMotion()) {
       animation = drop.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: 'forwards' })
     } else {
       const pill = pillRef.current
@@ -102,10 +130,16 @@ export function IslandDrop({ announcement, pillRef, hidden, onOpen }: {
         finishAnnouncement(id)
       }}
     >
-      <ToneMark tone={summary.tone} />
-      <strong>{summary.lead}</strong>
-      {summary.detail ? <span className="island-drop-detail">{summary.detail}</span> : null}
-      {summary.word ? <span className="island-drop-word">{summary.word}</span> : null}
+      <ToneMark key={summary.tone} tone={summary.tone} />
+      {label.outgoing ? (
+        <SummaryText
+          key={`out-${label.swaps}`}
+          summary={label.outgoing}
+          phase="out"
+          onAnimationEnd={() => setLabel((current) => current.swaps === label.swaps ? { ...current, outgoing: null } : current)}
+        />
+      ) : null}
+      <SummaryText key={`in-${label.swaps}`} summary={summary} phase={label.swaps > 0 ? 'in' : undefined} />
     </button>
   )
 }
