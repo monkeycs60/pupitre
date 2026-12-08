@@ -129,7 +129,7 @@ export function withFleetOutcome(
     : item)
 }
 
-export function useFleet(projectId?: string, onSettled?: (item: FleetHistoryItem) => void): FleetState {
+export function useFleet(onSettled?: (item: FleetHistoryItem) => void): FleetState {
   const [items, setItems] = useState<FleetItem[]>([])
   const [history, setHistory] = useState<FleetHistoryItem[]>(loadFleetHistory)
   const [connected, setConnected] = useState(false)
@@ -246,7 +246,7 @@ export function useFleet(projectId?: string, onSettled?: (item: FleetHistoryItem
       clearTimeout(retryTimer)
       socket?.close()
     }
-  }, [projectId])
+  }, [])
 
   return { items, history, connected }
 }

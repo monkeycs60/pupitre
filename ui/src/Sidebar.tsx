@@ -1,6 +1,6 @@
 import { ProjectLaunch, ProjectLiveLaunches } from './ProjectLaunch'
 import { track } from './analytics'
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from 'react'
+import { memo, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from 'react'
 import {
   listProjectConversations,
   markConversationRead,
@@ -1163,12 +1163,14 @@ export const Sidebar = memo(function Sidebar({
   }, [selectedConversation?.id, conversationGroups, collapsedGroups, workspaceView, rowLimit])
   // Un projet de cent conversations bloque l'affichage le temps de monter
   // toutes ses lignes : la première image n'en porte que le haut de la liste,
-  // la suite arrive à l'image d'après.
+  // la suite se monte en transition, que React découpe pour laisser passer
+  // les images et les clics (150 lignes d'un bloc figent l'écran 250 ms
+  // sous WebKitGTK).
   useEffect(() => {
     if (rowLimit === null) return
     let timer: number | undefined
     const frame = requestAnimationFrame(() => {
-      timer = window.setTimeout(() => setRowLimit(null), 0)
+      timer = window.setTimeout(() => startTransition(() => setRowLimit(null)), 0)
     })
     return () => {
       cancelAnimationFrame(frame)

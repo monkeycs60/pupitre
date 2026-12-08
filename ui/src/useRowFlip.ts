@@ -59,24 +59,60 @@ function fadeOutGhost(root: HTMLElement, placement: Placement) {
   fade.finished.then(remove, remove)
 }
 
+function groupsOf(root: HTMLElement): Map<string, string | null> {
+  const groups = new Map<string, string | null>()
+  for (const element of root.querySelectorAll<HTMLElement>('[data-conversation-id], [data-flip-key]')) {
+    const id = element.dataset.conversationId
+    groups.set(id ?? element.dataset.flipKey!, id ? element.closest<HTMLElement>('[data-group-key]')?.dataset.groupKey ?? null : null)
+  }
+  return groups
+}
+
+function movedBetweenGroups(previous: Map<string, string | null>, current: Map<string, string | null>): Set<string> {
+  const moved = new Set<string>()
+  for (const [key, group] of current) {
+    const before = previous.get(key)
+    if (before != null && group !== null && before !== group) moved.add(key)
+  }
+  return moved
+}
+
+const REMEASURE_DELAY_MS = 250
+
+/**
+ * Lire la position des lignes force une mise en page complète de la liste
+ * (90 ms par changement de projet). Elle ne se lit donc au rendu que si une
+ * conversation change de groupe ; sinon elle se relit un peu plus tard, quand
+ * la page est déjà mise en page, pour servir de point de départ au prochain
+ * glissement.
+ */
 export function useRowFlip(rootRef: RefObject<HTMLElement | null>) {
   const previousRef = useRef<Map<string, Placement>>(new Map())
+  const groupsRef = useRef<Map<string, string | null>>(new Map())
+  const remeasureRef = useRef<number | null>(null)
+  const measuredRef = useRef(false)
 
   useLayoutEffect(() => {
     const root = rootRef.current
     if (!root) return
+    if (remeasureRef.current !== null) window.clearTimeout(remeasureRef.current)
+    remeasureRef.current = null
+    const groups = groupsOf(root)
+    const moved = movedBetweenGroups(groupsRef.current, groups)
+    groupsRef.current = groups
+    const animated = typeof root.animate === 'function' && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    if (measuredRef.current && (!animated || moved.size === 0 || moved.size > MAX_GROUP_CHANGES)) {
+      remeasureRef.current = window.setTimeout(() => {
+        remeasureRef.current = null
+        if (rootRef.current) previousRef.current = placementsOf(rootRef.current)
+      }, REMEASURE_DELAY_MS)
+      return
+    }
     const current = placementsOf(root)
     const previous = previousRef.current
     previousRef.current = current
-    if (typeof root.animate !== 'function' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
-
-    const moved = new Set([...current]
-      .filter(([key, placement]) => {
-        const before = previous.get(key)
-        return before?.group != null && placement.group !== null && before.group !== placement.group
-      })
-      .map(([key]) => key))
-    if (moved.size === 0 || moved.size > MAX_GROUP_CHANGES) return
+    measuredRef.current = true
+    if (!animated || moved.size === 0 || moved.size > MAX_GROUP_CHANGES) return
     const tokens = getComputedStyle(root)
     const raised = tokens.getPropertyValue('--bg-raised').trim() || 'transparent'
     const shadow = tokens.getPropertyValue('--shadow-popover').trim() || 'none'
@@ -110,4 +146,8 @@ export function useRowFlip(rootRef: RefObject<HTMLElement | null>) {
       lift.finished.then(release, release)
     }
   })
+
+  useLayoutEffect(() => () => {
+    if (remeasureRef.current !== null) window.clearTimeout(remeasureRef.current)
+  }, [])
 }

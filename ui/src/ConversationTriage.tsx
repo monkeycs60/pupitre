@@ -24,7 +24,7 @@ export function ConversationTriageBar({ projectId, version, onChanged }: {
       .then((next) => { if (!ignore) setState(next) })
       .catch(() => {})
     return () => { ignore = true }
-  }, [projectId, version, refresh])
+  }, [version, refresh])
 
   useEffect(() => {
     if (!state?.running) return

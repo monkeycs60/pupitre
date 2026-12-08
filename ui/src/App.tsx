@@ -226,7 +226,7 @@ function App() {
   )
   const quotas = useQuotas()
   const time = useTimeTracking(selectedProject?.id ?? null, selectedConversation?.id ?? null)
-  const fleet = useFleet(selectedProject?.id, handleFleetSettled)
+  const fleet = useFleet(handleFleetSettled)
   const liveConversationsByProject = useMemo(() => {
     const conversations = new Map<string, Set<string>>()
     for (const item of fleet.items) {
