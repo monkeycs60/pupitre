@@ -35,6 +35,10 @@ export function VoiceSettings() {
         <span>Mot de fin</span>
         <input type="text" value={options.codeWord} placeholder="aucun" onChange={(event) => changeVoiceOptions({ codeWord: event.target.value })} />
       </label>
+      <label className="voice-codeword">
+        <span>Mot pour couper le micro</span>
+        <input type="text" value={options.muteWord} placeholder="aucun" onChange={(event) => changeVoiceOptions({ muteWord: event.target.value })} />
+      </label>
       <div className="voice-toggles">
         <label className="voice-headset">
           <input type="checkbox" checked={options.headset} onChange={(event) => changeVoiceOptions({ headset: event.target.checked })} />

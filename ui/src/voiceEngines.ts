@@ -11,6 +11,7 @@ export type VoiceEngineEvent =
   | { type: 'news'; title: string }
   | { type: 'phase'; phase: 'listening' | 'thinking' | 'speaking' }
   | { type: 'microphone'; silent: boolean; hearing: boolean; level: number }
+  | { type: 'muted'; on: boolean }
   | { type: 'closed' }
   | { type: 'error'; message: string }
 
@@ -21,7 +22,7 @@ export interface VoiceEngine {
   flush(): void
   /** Coupe la voix en train de parler. */
   interrupt(): void
-  /** Micro coupé : ce qu'il capte compte comme du silence, la voix et les nouvelles continuent. */
+  /** Micro coupé : ce qu'il capte compte comme du silence, sauf le mot qui le rouvre ; la voix et les nouvelles continuent. */
   mute(on: boolean): void
   say(text: string): void
   configure(options: DiffereOptions): void

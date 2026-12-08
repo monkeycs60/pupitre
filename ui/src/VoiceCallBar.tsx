@@ -22,7 +22,10 @@ function statusLabel(state: VoiceState): string {
   return state.lines.some((line) => line.sent) ? 'Noémie réfléchit…' : 'Noémie prépare l’appel…'
 }
 
-const MUTED_HINT = 'Noémie ne vous entend plus. Recliquez sur Muet pour lui parler.'
+function mutedHint(options: DiffereOptions): string {
+  const word = options.muteWord.trim()
+  return word ? `Noémie ne vous entend plus. Redites « ${word} » ou recliquez sur Muet pour lui parler.` : 'Noémie ne vous entend plus. Recliquez sur Muet pour lui parler.'
+}
 
 function sendHint(options: DiffereOptions): string {
   const word = options.codeWord.trim()
@@ -46,7 +49,7 @@ export function VoiceCallBar() {
   const live = state.status === 'live'
   const last = state.lines.at(-1)
   const heard = last?.role === 'user' && !last.sent ? last.text : null
-  const hint = state.muted ? MUTED_HINT : state.phase === 'listening' && !state.microphone.silent ? sendHint(options) : state.phase === 'speaking' ? stopHint(options) : null
+  const hint = state.muted ? mutedHint(options) : state.phase === 'listening' && !state.microphone.silent ? sendHint(options) : state.phase === 'speaking' ? stopHint(options) : null
 
   function handleWrite(event: FormEvent) {
     event.preventDefault()

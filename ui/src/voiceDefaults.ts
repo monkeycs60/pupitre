@@ -27,6 +27,7 @@ export function readDiffereOptions(): DiffereOptions {
       headset: saved.headset === true,
       stopWordEnabled: saved.stopWordEnabled === true,
       stopWord: typeof saved.stopWord === 'string' ? saved.stopWord : DIFFERE_DEFAULTS.stopWord,
+      muteWord: typeof saved.muteWord === 'string' ? saved.muteWord : DIFFERE_DEFAULTS.muteWord,
     }
   } catch {
     return DIFFERE_DEFAULTS

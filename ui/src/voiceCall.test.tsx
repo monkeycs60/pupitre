@@ -174,11 +174,11 @@ test('Muet coupe le micro sans raccrocher, le dit dans la barre, et un second cl
   expect(fake.muted).toEqual([true])
   expect(mute.getAttribute('aria-pressed')).toBe('true')
   expect(screen.getByRole('status').textContent).toBe('Micro coupé')
-  expect(screen.getByText('Noémie ne vous entend plus. Recliquez sur Muet pour lui parler.')).toBeTruthy()
+  expect(screen.getByText('Noémie ne vous entend plus. Redites « mute » ou recliquez sur Muet pour lui parler.')).toBeTruthy()
   expect(document.querySelector('.voice-call')?.classList.contains('is-muted')).toBe(true)
   fake.emit({ type: 'phase', phase: 'speaking' })
   expect(screen.getByRole('status').textContent).toBe('Noémie parle')
-  expect(screen.getByText('Noémie ne vous entend plus. Recliquez sur Muet pour lui parler.')).toBeTruthy()
+  expect(screen.getByText('Noémie ne vous entend plus. Redites « mute » ou recliquez sur Muet pour lui parler.')).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Raccrocher' })).toBeTruthy()
 
   fireEvent.click(mute)

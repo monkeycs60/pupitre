@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  beforeMuteWord,
   createDiffereEngine,
   heardStopWord,
+  heardUnmute,
   VOICE_TURN_FALLBACK,
   speakableText,
   spokenChunks,
@@ -96,7 +98,7 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
     }),
     now: () => clock,
   }
-  const engine = createDiffereEngine({ voice: 'phonon', silenceMs: 2000, codeWord: 'à toi', headset: false, stopWordEnabled: false, stopWord: 'stop', ...options }, (event) => events.push(event), deps)
+  const engine = createDiffereEngine({ voice: 'phonon', silenceMs: 2000, codeWord: 'à toi', headset: false, stopWordEnabled: false, stopWord: 'stop', muteWord: 'mute', ...options }, (event) => events.push(event), deps)
   async function push(chunk: () => Int16Array, ms: number) {
     for (let elapsed = 0; elapsed < ms; elapsed += 100) {
       clock += 100
@@ -165,6 +167,35 @@ describe('mot d’arrêt', () => {
     expect(heardStopWord('stop pour me couper', 'stop', read)).toBe(false)
     expect(heardStopWord('Stop.', 'stop', read)).toBe(false)
     expect(heardStopWord('Dis stop pour me, stop, attends', 'stop', read)).toBe(true)
+  })
+})
+
+describe('mot pour couper le micro', () => {
+  test('compte où qu’il tombe et garde seulement ce qui le précède', () => {
+    expect(beforeMuteWord('Alien, huit. Mute.', 'mute')).toBe('Alien, huit.')
+    expect(beforeMuteWord('Mute, bon, je réfléchis', 'mute')).toBe('')
+    expect(beforeMuteWord('Lance l’agent, mute, et ensuite', 'mute')).toBe('Lance l’agent')
+    expect(beforeMuteWord('Coupe le micro.', 'coupe le micro')).toBe('')
+  })
+
+  test('ignore les mots qui le contiennent seulement', () => {
+    expect(beforeMuteWord('Ça me muterait', 'mute')).toBeNull()
+    expect(beforeMuteWord('Démute', 'mute')).toBeNull()
+    expect(beforeMuteWord('mute', '')).toBeNull()
+  })
+
+  test('micro coupé, une phrase courte qui le contient le rouvre', () => {
+    expect(heardUnmute('Mute.', 'mute')).toBe(true)
+    expect(heardUnmute('Unmute', 'mute')).toBe(true)
+    expect(heardUnmute('des mutes', 'mute')).toBe(true)
+    expect(heardUnmute('Ok, démute.', 'mute')).toBe(true)
+  })
+
+  test('micro coupé, une réflexion à voix haute ne le rouvre pas', () => {
+    expect(heardUnmute('Il faudrait tester le bouton mute demain', 'mute')).toBe(false)
+    expect(heardUnmute('Alors voyons', 'mute')).toBe(false)
+    expect(heardUnmute('', 'mute')).toBe(false)
+    expect(heardUnmute('mute', '')).toBe(false)
   })
 })
 
@@ -602,19 +633,19 @@ describe('moteur différé', () => {
     await h.pause(4000)
     expect(h.turns).toHaveLength(1)
 
-    h.engine.configure({ voice: 'piper', silenceMs: 2000, codeWord: '', headset: false, stopWordEnabled: false, stopWord: 'stop' })
+    h.engine.configure({ voice: 'piper', silenceMs: 2000, codeWord: '', headset: false, stopWordEnabled: false, stopWord: 'stop', muteWord: 'mute' })
     await h.pause(300)
 
     expect(h.turns.at(-1)?.text).toBe('Bonjour.')
   })
 
-  test('muet, le micro compte comme du silence : rien n’est transcrit ni envoyé, puis la parole reprend', async () => {
+  test('muet, une longue prise de parole compte comme du silence : rien n’est transcrit ni envoyé, puis la parole reprend', async () => {
     const h = harness({}, ['Alien, huit.'])
     await h.engine.start()
     await h.settle()
 
     h.engine.mute(true)
-    await h.talk(1500)
+    await h.talk(3000)
     await h.pause(3000)
     expect(h.transcribed()).toBe(0)
     expect(h.turns).toHaveLength(1)
@@ -624,6 +655,63 @@ describe('moteur différé', () => {
     await h.talk(1500)
     await h.pause(2500)
     expect(h.turns.at(-1)).toEqual({ conversationId: 'conv-1', text: 'Alien, huit.' })
+  })
+
+  test('dire le mot coupe le micro : ce qui précède part, la suite n’est ni montrée ni envoyée', async () => {
+    const h = harness({}, ['Alien, huit. Mute, bon, voyons voir.', 'Je pense à autre chose.'])
+    await h.engine.start()
+    await h.settle()
+
+    await h.talk(1500)
+    await h.talk(1500)
+    await h.pause(2500)
+
+    expect(h.turns.at(-1)).toEqual({ conversationId: 'conv-1', text: 'Alien, huit.' })
+    expect(h.events.filter((event) => event.type === 'user-text')).toEqual([{ type: 'user-text', text: ' Alien, huit.' }])
+    expect(h.events.filter((event) => event.type === 'muted')).toEqual([{ type: 'muted', on: true }])
+    expect(h.turns).toHaveLength(2)
+  })
+
+  test('muet par le mot, redire le mot seul rouvre le micro, une longue réflexion non', async () => {
+    const h = harness({ silenceMs: null }, ['Alien, huit, mute.', 'Démute.', 'Et Aliens, sept. À toi.'])
+    await h.engine.start()
+    await h.settle()
+    await h.talk(1500)
+    await h.pause(1000)
+    expect(h.turns.at(-1)?.text).toBe('Alien, huit')
+
+    await h.talk(4000)
+    await h.pause(1000)
+    expect(h.transcribed()).toBe(1)
+
+    await h.talk(600)
+    await h.pause(1000)
+    expect(h.events.filter((event) => event.type === 'muted')).toEqual([{ type: 'muted', on: true }, { type: 'muted', on: false }])
+
+    await h.talk(1500)
+    await h.pause(1000)
+    expect(h.turns.at(-1)?.text).toBe('Et Aliens, sept.')
+  })
+
+  test('le mot dit pendant que l’agent travaille coupe le micro sans annuler son tour', async () => {
+    const h = harness({}, ['Alien, huit.', 'Mute.'])
+    await h.engine.start()
+    h.manualReplies()
+    await h.talk(1500)
+    await h.pause(2200)
+    expect(h.turns).toHaveLength(2)
+
+    await h.talk(500)
+    await h.pause(1000)
+    h.pending[0]!.onLine({ type: 'say', text: 'Huit, noté.' })
+    h.pending[0]!.onLine(h.done)
+    h.pending[0]!.finish()
+    await h.pause(3000)
+
+    expect(h.events.filter((event) => event.type === 'muted')).toEqual([{ type: 'muted', on: true }])
+    expect(h.cancelled).toEqual([])
+    expect(h.spoken.at(-1)).toBe('Huit, noté.')
+    expect(h.turns).toHaveLength(2)
   })
 
   test('muet, les nouvelles des agents sont annoncées et lues', async () => {

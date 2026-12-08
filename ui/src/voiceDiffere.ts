@@ -13,9 +13,11 @@ export interface DiffereOptions {
   /** Sans casque, le micro n'écoute la voix que pour ce mot, qui la coupe. */
   stopWordEnabled: boolean
   stopWord: string
+  /** Coupe le micro où qu'il tombe dans la réplique ; redit seul, il le rouvre. */
+  muteWord: string
 }
 
-export const DIFFERE_DEFAULTS: DiffereOptions = { voice: 'phonon', silenceMs: 2000, codeWord: 'à toi', headset: false, stopWordEnabled: false, stopWord: 'stop' }
+export const DIFFERE_DEFAULTS: DiffereOptions = { voice: 'phonon', silenceMs: 2000, codeWord: 'à toi', headset: false, stopWordEnabled: false, stopWord: 'stop', muteWord: 'mute' }
 
 export const VOICE_TURN_FALLBACK = 'Je n’ai pas pu terminer cette action. On peut réessayer ou continuer autrement.'
 const VOICE_CUT_FALLBACK = 'Je me suis arrêtée, j’ai cru que tu parlais. Je reprends ?'
@@ -25,6 +27,8 @@ const DOUBT_MAX_MS = 10_000
 const CUT_FALLBACK_AFTER_MS = 1500
 const LISTEN_AGAIN_MS = 300
 const MUTED_AFTER_MS = 2000
+const UNMUTE_MAX_SAMPLES = 2 * RATE
+const UNMUTE_MAX_WORDS = 4
 const MICROPHONE_WATCH_MS = 500
 const NEWS_WATCH_MS = 2500
 const MIN_SPOKEN_CHUNK = 60
@@ -56,6 +60,25 @@ function codeWordOnce(text: string, codeWord: string): string | null {
     if (tail.length > target.length) return null
   }
   return null
+}
+
+/** Ce qui a été dit avant le mot pour couper le micro, ou null s'il n'y est pas. La suite est abandonnée. */
+export function beforeMuteWord(text: string, muteWord: string): string | null {
+  const target = plainWords(muteWord)
+  if (target.length === 0) return null
+  const words = text.trim().split(/\s+/).filter(Boolean)
+  for (let i = 0; i < words.length; i++) {
+    const said = plainWords(words.slice(i).join(' '))
+    if (target.every((word, k) => said[k] === word)) return words.slice(0, i).join(' ').replace(/[\s,;:–-]+$/, '')
+  }
+  return null
+}
+
+/** Micro coupé, une phrase courte qui contient le mot le rouvre : « mute », « unmute », « démute », « des mutes ». */
+export function heardUnmute(text: string, muteWord: string): boolean {
+  const target = plainWords(muteWord).join('')
+  const words = plainWords(text)
+  return target !== '' && words.length > 0 && words.length <= UNMUTE_MAX_WORDS && words.join('').includes(target)
 }
 
 type Around = [before: string | null, after: string | null]
@@ -191,6 +214,9 @@ export function createDiffereEngine(
   let stopCapture: (() => void) | null = null
   let player: DiffereAudioPlayer | null = null
   let parts: Array<{ text: string | null }> = []
+  let segments = 0
+  /** Les morceaux jusqu'à ce numéro encore en transcription quand le mot a coupé le micro sont abandonnés. */
+  let droppedSegments = 0
   let carry = ''
   let token = 0
   /** Les tours jusqu'à ce numéro sont abandonnés : leurs textes ne sont plus lus. */
@@ -212,6 +238,8 @@ export function createDiffereEngine(
   const segmenter = new Segmenter({ segment: onSegment })
   const stopWatch = new Segmenter({ segment: onStopSegment })
   let stopChecks: Promise<void> = Promise.resolve()
+  const unmuteWatch = new Segmenter({ segment: onMutedSegment })
+  let unmuteChecks: Promise<void> = Promise.resolve()
   let readAloud: string[] = []
   const highPass = new HighPass()
   let lastSoundAt = 0
@@ -237,15 +265,23 @@ export function createDiffereEngine(
 
   function onSegment(pcm: Int16Array) {
     const part: { text: string | null } = { text: null }
+    const id = ++segments
     parts.push(part)
     const wav = wavOf(pcm)
     transcriptions = transcriptions
       .then(() => deps.transcribe(wav))
       .then(({ text }) => {
-        part.text = text
-        if (!text) return
-        emit({ type: 'user-text', text: ` ${text}` })
-        if (doubt) dropTurn()
+        if (id <= droppedSegments) {
+          part.text = ''
+          return
+        }
+        const kept = options.muteWord.trim() ? beforeMuteWord(text, options.muteWord) : null
+        part.text = kept ?? text
+        if (part.text) {
+          emit({ type: 'user-text', text: ` ${part.text}` })
+          if (doubt) dropTurn()
+        }
+        if (kept !== null) muteByWord()
       })
       .catch((error: unknown) => {
         part.text = ''
@@ -267,6 +303,40 @@ export function createDiffereEngine(
         if (heardStopWord(text, options.stopWord, readAloud.join(' '))) silence()
       })
       .catch(() => undefined)
+  }
+
+  function onMutedSegment(pcm: Int16Array) {
+    if (pcm.length > UNMUTE_MAX_SAMPLES) return
+    const wav = wavOf(pcm)
+    unmuteChecks = unmuteChecks
+      .then(() => deps.transcribe(wav))
+      .then(({ text }) => {
+        if (muted && heardUnmute(text, options.muteWord)) setMuted(false)
+      })
+      .catch(() => undefined)
+  }
+
+  function setMuted(on: boolean, keepSpeech = true) {
+    if (on === muted) return
+    muted = on
+    emit({ type: 'muted', on })
+    unmuteWatch.reset()
+    if (!on) {
+      segmenter.reset()
+      return
+    }
+    if (keepSpeech) segmenter.flush()
+    else segmenter.reset()
+    stopWatch.reset()
+    showMicrophone(0)
+  }
+
+  /** Le mot coupe le micro : ce qui précède part comme avec le mot de fin, ce qui suit n'est ni montré ni envoyé. */
+  function muteByWord() {
+    droppedSegments = segments
+    cutByVoice = false
+    setMuted(true, false)
+    if (phase === 'listening') void send(heard())
   }
 
   function check() {
@@ -519,6 +589,7 @@ export function createDiffereEngine(
     if (!isDigitalSilence(raw)) lastSoundAt = deps.now()
     const pcm = highPass.process(raw)
     if (muted) {
+      if (options.muteWord.trim() && deps.now() >= resumeAt && !(phase === 'speaking' && !options.headset)) unmuteWatch.push(pcm, deps.now())
       showMicrophone(0)
       afterChunk()
       return
@@ -574,12 +645,7 @@ export function createDiffereEngine(
       if (phase === 'speaking') silence()
     },
     mute(on) {
-      if (on === muted) return
-      muted = on
-      if (!on) return
-      segmenter.flush()
-      stopWatch.reset()
-      showMicrophone(0)
+      setMuted(on)
     },
     async stop() {
       const wasOpen = openTurn !== null

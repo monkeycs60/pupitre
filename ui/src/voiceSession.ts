@@ -102,6 +102,9 @@ export function createVoiceController(options: {
       case 'microphone':
         set({ microphone: { silent: event.silent, hearing: event.hearing, level: event.level } })
         return
+      case 'muted':
+        if (current.muted !== event.on) set({ muted: event.on })
+        return
       case 'action':
         set({ activity: toolActivity(event.tool) })
         return

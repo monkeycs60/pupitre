@@ -50,6 +50,16 @@ test('une réplique envoyée est marquée, la suivante ouvre une nouvelle ligne'
   ])
 })
 
+test('le micro coupé par la voix se voit dans l’état de l’appel', async () => {
+  const h = harness()
+  await h.controller.start()
+
+  h.emit({ type: 'muted', on: true })
+  expect(h.last().muted).toBe(true)
+  h.emit({ type: 'muted', on: false })
+  expect(h.last().muted).toBe(false)
+})
+
 test('la conversation de l’appel est connue dès le premier tour', async () => {
   const h = harness()
   await h.controller.start()
