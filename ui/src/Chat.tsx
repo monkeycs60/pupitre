@@ -32,7 +32,7 @@ import type {
   SubtaskStatus,
 } from './types'
 import { ContextGauge } from './ContextGauge'
-import type { ConnectionState } from './useConversationEvents'
+import { useLiveTurnCount, type ConnectionState } from './useConversationEvents'
 import { useNow } from './useNow'
 import { appendDebriefQuestionPrompt } from './debriefQuestion'
 import type { DebriefBlock } from './groupEvents'
@@ -376,15 +376,7 @@ export function Chat({
     Record<string, SubtaskStatus>
   >({})
   const conversationId = conversation?.id ?? null
-  const [settledTurns, setSettledTurns] = useState(0)
-  useEffect(() => {
-    if (conversationId === null) return
-    function countSettledTurn(event: Event) {
-      if ((event as CustomEvent<{ conversationId?: string }>).detail?.conversationId === conversationId) setSettledTurns((count) => count + 1)
-    }
-    window.addEventListener('pupitre:turn-complete', countSettledTurn)
-    return () => window.removeEventListener('pupitre:turn-complete', countSettledTurn)
-  }, [conversationId])
+  const settledTurns = useLiveTurnCount(conversationId)
   useEffect(() => {
     const controller = new AbortController()
     if (conversationId === null) {

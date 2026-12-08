@@ -27,7 +27,7 @@ import { Rail } from './Rail'
 import { Titlebar, type TitlebarDestination } from './Titlebar'
 import { SwitchModelModal } from './SwitchModelModal'
 import type { Attachment, Conversation, ConversationContinuation, Project, UnreadConversation, ViewedConversation } from './types'
-import { useConversationEvents } from './useConversationEvents'
+import { onLiveTurnComplete, useConversationEvents } from './useConversationEvents'
 import { useQuotas } from './useQuotas'
 import {
   listProjectConversations,
@@ -382,14 +382,9 @@ function App() {
     announceConversationUpdate({ id: selectedConversationId, title: digestTitle, summary: digestSummary })
   }, [digestTitle, digestSummary, selectedConversationId, selectedTitleLocked])
 
-  useEffect(() => {
-    function countLiveTurn(event: Event) {
-      const conversationId = (event as CustomEvent<{ conversationId?: string }>).detail?.conversationId
-      if (conversationId !== undefined && conversationId === liveTurnsRef.current.conversationId) liveTurnsRef.current.count += 1
-    }
-    window.addEventListener('pupitre:turn-complete', countLiveTurn)
-    return () => window.removeEventListener('pupitre:turn-complete', countLiveTurn)
-  }, [])
+  useEffect(() => onLiveTurnComplete((conversationId) => {
+    if (conversationId === liveTurnsRef.current.conversationId) liveTurnsRef.current.count += 1
+  }), [])
   useEffect(() => {
     if (workspaceView !== 'conversations' || selectedConversationId === undefined) return
     liveTurnsRef.current = { conversationId: selectedConversationId, count: 0 }

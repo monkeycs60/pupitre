@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { track } from './analytics'
 import { getConversationRemoteControl, setConversationRemoteControl, type RemoteControlStatus } from './api'
 import { pushToast } from './toasts'
+import { useLiveTurnCount } from './useConversationEvents'
 import type { Conversation } from './types'
 
 const REFRESH_MS = 60_000
@@ -12,8 +13,8 @@ export interface RemoteControl {
   toggle: () => void
 }
 
-/** `refreshKey` change à chaque fin de tour : la session a pu s'inscrire ou tomber. */
-export function useRemoteControl(conversation: Conversation | null, refreshKey: number): RemoteControl | null {
+/** Relu à chaque tour terminé en direct : la session a pu s'inscrire ou tomber. */
+export function useRemoteControl(conversation: Conversation | null): RemoteControl | null {
   const conversationId = conversation?.provider === 'claude' ? conversation.id : null
   const fallback: RemoteControlStatus = {
     enabled: conversation?.remote_control ?? false,
@@ -24,22 +25,23 @@ export function useRemoteControl(conversation: Conversation | null, refreshKey: 
   const [pending, setPending] = useState(false)
   const status = loaded !== null && loaded.id === conversationId ? loaded.status : fallback
   const enabled = status.enabled
+  const liveTurns = useLiveTurnCount(conversationId)
+  const [polls, setPolls] = useState(0)
 
   useEffect(() => {
     if (conversationId === null) return
     let ignore = false
-    const load = () => {
-      void getConversationRemoteControl(conversationId)
-        .then((next) => { if (!ignore) setLoaded({ id: conversationId, status: next }) })
-        .catch(() => {})
-    }
-    load()
-    const timer = enabled ? window.setInterval(load, REFRESH_MS) : undefined
-    return () => {
-      ignore = true
-      window.clearInterval(timer)
-    }
-  }, [conversationId, refreshKey, enabled])
+    void getConversationRemoteControl(conversationId)
+      .then((next) => { if (!ignore) setLoaded({ id: conversationId, status: next }) })
+      .catch(() => {})
+    return () => { ignore = true }
+  }, [conversationId, liveTurns, polls])
+
+  useEffect(() => {
+    if (conversationId === null || !enabled) return
+    const timer = window.setInterval(() => setPolls((count) => count + 1), REFRESH_MS)
+    return () => window.clearInterval(timer)
+  }, [conversationId, enabled])
 
   if (conversationId === null) return null
 

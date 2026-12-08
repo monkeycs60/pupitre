@@ -58,6 +58,33 @@ function prependHistoricalPage(page: StoredEvent[], current: StoredEvent[]): Sto
   return [...byId.values()].sort((left, right) => left.id - right.id)
 }
 
+const TURN_COMPLETE_EVENT = 'pupitre:turn-complete'
+
+function announceLiveTurnComplete(conversationId: string): void {
+  window.dispatchEvent(new CustomEvent(TURN_COMPLETE_EVENT, { detail: { conversationId } }))
+}
+
+/** Tours terminés en direct : le rejeu et les pages anciennes n'en émettent aucun. */
+export function onLiveTurnComplete(listener: (conversationId: string) => void): () => void {
+  const handle = (event: Event) => {
+    const conversationId = (event as CustomEvent<{ conversationId?: string }>).detail?.conversationId
+    if (conversationId !== undefined) listener(conversationId)
+  }
+  window.addEventListener(TURN_COMPLETE_EVENT, handle)
+  return () => window.removeEventListener(TURN_COMPLETE_EVENT, handle)
+}
+
+export function useLiveTurnCount(conversationId: string | null): number {
+  const [state, setState] = useState({ id: conversationId, count: 0 })
+  useEffect(() => {
+    if (conversationId === null) return
+    return onLiveTurnComplete((id) => {
+      if (id === conversationId) setState((current) => ({ id, count: current.id === id ? current.count + 1 : 1 }))
+    })
+  }, [conversationId])
+  return state.id === conversationId ? state.count : 0
+}
+
 export function useConversationEvents(
   conversationId: string | null,
   kind: EventsKind = 'conversation',
@@ -164,7 +191,7 @@ export function useConversationEvents(
         }
 
         if (event.type === 'status' && event.state !== 'running') {
-          window.dispatchEvent(new CustomEvent('pupitre:turn-complete', { detail: { conversationId: id } }))
+          announceLiveTurnComplete(id)
         }
 
         if (buffer !== null) buffer.push(event)

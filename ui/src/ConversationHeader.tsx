@@ -44,7 +44,7 @@ export function ConversationHeader({
   onUnarchive,
 }: ConversationHeaderProps) {
   const applications = useRunningApplications(15_000).items
-  const remote = useRemoteControl(conversation, answeredCount)
+  const remote = useRemoteControl(conversation)
   const ticketKey = conversation?.ticket_key ?? null
   const links = conversation === null
     ? undefined
