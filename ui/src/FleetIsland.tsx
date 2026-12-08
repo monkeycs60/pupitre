@@ -3,6 +3,7 @@ import { CometLayers } from './CometLayers'
 import type { FleetItem, UnreadConversation, ViewedConversation } from './types'
 import { ProviderMark } from './ProviderMark'
 import { useNow } from './useNow'
+import { useLiveFleetItems } from './useFleet'
 import { useWindowActive } from './idleLoops'
 import { morphFromTrigger } from './morph'
 import { formatShortDuration } from './formatActiveDuration'
@@ -106,7 +107,7 @@ function useHeldFromBadge(items: FleetItem[], unread: UnreadConversation[], anno
     .map(([id]) => id))
 }
 
-export function FleetIsland({ items, unread, recent, recentError = false, open, shortcutPresses = 0, switchIndex = null, onOpenChange, onRecentRefresh, onOpenRunning, onOpenUnread, onOpenViewed, onOpenAnnounced, onRead, onReadAll }: {
+export function FleetIsland({ items: fleetItems, unread, recent, recentError = false, open, shortcutPresses = 0, switchIndex = null, onOpenChange, onRecentRefresh, onOpenRunning, onOpenUnread, onOpenViewed, onOpenAnnounced, onRead, onReadAll }: {
   items: FleetItem[]
   unread: UnreadConversation[]
   recent: ViewedConversation[] | null
@@ -123,6 +124,7 @@ export function FleetIsland({ items, unread, recent, recentError = false, open, 
   onRead?: (item: UnreadConversation) => Promise<void>
   onReadAll: () => Promise<void>
 }) {
+  const items = useLiveFleetItems(fleetItems)
   const [readingAll, setReadingAll] = useState(false)
   const [readingId, setReadingId] = useState<string | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)

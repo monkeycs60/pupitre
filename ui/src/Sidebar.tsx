@@ -17,6 +17,7 @@ import { ConversationTriageBar } from './ConversationTriage'
 import { ProjectSettingsDialog } from './ProjectSettingsDialog'
 import { shortenHomePath } from './projectInitials'
 import { useNow } from './useNow'
+import { useLiveFleetItems } from './useFleet'
 import { useRowFlip } from './useRowFlip'
 import { branchOfWorktree } from './conversationBranch'
 import { Icon } from './Icon'
@@ -437,6 +438,8 @@ interface ConversationRowProps {
   state: ConversationRowState
   isLanded: boolean
   time: string
+  /** Début du tour d'une carte en cours, en millisecondes ; null pour les autres lignes. */
+  liveSince: number | null
   activity: string
   nudge: { title: string; body: string } | null
   relation: ConversationRelation | null
@@ -457,6 +460,13 @@ const LIVE_SWEEP_PERIOD_MS = 4_800
  *  cours balaient ensemble, quel que soit leur moment d'apparition. */
 function liveSweepPhase(): CSSProperties {
   return { '--live-sweep-delay': `${-Math.round(performance.now() % LIVE_SWEEP_PERIOD_MS)}ms` } as CSSProperties
+}
+
+/** Le chrono a sa propre horloge : une seconde dans Sidebar redessinerait toute
+ *  la liste, ses icônes et ses barres d'outils. */
+function LiveElapsed({ since }: { since: number | null }) {
+  const now = useNow(1_000)
+  return <>{formatShortDuration(now - (since ?? now))}</>
 }
 
 function LiveCard({ children }: { children: ReactNode }) {
@@ -483,7 +493,7 @@ function sameRowProps(previous: ConversationRowProps, next: ConversationRowProps
 }
 
 const ConversationRow = memo(function ConversationRow({
-  conversation, kind, isSelected, state, isLanded, time, activity, nudge, relation, branch, ports,
+  conversation, kind, isSelected, state, isLanded, time, liveSince, activity, nudge, relation, branch, ports,
   projectName, menuOpen, renameDraft, inTrash, enterRank, actions,
 }: ConversationRowProps) {
   const portChips = ports.map((application) => (
@@ -506,7 +516,7 @@ const ConversationRow = memo(function ConversationRow({
           <span className="conv-row-line1">
             <span className="conv-row-title">{conversation.title}</span>
             {providerBadge(conversation)}
-            <span className="conv-row-time">{time}</span>
+            <span className="conv-row-time"><LiveElapsed since={liveSince} /></span>
           </span>
           <span className="conv-card-step">
             <span className="conv-row-activity-label">{activity}</span>
@@ -675,10 +685,11 @@ export const Sidebar = memo(function Sidebar({
   isCreatingConversation = false,
   conversationListVersion,
   runningSubtasks,
-  activeFleet = [],
+  activeFleet: fleetItems = [],
   workspaceView,
   ticketLinks,
 }: SidebarProps) {
+  const activeFleet = useLiveFleetItems(fleetItems)
   const [conversations, setConversations] = useState<Conversation[]>([])
   const conversationsRef = useRef(conversations)
   conversationsRef.current = conversations
@@ -708,9 +719,7 @@ export const Sidebar = memo(function Sidebar({
   /** Armé au changement de projet, consommé au premier chargement de liste
    *  qui suit : fermer une conversation ne doit pas la faire revenir. */
   const restoreProjectIdRef = useRef<string | null>(selectedProject?.id ?? null)
-  // La seconde n'alimente que le chrono des conversations live ; au repos, ce
-  // tick re-rendait toute la sidebar (groupes, tris, previews) chaque seconde.
-  const now = useNow(activeFleet.length > 0 || runningSubtasks > 0 ? 1_000 : 30_000)
+  const now = useNow(30_000)
   const navigationListRef = useRef<HTMLDivElement>(null)
   useRowFlip(navigationListRef)
   const [answeredSnapshot, setAnsweredSnapshot] = useState(conversations)
@@ -1220,9 +1229,8 @@ export const Sidebar = memo(function Sidebar({
         isSelected={selectedId === conversation.id}
         state={state}
         isLanded={kind !== 'live' && kind !== 'asking' && state === 'unread' && now - (landedAt.get(conversation.id) ?? -Infinity) < 3_000}
-        time={kind === 'live'
-          ? formatShortDuration(now - (liveSince.get(conversation.id) ?? now))
-          : shortConversationTime(conversation.updated_at)}
+        time={kind === 'live' ? '' : shortConversationTime(conversation.updated_at)}
+        liveSince={kind === 'live' ? liveSince.get(conversation.id) ?? null : null}
         activity={kind === 'live' ? activityLabel(activeByConversation.get(conversation.id)) : ''}
         nudge={nudge ? { title: nudge.title, body: nudge.body } : null}
         relation={kind === 'flat' || kind === 'ticket' ? conversationRelation(conversation, conversations) : null}

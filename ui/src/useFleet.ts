@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { getConversationOutcome, getFleet } from './api'
 import { reconnectDelayMs } from './backoff'
 import { webSocketUrl } from './transport'
@@ -111,6 +111,38 @@ function parseFleetSnapshot(value: unknown): FleetItem[] | null {
   return value
 }
 
+let liveFleet: FleetItem[] = []
+const liveFleetListeners = new Set<() => void>()
+
+function publishLiveFleet(items: FleetItem[]): void {
+  liveFleet = items
+  for (const listener of liveFleetListeners) listener()
+}
+
+function subscribeLiveFleet(listener: () => void): () => void {
+  liveFleetListeners.add(listener)
+  return () => liveFleetListeners.delete(listener)
+}
+
+function readLiveFleet(): FleetItem[] {
+  return liveFleet
+}
+
+/** Ce que fait chaque agent change presque chaque seconde : `useFleet` ne le
+ *  republie pas, seuls les composants qui l'affichent le lisent ici. */
+export function useLiveFleetItems(items: FleetItem[]): FleetItem[] {
+  const live = useSyncExternalStore(subscribeLiveFleet, readLiveFleet, readLiveFleet)
+  return useMemo(() => {
+    if (live.length === 0) return items
+    const byId = new Map(live.map((item) => [item.id, item]))
+    return items.map((item) => byId.get(item.id) ?? item)
+  }, [items, live])
+}
+
+function fleetMembershipKey(items: FleetItem[]): string {
+  return JSON.stringify(items.map(({ lastEvent: _lastEvent, lastTool: _lastTool, ...stable }) => stable))
+}
+
 export interface FleetState {
   items: FleetItem[]
   history: FleetHistoryItem[]
@@ -146,10 +178,14 @@ export function useFleet(onSettled?: (item: FleetHistoryItem) => void): FleetSta
     const controller = new AbortController()
 
     function applySnapshot(snapshot: FleetItem[]) {
-      // Le serveur rediffuse le snapshot chaque seconde, identique la plupart
-      // du temps : le réinjecter tel quel re-rendait App — donc tout l'arbre —
-      // au même rythme. Seuls les vrais changements sont publiés.
+      // Un nouvel état dans ce hook re-rend App, donc tout l'arbre : il ne suit
+      // que les entrées et sorties d'agents et leurs titres.
       if (JSON.stringify(snapshot) === JSON.stringify(activeRef.current)) return
+      publishLiveFleet(snapshot)
+      if (fleetMembershipKey(snapshot) === fleetMembershipKey(activeRef.current)) {
+        activeRef.current = snapshot
+        return
+      }
       const nextHistory = rememberDepartedFleetRuns(
         activeRef.current,
         snapshot,
@@ -245,6 +281,7 @@ export function useFleet(onSettled?: (item: FleetHistoryItem) => void): FleetSta
       controller.abort()
       clearTimeout(retryTimer)
       socket?.close()
+      publishLiveFleet([])
     }
   }, [])
 
