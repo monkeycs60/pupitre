@@ -375,17 +375,27 @@ export function Chat({
   const [subtaskStatuses, setSubtaskStatuses] = useState<
     Record<string, SubtaskStatus>
   >({})
+  const conversationId = conversation?.id ?? null
+  const [settledTurns, setSettledTurns] = useState(0)
+  useEffect(() => {
+    if (conversationId === null) return
+    function countSettledTurn(event: Event) {
+      if ((event as CustomEvent<{ conversationId?: string }>).detail?.conversationId === conversationId) setSettledTurns((count) => count + 1)
+    }
+    window.addEventListener('pupitre:turn-complete', countSettledTurn)
+    return () => window.removeEventListener('pupitre:turn-complete', countSettledTurn)
+  }, [conversationId])
   useEffect(() => {
     const controller = new AbortController()
-    if (conversation === null) {
+    if (conversationId === null) {
       setConversationDocuments([])
       return () => controller.abort()
     }
-    void listDocuments({ conversationId: conversation.id }, controller.signal)
+    void listDocuments({ conversationId }, controller.signal)
       .then(setConversationDocuments)
       .catch(() => {})
     return () => controller.abort()
-  }, [conversation?.id, events.length])
+  }, [conversationId, settledTurns])
 
   const conversationAssets = useMemo(() => {
     const collected = collectConversationAssets(events)
