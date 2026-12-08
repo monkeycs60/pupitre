@@ -90,6 +90,50 @@ curl -X PUT http://127.0.0.1:4820/api/settings -H 'content-type: application/jso
 
 `{"peerInstance": null}` coupe la recherche dans la jumelle.
 
+## Application installée et notifications push
+
+L'interface web s'installe comme application sur Android : Chrome, menu ⋮,
+« Ajouter à l'écran d'accueil », puis « Installer ». Le service worker
+`ui/public/sw.js` affiche les notifications push et, pour une navigation sans
+réponse (machine éteinte, Pupitre fermé, ou 502 de Tailscale Serve), la page
+`ui/public/offline.html`. Il ne met en cache que cette page.
+
+Les notifications du canal de Pupitre (tâche longue, routine, notification
+externe, rapport d'activité) partent aussi en Web Push vers chaque appareil
+abonné. L'abonnement se fait dans Réglages, carte « Notifications de fin de
+tâche », bouton « Activer sur cet appareil ». Le sidecar crée sa paire de clés
+VAPID au premier usage ; clés et abonnements restent hors de `GET /api/settings`.
+Seuls les services de notification connus (FCM, Mozilla, Apple, Windows) sont
+acceptés comme destination. Un abonnement expiré (404 ou 410) est oublié.
+
+## Ouvrir le Pupitre d'un PC depuis le téléphone
+
+Le sidecar d'un PC peut servir sa propre interface au téléphone par une
+passerelle, quand l'application tourne. Elle écoute sur `127.0.0.1`, derrière
+Tailscale Serve, et n'accepte que :
+
+- l'hôte et l'origine configurés ;
+- l'identité Tailscale configurée (`Tailscale-User-Login`) ;
+- les adresses Tailscale listées, lues dans `X-Forwarded-For`. Serve remplace
+  ces en-têtes et celui d'identité par les valeurs réelles du client.
+
+Les autres machines du même compte Tailscale, VPS compris, reçoivent un 403.
+La passerelle relaie `/api`, `/media` et `/ws` vers le sidecar, comme le Nginx
+du serveur, et sert l'interface de la release en service, copiée dans
+`web/` à côté du binaire du sidecar à chaque promotion (`PUPITRE_WEB_ROOT`
+la remplace). Le manifeste prend le nom configuré et l'icône orange
+`icon-gateway-*.png`, pour que les deux applications installées se distinguent.
+
+```bash
+curl -X PUT http://127.0.0.1:4820/api/settings -H 'content-type: application/json' \
+  -d '{"webGateway":{"port":4881,"host":"<pc>.<tailnet>.ts.net:8447","login":"<compte Tailscale>","allowedIps":["<IP Tailscale du téléphone>"],"name":"Pupitre PC"}}'
+sudo tailscale serve --bg --yes --https=8447 http://127.0.0.1:4881
+```
+
+`tailscale status` donne l'adresse du téléphone. `{"webGateway": null}` arrête
+la passerelle ; `sudo tailscale serve --https=8447 off` retire l'accès.
+Les notifications push s'activent séparément sur chaque application installée.
+
 ## Comptes
 
 Connecter les CLIs dans le compte `pupitre`, depuis son dossier personnel. Une

@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { getNotificationCursor, listNotifications } from './api'
+import { showWorkerNotification } from './pwa'
 import type { AppNotification } from './types'
 
 const CURSOR_KEY = 'pupitre.notification-cursor'
@@ -28,6 +29,13 @@ async function showNotification(item: AppNotification): Promise<void> {
   let permission = Notification.permission
   if (permission === 'default') permission = await Notification.requestPermission()
   if (permission !== 'granted') return
+  const shown = await showWorkerNotification(item.title, {
+    body: item.body,
+    tag: `pupitre-${item.id}`,
+    icon: '/icon-192.png',
+    data: { conversationId: item.conversation_id, kind: item.kind },
+  }).catch(() => false)
+  if (shown) return
   const notification = new Notification(item.title, { body: item.body, tag: `pupitre-${item.id}` })
   notification.onclick = () => {
     window.focus()

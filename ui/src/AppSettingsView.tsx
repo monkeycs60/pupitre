@@ -1,4 +1,5 @@
 import { ThemePicker } from './ThemePicker'
+import { DevicePushSetting } from './DevicePushSetting'
 import { ReadingSettings } from './ReadingSettings'
 import { AvatarSettings } from './UserAvatar'
 import { SidecarJournalCard } from './SidecarJournalCard'
@@ -600,6 +601,7 @@ export function AppSettingsView({ instance = null, quotas = EMPTY_QUOTAS }: {
         >
           Enregistrer le seuil
         </button>
+        <DevicePushSetting />
       </div>
 
       <div className="settings-card">

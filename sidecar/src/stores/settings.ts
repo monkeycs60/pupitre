@@ -15,6 +15,8 @@ export const PROJECT_LAUNCH_CONFIG_MIGRATION_KEY = "project-launch-config-v1";
 export const TICKET_AUDIT_YOLO_MIGRATION_KEY = "ticket-audit-yolo-v1";
 export const TRUNK_TICKETS_MIGRATION_KEY = "trunk-branch-tickets-v1";
 export const INTEGRATION_TOKENS_KEY = "integrationTokens";
+export const WEB_PUSH_VAPID_KEY = "webPushVapid";
+export const WEB_PUSH_SUBSCRIPTIONS_KEY = "webPushSubscriptions";
 
 /** Comptabilité du suivi du temps : filigrane de synchronisation, battement du
  *  process, date de reprise d'historique. Ce ne sont pas des réglages. */
@@ -36,6 +38,8 @@ const INTERNAL_KEYS = new Set([
   TIME_HEARTBEAT_KEY,
   TIME_BACKFILL_KEY,
   "visual-feedback-token-hash",
+  WEB_PUSH_VAPID_KEY,
+  WEB_PUSH_SUBSCRIPTIONS_KEY,
 ]);
 
 export class SettingsStore {

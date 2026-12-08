@@ -77,6 +77,8 @@ import { jevRouter } from "./jarvis-router";
 import { VoiceAgents, VoiceAgentStore } from "./voice-agents";
 import { VoiceDiffere } from "./voice-differe";
 import { LocalSpeech } from "./speech";
+import { WebPushService } from "./web-push";
+import { storedWebGateway, WEB_GATEWAY_KEY, WebGateway } from "./web-gateway";
 
 /** 128 + SIGTERM, la convention shell pour « terminé par un signal ». */
 const KILLED_EXIT_CODE = 143;
@@ -122,7 +124,20 @@ if (process.argv.includes("--pupitre-mcp")) {
   skills.start();
   const skillComposer = new SkillComposer(skills, projects, quotas);
   const workflows = new WorkflowStore(db);
-  const notifications = new NotificationStore(db);
+  const webPush = new WebPushService(settings);
+  const notifications = new NotificationStore(db, (notification) => {
+    const projectId = notification.conversation_id
+      ? conversations.get(notification.conversation_id)?.project_id ?? null
+      : null;
+    void webPush.send({
+      id: notification.id,
+      kind: notification.kind,
+      title: notification.title,
+      body: notification.body,
+      conversation_id: notification.conversation_id,
+      project_id: projectId,
+    });
+  });
   const routineStore = new RoutineStore(db);
   const search = new SearchIndex(db);
   const cerebrasKey = () => {
@@ -211,6 +226,7 @@ if (process.argv.includes("--pupitre-mcp")) {
   const promotion = instance.name === "dev" ? new PromotionRunner() : undefined;
 
   let server: ReturnType<typeof createServer>;
+  const webGateway = new WebGateway({ upstreamPort: () => server.port ?? port });
   const conversationTicketLinker = new ConversationTicketLinker(db, projects, conversations, tickets, undefined, (projectId, ref) => integrationsRefresher.resolveClickUpTicket(projectId, ref));
   const runner = new ConversationRunner(
     conversations,
@@ -462,6 +478,8 @@ if (process.argv.includes("--pupitre-mcp")) {
     personalEnvironments,
     automaticCalls,
     notifications,
+    webPush,
+    webGateway,
     search,
     semanticSearch,
     costs,
@@ -524,6 +542,7 @@ if (process.argv.includes("--pupitre-mcp")) {
 
   mcpHub.attach(() => server.port ?? port, (id) => voiceAgents.isCall(id));
   console.log(`pupitre sidecar prêt sur http://localhost:${server.port}`);
+  webGateway.configure(storedWebGateway(settings.get(WEB_GATEWAY_KEY)));
   void runner.resumeRemoteControls().catch((error) => {
     console.error("Rattachement des conversations suivies sur le téléphone impossible", error);
   });

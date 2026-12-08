@@ -765,6 +765,26 @@ export function getNotificationCursor(): Promise<{ cursor: number }> {
   return fetchJson('/api/notifications/cursor')
 }
 
+export function getPushPublicKey(): Promise<{ publicKey: string }> {
+  return fetchJson('/api/push/public-key')
+}
+
+export function savePushSubscription(subscription: PushSubscriptionJSON): Promise<void> {
+  return fetchVoid('/api/push/subscriptions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ subscription }),
+  })
+}
+
+export function deletePushSubscription(endpoint: string): Promise<void> {
+  return fetchVoid('/api/push/subscriptions', {
+    method: 'DELETE',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ endpoint }),
+  })
+}
+
 export function listAttentionItems(projectId?: string | null, signal?: AbortSignal): Promise<AttentionItem[]> {
   const query = projectId ? `?projectId=${routeId(projectId)}` : ''
   return fetchJson(`/api/attention${query}`, { signal })

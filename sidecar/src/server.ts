@@ -86,6 +86,8 @@ import { dashboardPayload } from "./dashboard";
 import { withMediaZoom } from "./document-media-zoom";
 import { composeTicketBrief } from "./ticket-brief";
 import { searchConversationReferences } from "./conversation-references";
+import { parseWebGateway, WEB_GATEWAY_KEY, type WebGateway, WebGatewayError } from "./web-gateway";
+import { type WebPushService, WebPushError } from "./web-push";
 import { fetchFromPeer, isPeerRequest, isSharedPath, parsePeerInstance, PEER_INSTANCE_KEY, PeerInstanceError, peerReadPath, storedPeerInstance } from "./peer-conversations";
 import {
   claudeServerDefinitions,
@@ -192,6 +194,8 @@ export interface ServerDeps {
   routineStore: RoutineStore;
   routines: RoutineScheduler;
   notifications: NotificationStore;
+  webPush?: WebPushService;
+  webGateway?: WebGateway;
   search: SearchIndex;
   semanticSearch?: SemanticSearch;
   costs: CostStore;
@@ -1593,6 +1597,30 @@ export function createServer(deps: ServerDeps) {
           return json({ cursor: deps.notifications.latestId() });
         }
 
+        if (pathname === "/api/push/public-key" && request.method === "GET") {
+          if (!deps.webPush) throw new HttpError(501, "notifications push indisponibles");
+          return json({ publicKey: await deps.webPush.publicKey() });
+        }
+
+        if (pathname === "/api/push/subscriptions" && request.method === "POST") {
+          if (!deps.webPush) throw new HttpError(501, "notifications push indisponibles");
+          const body = await readObject(request, 4_096);
+          try {
+            deps.webPush.subscribe(body.subscription);
+          } catch (error) {
+            if (error instanceof WebPushError) throw new HttpError(400, error.message);
+            throw error;
+          }
+          return empty(204);
+        }
+
+        if (pathname === "/api/push/subscriptions" && request.method === "DELETE") {
+          if (!deps.webPush) throw new HttpError(501, "notifications push indisponibles");
+          const body = await readObject(request, 4_096);
+          deps.webPush.unsubscribe(requiredString(body, "endpoint"));
+          return empty(204);
+        }
+
         if (request.method === "GET" && pathname === "/api/projects") {
           return json(deps.projects.list());
         }
@@ -2908,6 +2936,18 @@ export function createServer(deps: ServerDeps) {
               if (error instanceof PeerInstanceError) throw new HttpError(400, error.message);
               throw error;
             }
+            updated = true;
+          }
+          if (WEB_GATEWAY_KEY in body) {
+            let gateway;
+            try {
+              gateway = parseWebGateway(body[WEB_GATEWAY_KEY]);
+            } catch (error) {
+              if (error instanceof WebGatewayError) throw new HttpError(400, error.message);
+              throw error;
+            }
+            deps.settings.set(WEB_GATEWAY_KEY, gateway);
+            deps.webGateway?.configure(gateway);
             updated = true;
           }
           if ("droppedFilePaths" in body) {

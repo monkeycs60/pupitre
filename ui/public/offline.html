@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#1b1d22" />
+    <title>Pupitre injoignable</title>
+    <style>
+      :root { color-scheme: dark; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: #17181c;
+        color: #e8e8ec;
+        font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      main { max-width: 22rem; padding: 2rem 1.5rem; text-align: center; }
+      h1 { font-size: 1.25rem; margin: 0 0 0.75rem; }
+      p { margin: 0 0 1rem; color: #a9abb3; }
+      code { color: #e8e8ec; font-size: 0.85rem; word-break: break-all; }
+      button {
+        margin-top: 0.5rem;
+        padding: 0.7rem 1.4rem;
+        border: 0;
+        border-radius: 999px;
+        background: #8b5cf6;
+        color: #fff;
+        font: inherit;
+        font-weight: 600;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Pupitre ne répond pas</h1>
+      <p>L’ordinateur qui l’héberge est éteint ou en veille, Pupitre y est fermé, ou Tailscale est coupé sur cet appareil.</p>
+      <p><code id="host"></code></p>
+      <button type="button" onclick="location.reload()">Réessayer</button>
+    </main>
+    <script>document.getElementById('host').textContent = location.host</script>
+  </body>
+</html>

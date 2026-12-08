@@ -1,6 +1,7 @@
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -165,9 +166,13 @@ function stageRelease(version: ReleaseVersion): string {
   const appSource = join(root, 'src-tauri', 'target', 'release', 'app')
   const sidecarSource = readdirSync(join(root, 'src-tauri', 'binaries'))
     .find((name) => name.startsWith('pupitre-sidecar-'))
-  if (!existsSync(appSource) || !sidecarSource) throw new Error('Artefacts de release introuvables')
+  const webSource = join(root, 'ui', 'dist')
+  if (!existsSync(appSource) || !sidecarSource || !existsSync(join(webSource, 'index.html'))) {
+    throw new Error('Artefacts de release introuvables')
+  }
   copyFileSync(appSource, join(release, 'app'))
   copyFileSync(join(root, 'src-tauri', 'binaries', sidecarSource), join(release, 'pupitre-sidecar'))
+  cpSync(webSource, join(release, 'web'), { recursive: true })
   chmodSync(join(release, 'app'), 0o755)
   chmodSync(join(release, 'pupitre-sidecar'), 0o755)
   writeFileSync(join(release, 'VERSION.json'), `${JSON.stringify(version, null, 2)}\n`)
