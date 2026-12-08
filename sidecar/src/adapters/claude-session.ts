@@ -104,6 +104,9 @@ interface ActiveTurn {
   resolve: () => void;
   settled: boolean;
   detachAbort: () => void;
+  received: boolean;
+  retryIfSilentDeath: boolean;
+  lost: boolean;
 }
 
 /** Ce qui ne peut pas changer sans relancer le process. */
@@ -177,6 +180,7 @@ class ClaudeSession {
     }
     for (const event of events) {
       if (event.type === "session") this.cliSessionId = event.cliSessionId;
+      if (this.turn) this.turn.received = true;
       const emit = this.turn?.emit ?? this.autonomous ?? this.openAutonomous(event);
       emit?.(event);
       if (event.type !== "status") continue;
@@ -312,7 +316,8 @@ class ClaudeSession {
     this.closed = true;
     const turn = this.turn;
     if (turn && !turn.settled) {
-      turn.emit({ type: "status", state: "error", error: detail });
+      if (turn.retryIfSilentDeath && !turn.received) turn.lost = true;
+      else turn.emit({ type: "status", state: "error", error: detail });
     }
     const autonomous = this.autonomous;
     this.autonomous = null;
@@ -377,14 +382,17 @@ class ClaudeSession {
     this.onGone(this);
   }
 
-  run(request: ClaudeTurnRequest): Promise<void> {
-    return new Promise((resolve) => {
+  /** Rend `true` quand le process est mort avant toute réponse à ce tour, qui n'a rien émis d'autre. */
+  run(request: ClaudeTurnRequest, attempt: { retryIfSilentDeath: boolean; announce: boolean }): Promise<boolean> {
+    return new Promise((resolveRun) => {
+      let turnRecord: ActiveTurn | null = null;
+      const resolve = () => resolveRun(turnRecord?.lost ?? false);
       this.clearIdle();
       this.host = request;
       const autonomous = this.autonomous;
       this.autonomous = null;
       autonomous?.({ type: "status", state: "done" });
-      request.emit({ type: "status", state: "running" });
+      if (attempt.announce) request.emit({ type: "status", state: "running" });
 
       if (request.signal?.aborted || this.closed) {
         request.emit({ type: "status", state: "error", error: "annulé" });
@@ -407,12 +415,16 @@ class ClaudeSession {
       };
       request.signal?.addEventListener("abort", onAbort, { once: true });
 
-      this.turn = {
+      turnRecord = {
         emit: request.emit,
         resolve,
         settled: false,
         detachAbort: () => request.signal?.removeEventListener("abort", onAbort),
+        received: false,
+        retryIfSilentDeath: attempt.retryIfSilentDeath,
+        lost: false,
       };
+      this.turn = turnRecord;
 
       request.registerSteer?.(async (input) => {
         const turn = this.turn;
@@ -479,29 +491,40 @@ class ClaudeSessionPool {
   }
 
   async runTurn(request: ClaudeTurnRequest): Promise<void> {
-    const session = this.acquire(request);
+    await this.runAttempt(request, true);
+  }
+
+  /**
+   * Un process gardé entre deux tours peut mourir juste avant le suivant : son
+   * `close` arrive alors après l'envoi du message. Le tour repart une fois sur
+   * un process neuf ; un process neuf qui meurt sans répondre reste une erreur.
+   */
+  private async runAttempt(request: ClaudeTurnRequest, first: boolean): Promise<void> {
+    const { session, launched } = this.acquire(request);
     if (request.remoteControl) void session.enableRemote(request.remoteControl);
     else session.disableRemote();
+    let lost = false;
     try {
-      await session.run(request);
+      lost = await session.run(request, { retryIfSilentDeath: first && !launched, announce: first });
     } finally {
       if (request.oneShot) session.destroy();
       else this.index(session);
     }
+    if (lost) await this.runAttempt(request, false);
   }
 
-  private acquire(request: ClaudeTurnRequest): ClaudeSession {
+  private acquire(request: ClaudeTurnRequest): { session: ClaudeSession; launched: boolean } {
     const shape = shapeOf(request);
     const id = request.cliSessionId;
     const reusable = id === null ? undefined : this.byCliSession.get(id);
-    if (reusable?.alive && reusable.shape === shape) return reusable;
+    if (reusable?.alive && reusable.shape === shape) return { session: reusable, launched: false };
     // Modèle, mode de permission ou sélection MCP changés : le process en
     // place porte les anciens et ne peut pas les rejouer.
     if (reusable) reusable.destroy();
     const spare = id === null && !request.forkFrom ? this.takeSpare(shape) : null;
     if (spare) {
       this.pendingId.add(spare);
-      return spare;
+      return { session: spare, launched: false };
     }
 
     const args = [...request.args, ...resumeArgs(request), ...nameArgs(request.name)];
@@ -513,7 +536,7 @@ class ClaudeSessionPool {
     const session = new ClaudeSession(shape, child, (gone) => this.forget(gone));
     session.cliSessionId = id;
     this.pendingId.add(session);
-    return session;
+    return { session, launched: true };
   }
 
   private attach(request: AttachRequest): ClaudeSession {

@@ -85,6 +85,33 @@ test("le process réutilisé ne reçoit pas de `-r` : il est déjà dans la sess
   expect(lignes(argsFile)).not.toContain("-r");
 });
 
+test("un process gardé qui meurt sans répondre au tour suivant le laisse repartir sur un process neuf", async () => {
+  process.env.PUPITRE_CLAUDE_BIN = join(import.meta.dir, "fake-bins/fake-claude-dies-next-turn");
+  expect(etat(await tour())).toEqual({ type: "status", state: "done" });
+
+  const second = await tour({ cliSessionId: "S-persistant" });
+
+  expect(etat(second)).toEqual({ type: "status", state: "done" });
+  expect(second.filter((event) => event.type === "status" && event.state === "running")).toHaveLength(1);
+  expect(second.some((event) => event.type === "status" && event.state === "error")).toBe(false);
+  expect(lancements()).toBe(2);
+  expect(lignes(argsFile)).toContain("S-persistant");
+});
+
+test("un process neuf qui meurt sans répondre reste une erreur, sans nouvel essai", async () => {
+  process.env.PUPITRE_CLAUDE_BIN = join(import.meta.dir, "fake-bins/fake-claude-dies-next-turn");
+  await tour();
+  await tour({ cliSessionId: "S-persistant" });
+  expect(lancements()).toBe(2);
+
+  claudeSessions.shutdown();
+  process.env.PUPITRE_CLAUDE_BIN = "/bin/true";
+  const events = await tour({ cliSessionId: "S-persistant" });
+
+  expect(etat(events)).toEqual(expect.objectContaining({ type: "status", state: "error" }));
+  expect(lancements()).toBe(2);
+});
+
 test("une session inconnue est reprise par `-r` sur un process neuf", async () => {
   await tour({ cliSessionId: "S-deja-close" });
 

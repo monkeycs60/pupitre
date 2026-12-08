@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Répond au premier message reçu, puis meurt sans rien répondre au suivant.
+printf '%s\n' "$$" >> "${FAKE_PERSISTENT_PIDS:-/dev/null}"
+printf '%s\n' "$@" >> "${FAKE_PERSISTENT_ARGS:-/dev/null}"
+printf '{"type":"system","subtype":"init","session_id":"%s","model":"faux"}\n' \
+  "${FAKE_SESSION_ID:-S-persistant}"
+IFS= read -r ligne
+printf '{"type":"assistant","message":{"content":[{"type":"text","text":"recu"}]}}\n'
+printf '{"type":"result","subtype":"success","result":"ok"}\n'
+IFS= read -r ligne
+exit 0
