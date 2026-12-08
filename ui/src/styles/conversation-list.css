@@ -603,8 +603,41 @@ a.port-chip:hover {
   margin-bottom: 18px;
 }
 
+@property --live-sweep {
+  syntax: '<percentage>';
+  inherits: true;
+  initial-value: 80%;
+}
+
+@keyframes live-sweep {
+  from { --live-sweep: 80%; }
+  to { --live-sweep: 20%; }
+}
+
+/* Le reflet des cartes « En cours » n'a qu'une horloge, ici : chaque carte
+   lit --live-sweep par héritage. Une animation posée sur une carte la
+   déphaserait des autres. */
+.conv-section.is-live {
+  animation: live-sweep 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+}
+
 .conv-live-comet {
   border-radius: var(--r-xl);
+}
+
+.comet.conv-live-comet::before {
+  background: linear-gradient(90deg, transparent 32%, var(--live) 50%, transparent 68%)
+    var(--live-sweep) 0 / 250% 100% no-repeat;
+  animation: none;
+}
+
+.conv-row-state-live .shimmer-text.conv-row-activity-label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background-image: linear-gradient(90deg, var(--text-muted) 34%, var(--live) 50%, var(--text-muted) 66%);
+  background-position: var(--live-sweep) 0;
+  animation: none;
 }
 
 .conv-card {
@@ -623,6 +656,10 @@ a.port-chip:hover {
 }
 
 .conv-row-state-live .conv-card {
+  background:
+    linear-gradient(90deg, transparent 30%, color-mix(in srgb, var(--live) 13%, transparent) 50%, transparent 70%)
+      var(--live-sweep) 0 / 250% 100% no-repeat,
+    var(--sidebar-card);
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--accent-border) 45%, var(--sidebar-card)),
     0 8px 24px -12px color-mix(in srgb, var(--accent) 40%, transparent);
@@ -1405,6 +1442,11 @@ a.port-chip:hover {
   .navigation-row.is-landed .conv-row-dot::after,
   .navigation-row.is-landed .conv-row-title,
   .conv-row-dots i {
+    animation: none;
+  }
+
+  .conv-section.is-live {
+    --live-sweep: -100%;
     animation: none;
   }
 
