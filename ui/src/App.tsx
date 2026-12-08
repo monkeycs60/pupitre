@@ -73,7 +73,8 @@ import {
   type NavigationShortcutView,
 } from './navigationShortcuts'
 import { useInstance } from './useInstance'
-import { useUnreadConversations } from './useUnreadConversations'
+import { unreadCountsByProject, useUnreadConversations } from './useUnreadConversations'
+import { announceConversationUpdate } from './conversationUpdates'
 import { retryUntilAvailable } from './startupRetry'
 import { subscribeVisualFeedbackNavigation } from './visualFeedbackNavigation'
 import { createToolFileAccess, ToolFileContext } from './toolFiles'
@@ -170,7 +171,6 @@ function App() {
   const [newConversationDraft, setNewConversationDraft] = useState('')
   const [newConversationAttachments, setNewConversationAttachments] = useState<Attachment[]>([])
   const [conversationListVersion, setConversationListVersion] = useState(0)
-  const [railReadVersion, setRailReadVersion] = useState(0)
   const readSyncKeyRef = useRef<string | null>(null)
   const navigationShortcutRef = useRef<(view: NavigationShortcutView) => void>(() => {})
   const recentShortcutRef = useRef<() => void>(() => {})
@@ -232,15 +232,16 @@ function App() {
     }
     return Object.fromEntries([...conversations].map(([projectId, ids]) => [projectId, ids.size]))
   }, [fleet.items])
-  const attention = useUnreadConversations(railReadVersion)
+  // Le rail agrège les non-lus de TOUS les projets : un tour qui se termine
+  // ailleurs change la flotte, et c'est ce qui relit la liste des non-lus.
+  const fleetMembership = fleet.items.map((item) => item.id).sort().join(',')
+  const attention = useUnreadConversations(`${fleetMembership}|${conversationListVersion}`)
+  const unreadByProject = useMemo(() => unreadCountsByProject(attention.items), [attention.items])
   const nudges = useConversationNudges()
   const instance = useInstance(fleet.connected)
-  const ticketLinks = useTicketLinks(selectedProject?.id)
+  const refreshConversationList = useStableHandler(() => setConversationListVersion((current) => current + 1))
+  const ticketLinks = useTicketLinks(selectedProject?.id, refreshConversationList)
   useAppNotifications()
-
-  useEffect(() => {
-    setConversationListVersion((current) => current + 1)
-  }, [ticketLinks])
 
   useEffect(() => subscribeVisualFeedbackNavigation((target) => {
     window.dispatchEvent(new CustomEvent('pupitre:open-conversation', { detail: target }))
@@ -366,10 +367,12 @@ function App() {
   })
   const selectedConversationAnsweredTurn = selectedConversation?.answered_turn ?? 0
   const selectedConversationLastReadTurn = selectedConversation?.last_read_turn ?? 0
+  const selectedTitleLocked = selectedConversation?.title_locked ?? false
   useEffect(() => {
-    if (digestTitle === undefined || digestSummary === undefined) return
+    if (digestTitle === undefined || digestSummary === undefined || selectedConversationId === undefined) return
+    if (selectedTitleLocked) return
     setSelectedConversation((current) =>
-      current === null
+      current === null || (current.title === digestTitle && current.summary === digestSummary)
         ? current
         : {
             ...current,
@@ -377,8 +380,8 @@ function App() {
             summary: digestSummary,
           },
     )
-    setConversationListVersion((current) => current + 1)
-  }, [digestTitle, digestSummary])
+    announceConversationUpdate({ id: selectedConversationId, title: digestTitle, summary: digestSummary })
+  }, [digestTitle, digestSummary, selectedConversationId, selectedTitleLocked])
 
   useEffect(() => {
     if (workspaceView !== 'conversations' || selectedConversationId === undefined) return
@@ -386,9 +389,7 @@ function App() {
     setSelectedConversation((current) => current === null
       ? current
       : { ...current, last_read_turn: Math.max(current.last_read_turn ?? 0, selectedConversationAnsweredTurn) })
-    void markConversationRead(selectedConversationId, selectedConversationAnsweredTurn)
-      .then(() => setRailReadVersion((current) => current + 1))
-      .catch(() => {})
+    void markConversationRead(selectedConversationId, selectedConversationAnsweredTurn).catch(() => {})
   }, [workspaceView, selectedConversationId, selectedConversationAnsweredTurn, selectedConversationLastReadTurn])
   useEffect(() => {
     if (workspaceView !== 'conversations' || selectedConversationId === undefined) return
@@ -424,14 +425,6 @@ function App() {
     window.addEventListener('focus', handleWindowFocus)
     return () => window.removeEventListener('focus', handleWindowFocus)
   }, [workspaceView, selectedConversationId, answeredCount])
-
-  // Le rail agrège les non-lus de TOUS les projets : sans ce rafraîchissement,
-  // un tour qui se termine ailleurs restait invisible jusqu'au prochain
-  // rechargement de la liste du projet courant.
-  const fleetMembership = fleet.items.map((item) => item.id).sort().join(',')
-  useEffect(() => {
-    setRailReadVersion((current) => current + 1)
-  }, [fleetMembership])
 
   const selectedConversationIdRef = useRef(selectedConversationId)
   selectedConversationIdRef.current = selectedConversationId
@@ -642,7 +635,6 @@ function App() {
   })
   const stableStartFromContext = useStableHandler(handleStartFromContext)
   const stableConversationClosed = useStableHandler(handleConversationClosed)
-  const handleSidebarRead = useStableHandler(() => setRailReadVersion((current) => current + 1))
   const stableSectionSelect = useStableHandler((section: ProjectSection | null) => {
     setMobileNavigationOpen(false)
     track('project.tab', { tab: section ?? 'conversations' }, selectedProject?.id ?? null)
@@ -774,7 +766,6 @@ function App() {
               answered_turn: updated.answered_turn,
               digest_turn: updated.digest_turn,
             })
-        setRailReadVersion((current) => current + 1)
       })
       .catch(() => { readSyncKeyRef.current = null })
   }
@@ -881,7 +872,6 @@ function App() {
     const opened = await handleRoutineConversationSelect(item.project_id, item.id)
     if (!opened) return
     await attention.read(item)
-    setRailReadVersion((current) => current + 1)
   }
 
   function handleDesignSelect() {
@@ -1063,7 +1053,7 @@ function App() {
       const opened = await handleRoutineConversationSelect(projectId, conversationId, eventIds[0])
       if (opened) setJarvisHighlight(eventIds.length > 0 ? { conversationId, eventIds } : null)
     },
-    refreshConversations: () => setConversationListVersion((current) => current + 1),
+    refreshConversations: refreshConversationList,
     resolveTicketId: async (projectId, ticketKey) => {
       const conversations = await listProjectConversations(projectId)
       return conversations.find((conversation) => conversation.ticket_key === ticketKey)?.ticket_id ?? null
@@ -1131,14 +1121,8 @@ function App() {
           onOpenRunning={(item) => void handleRoutineConversationSelect(item.projectId, item.conversationId)}
           onOpenUnread={(item) => void handleAttentionOpen(item)}
           onOpenViewed={handleRecentOpen}
-          onRead={async (item) => {
-            await attention.read(item)
-            setRailReadVersion((current) => current + 1)
-          }}
-          onReadAll={async () => {
-            await attention.readAll()
-            setRailReadVersion((current) => current + 1)
-          }}
+          onRead={attention.read}
+          onReadAll={attention.readAll}
         />
         {/* Jarvis vit à côté de l'île : les contrôles de fenêtre gardent le
             bord droit, et son panneau s'ouvre sous lui. */}
@@ -1165,7 +1149,7 @@ function App() {
       <Rail
         selectedProject={selectedProject}
         projectListVersion={projectListVersion}
-        conversationListVersion={conversationListVersion + railReadVersion}
+        unreadByProject={unreadByProject}
         onProjectSelect={stableProjectSelect}
         onProjectCreated={stableProjectSelect}
         onProjectUpdated={handleRailProjectUpdated}
@@ -1190,7 +1174,6 @@ function App() {
         onAskJarvis={stableAskJarvis}
         onConversationClosed={stableConversationClosed}
         isCreatingConversation={isCreatingConversation}
-        onConversationRead={handleSidebarRead}
         conversationListVersion={conversationListVersion}
         runningSubtasks={runningSubtasks}
         workspaceView={workspaceView}

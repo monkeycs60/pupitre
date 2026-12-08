@@ -11,7 +11,3 @@ export function reuseUnchanged<T extends { id: string }>(previous: T[], next: T[
   })
   return identical ? previous : merged
 }
-
-export function sameContent<T>(previous: T, next: T): T {
-  return JSON.stringify(previous) === JSON.stringify(next) ? previous : next
-}

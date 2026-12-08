@@ -1,21 +1,24 @@
 import { memo, type CSSProperties, type MutableRefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { open } from '@tauri-apps/plugin-dialog'
-import { createProject, createProjectGroup, deleteProjectGroup, getUnreadConversationCounts, listProjectGroups, listProjects, reorderProjects, removeProject, updateProject, updateProjectGroup, type ProjectAppearancePatch } from './api'
+import { createProject, createProjectGroup, deleteProjectGroup, listProjectGroups, listProjects, reorderProjects, removeProject, updateProject, updateProjectGroup, type ProjectAppearancePatch } from './api'
 import type { Project, ProjectGroup, Provider, QuotaSnapshot, WorkspaceView } from './types'
 import { retryUntilAvailable } from './startupRetry'
 import { ProjectAvatar } from './ProjectAvatar'
 import { ProjectAppearancePanel, ProjectGroupMenu, ProjectMenu } from './ProjectActions'
 import { QuotaRings } from './QuotaBar'
-import { reuseUnchanged, sameContent } from './reuseUnchanged'
+import { reuseUnchanged } from './reuseUnchanged'
 
 /** Rail vertical (68 px) : bascule de projet. Les destinations globales
  *  vivent dans la barre de titre. */
 
+const NO_UNREAD: Record<string, number> = {}
+
 interface RailProps {
   selectedProject: Project | null
   projectListVersion: number
-  conversationListVersion?: number
+  /** Nombre de conversations à lire par projet. */
+  unreadByProject?: Record<string, number>
   onProjectSelect: (project: Project) => void
   onProjectCreated: (project: Project) => void
   onProjectRemoved?: (project: Project, remaining: Project[]) => void
@@ -226,7 +229,7 @@ function readArchiveOpen(): boolean {
 export const Rail = memo(function Rail({
   selectedProject,
   projectListVersion,
-  conversationListVersion = 0,
+  unreadByProject = NO_UNREAD,
   onProjectSelect,
   onProjectCreated,
   onProjectRemoved,
@@ -254,7 +257,6 @@ export const Rail = memo(function Rail({
   const dragGeometry = useRef<DragGeometry | null>(null)
   const [saving, setSaving] = useState(false)
   const [projects, setProjects] = useState<Project[]>([])
-  const [unreadByProject, setUnreadByProject] = useState<Record<string, number>>({})
   const [isLabelExpanded, setIsLabelExpanded] = useState(false)
   /** Dans la vue Claude Design, le rail reste déplié et occupe réellement sa
    *  colonne au lieu de déborder au survol. Le panneau y est une webview, une
@@ -276,14 +278,11 @@ export const Rail = memo(function Rail({
         void listProjectGroups().then((next) => {
           if (!ignore && Array.isArray(next)) setGroups((current) => reuseUnchanged(current, next.filter(isGroup)))
         }).catch(() => {})
-        void getUnreadConversationCounts().then((counts) => {
-          if (!ignore) setUnreadByProject((current) => sameContent(current, counts))
-        }).catch(() => {})
       })
     return () => {
       ignore = true
     }
-  }, [projectListVersion, conversationListVersion])
+  }, [projectListVersion])
 
   async function handleAddProject() {
     if (!window.__TAURI__) return

@@ -157,7 +157,6 @@ function groupedFetch(calls: Array<{ method: string; url: string; body: unknown 
     const method = init?.method ?? 'GET'
     const body = init?.body ? JSON.parse(String(init.body)) : null
     calls.push({ method, url, body })
-    if (url.includes('unread')) return Response.json({ p15: 2, rebuttal: 1 })
     if (url.endsWith('/api/project-groups') && method === 'POST') {
       const group = { id: 'g2', name: body.name, color: '#ff922b', created_at: '' }
       groups = [...groups, group]
@@ -177,7 +176,7 @@ function groupedFetch(calls: Array<{ method: string; url: string; body: unknown 
 test('un groupe se replie, garde son repli et additionne ses conversations à lire', async () => {
   const calls: Array<{ method: string; url: string; body: unknown }> = []
   globalThis.fetch = groupedFetch(calls)
-  const view = render(createElement(Rail, { selectedProject: null, projectListVersion: 0, workspaceView: 'conversations', onProjectSelect: () => {}, onProjectCreated: () => {} }))
+  const view = render(createElement(Rail, { selectedProject: null, projectListVersion: 0, unreadByProject: { p15: 2, rebuttal: 1 }, workspaceView: 'conversations', onProjectSelect: () => {}, onProjectCreated: () => {} }))
 
   const toggle = await screen.findByRole('button', { name: /^Groupe MMVD, 2 projets/ })
   const group = view.container.querySelector('.rail-group[data-group-id="g1"]')!

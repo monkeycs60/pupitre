@@ -27,6 +27,7 @@ import type { ProjectSection } from './projectSections'
 import { useRunningApplications } from './runningApplicationsStore'
 import { pushArchiveToast } from './archiveToast'
 import { reuseUnchanged } from './reuseUnchanged'
+import { applyConversationUpdate, subscribeConversationUpdates } from './conversationUpdates'
 import { toolPresentation } from './toolPresentation'
 import { TicketLinkIcons } from './TicketLinkIcons'
 import type { TicketLinks } from './ticketLinks'
@@ -51,7 +52,6 @@ interface SidebarProps {
   onConversationCreate: () => void
   onConversationCreateFromContext?: (seed: { ticketId?: string | null; branch: string | null; ticketKey?: string | null; originType?: 'problem' | null; originKey?: string | null }) => void
   onConversationClosed?: () => void
-  onConversationRead?: () => void
   onAskJarvis?: (question: string) => void
   /** Composer ouvert pour une conversation qui n'existe pas encore : rien ne
    *  doit alors être restauré à sa place. */
@@ -653,7 +653,6 @@ export const Sidebar = memo(function Sidebar({
   onAskJarvis,
   onConversationClosed,
   isCreatingConversation = false,
-  onConversationRead,
   conversationListVersion,
   runningSubtasks,
   activeFleet = [],
@@ -684,8 +683,6 @@ export const Sidebar = memo(function Sidebar({
   selectedConversationRef.current = selectedConversation
   const workspaceViewRef = useRef(workspaceView)
   workspaceViewRef.current = workspaceView
-  const onConversationReadRef = useRef(onConversationRead)
-  onConversationReadRef.current = onConversationRead
   const isCreatingConversationRef = useRef(isCreatingConversation)
   isCreatingConversationRef.current = isCreatingConversation
   /** Armé au changement de projet, consommé au premier chargement de liste
@@ -764,6 +761,13 @@ export const Sidebar = memo(function Sidebar({
     }
     return since
   }, [displayedActiveConversationIds, activeByConversation])
+  useEffect(() => subscribeConversationUpdates((update) => {
+    for (const [key, list] of conversationListCache) {
+      const next = applyConversationUpdate(list, update)
+      if (next !== list) conversationListCache.set(key, next)
+    }
+    setConversations((current) => applyConversationUpdate(current, update))
+  }), [])
   useEffect(() => {
     let ignore = false
     if (selectedProject === null) return
@@ -794,7 +798,7 @@ export const Sidebar = memo(function Sidebar({
             void markConversationRead(
               selectedLoadedConversation.id,
               selectedLoadedConversation.answered_turn ?? 0,
-            ).then(() => onConversationReadRef.current?.()).catch(() => {})
+            ).catch(() => {})
           }
           if (
             restoreProjectIdRef.current === selectedProject.id
@@ -900,9 +904,7 @@ export const Sidebar = memo(function Sidebar({
     const updated = { ...conversation, last_read_turn: lastReadTurn }
     setConversations((current) => current.map((item) => item.id === conversation.id ? updated : item))
     onConversationSelect(updated)
-    void markConversationRead(conversation.id, lastReadTurn)
-      .then(() => onConversationRead?.())
-      .catch(() => {})
+    void markConversationRead(conversation.id, lastReadTurn).catch(() => {})
   }
 
   async function handleConversationPin(conversation: Conversation) {

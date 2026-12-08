@@ -65,6 +65,7 @@ import type {
 } from './types'
 import type { QuotaThresholds } from './quotaSignals'
 import { httpUrl } from './transport'
+import { announceConversationUpdate } from './conversationUpdates'
 
 interface ErrorResponse {
   error?: string
@@ -1069,10 +1070,6 @@ export function listProjectConversations(
   return fetchJson(`/api/projects/${routeId(projectId)}/conversations?scope=${scope}`)
 }
 
-export function getUnreadConversationCounts(): Promise<Record<string, number>> {
-  return fetchJson('/api/conversations/unread-counts')
-}
-
 export function listUnreadConversations(signal?: AbortSignal): Promise<UnreadConversation[]> {
   return fetchJson('/api/conversations/unread', { signal })
 }
@@ -1241,14 +1238,20 @@ export function setConversationPinned(
 }
 
 /** Sans `lastReadTurn`, le sidecar marque lu jusqu'au digest courant. */
-export function markConversationRead(
+export async function markConversationRead(
   conversationId: string,
   lastReadTurn?: number,
 ): Promise<Conversation> {
-  return fetchJson(
+  const conversation = await fetchJson<Conversation>(
     `/api/conversations/${routeId(conversationId)}/read`,
     jsonPost({ lastReadTurn: lastReadTurn ?? null }),
   )
+  announceConversationUpdate({
+    id: conversation.id,
+    answered_turn: conversation.answered_turn,
+    last_read_turn: conversation.last_read_turn,
+  })
+  return conversation
 }
 
 export function renameConversation(

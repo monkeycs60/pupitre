@@ -1015,3 +1015,24 @@ test('une lettre tapée dans la liste ouvre le filtre, un raccourci ou une touch
   expect(document.activeElement).toBe(input)
   expect(document.querySelector('.conversation-filter-input')!.classList.contains('is-open')).toBe(true)
 })
+
+test('une conversation lue ailleurs perd son point dans la liste sans la recharger', async () => {
+  const { announceConversationUpdate } = await import('./conversationUpdates')
+  const unread: Conversation = {
+    ...startedConversation,
+    id: 'conversation-lue-ailleurs',
+    title: 'Lue ailleurs',
+    answered_turn: 3,
+    last_read_turn: 1,
+  }
+  installApi([], () => Promise.reject(new Error('aucun lancement attendu')), [unread])
+  renderSidebar()
+
+  await waitFor(() => expect(document.querySelector('.conv-row-dot')).not.toBeNull())
+  const listRequests = () => (globalThis.fetch as unknown as ReturnType<typeof mock>).mock.calls
+    .filter(([input]) => String(input).includes('/conversations?scope=')).length
+  const before = listRequests()
+  announceConversationUpdate({ id: unread.id, answered_turn: 3, last_read_turn: 3 })
+  await waitFor(() => expect(document.querySelector('.conv-row-dot')).toBeNull())
+  expect(listRequests()).toBe(before)
+})

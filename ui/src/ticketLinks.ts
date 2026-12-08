@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { getProjectDashboard } from './api'
 import { reconnectDelayMs } from './backoff'
 import { webSocketUrl } from './transport'
@@ -99,9 +99,12 @@ export function sameTicketLinks(left: Map<string, TicketLinks>, right: Map<strin
 }
 
 /** Le tableau de bord se lit en base côté sidecar : l'appel est bon marché,
- *  un chargement par projet suffit. */
-export function useTicketLinks(projectId: string | undefined): Map<string, TicketLinks> {
+ *  un chargement par projet suffit. `onChange` ne part que pour un changement
+ *  survenu après le premier chargement du projet. */
+export function useTicketLinks(projectId: string | undefined, onChange?: () => void): Map<string, TicketLinks> {
   const [index, setIndex] = useState<Map<string, TicketLinks>>(EMPTY_INDEX)
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
 
   useEffect(() => {
     setIndex(EMPTY_INDEX)
@@ -110,11 +113,15 @@ export function useTicketLinks(projectId: string | undefined): Map<string, Ticke
     let socket: WebSocket | null = null
     let retryTimer: ReturnType<typeof setTimeout> | undefined
     let failedAttempts = 0
+    let applied: Map<string, TicketLinks> | null = null
     const controller = new AbortController()
     const apply = (payload: DashboardPayload) => {
       if (ignore) return
       const next = ticketLinksIndex(payload)
+      const changed = applied !== null && !sameTicketLinks(applied, next)
+      applied = next
       setIndex((current) => (sameTicketLinks(current, next) ? current : next))
+      if (changed) onChangeRef.current?.()
     }
     const connect = () => {
       if (ignore) return

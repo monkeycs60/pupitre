@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { reuseUnchanged, sameContent } from './reuseUnchanged'
+import { reuseUnchanged } from './reuseUnchanged'
 
 test('rend le tableau précédent quand la liste rechargée est identique', () => {
   const previous = [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }]
@@ -23,11 +23,4 @@ test('un réordonnancement seul donne un nouveau tableau aux mêmes objets', () 
   expect(merged).not.toBe(previous)
   expect(merged[0]).toBe(previous[1])
   expect(merged[1]).toBe(previous[0])
-})
-
-test('sameContent garde la valeur précédente à contenu égal', () => {
-  const previous = { a: 1, b: 2 }
-  expect(sameContent(previous, { a: 1, b: 2 })).toBe(previous)
-  const changed = { a: 1, b: 3 }
-  expect(sameContent(previous, changed)).toBe(changed)
 })
