@@ -172,6 +172,7 @@ function App() {
   const [newConversationAttachments, setNewConversationAttachments] = useState<Attachment[]>([])
   const [conversationListVersion, setConversationListVersion] = useState(0)
   const readSyncKeyRef = useRef<string | null>(null)
+  const liveTurnsRef = useRef<{ conversationId: string | null; count: number }>({ conversationId: null, count: 0 })
   const navigationShortcutRef = useRef<(view: NavigationShortcutView) => void>(() => {})
   const recentShortcutRef = useRef<() => void>(() => {})
   const [projectListVersion, setProjectListVersion] = useState(0)
@@ -365,8 +366,6 @@ function App() {
     setActivityOpen(false)
     void handleRoutineConversationSelect(item.project_id, item.id)
   })
-  const selectedConversationAnsweredTurn = selectedConversation?.answered_turn ?? 0
-  const selectedConversationLastReadTurn = selectedConversation?.last_read_turn ?? 0
   const selectedTitleLocked = selectedConversation?.title_locked ?? false
   useEffect(() => {
     if (digestTitle === undefined || digestSummary === undefined || selectedConversationId === undefined) return
@@ -384,13 +383,19 @@ function App() {
   }, [digestTitle, digestSummary, selectedConversationId, selectedTitleLocked])
 
   useEffect(() => {
+    function countLiveTurn(event: Event) {
+      const conversationId = (event as CustomEvent<{ conversationId?: string }>).detail?.conversationId
+      if (conversationId !== undefined && conversationId === liveTurnsRef.current.conversationId) liveTurnsRef.current.count += 1
+    }
+    window.addEventListener('pupitre:turn-complete', countLiveTurn)
+    return () => window.removeEventListener('pupitre:turn-complete', countLiveTurn)
+  }, [])
+  useEffect(() => {
     if (workspaceView !== 'conversations' || selectedConversationId === undefined) return
-    if (selectedConversationAnsweredTurn <= selectedConversationLastReadTurn) return
-    setSelectedConversation((current) => current === null
-      ? current
-      : { ...current, last_read_turn: Math.max(current.last_read_turn ?? 0, selectedConversationAnsweredTurn) })
-    void markConversationRead(selectedConversationId, selectedConversationAnsweredTurn).catch(() => {})
-  }, [workspaceView, selectedConversationId, selectedConversationAnsweredTurn, selectedConversationLastReadTurn])
+    liveTurnsRef.current = { conversationId: selectedConversationId, count: 0 }
+    readSyncKeyRef.current = null
+    handleConversationRead()
+  }, [workspaceView, selectedConversationId])
   useEffect(() => {
     if (workspaceView !== 'conversations' || selectedConversationId === undefined) return
     const conversationId = selectedConversationId
@@ -424,7 +429,7 @@ function App() {
     }
     window.addEventListener('focus', handleWindowFocus)
     return () => window.removeEventListener('focus', handleWindowFocus)
-  }, [workspaceView, selectedConversationId, answeredCount])
+  }, [workspaceView, selectedConversationId])
 
   const selectedConversationIdRef = useRef(selectedConversationId)
   selectedConversationIdRef.current = selectedConversationId
@@ -747,18 +752,22 @@ function App() {
 
   /**
    * Le nombre de tours n'est pas déductible ici : la page d'événements chargée
-   * peut ne couvrir que la fin du fil. Le sidecar cale donc lui-même la lecture
-   * sur son dernier tour répondu, et c'est ce tour qui rend une conversation
-   * à lire — d'où la clé de synchronisation.
+   * peut ne couvrir que la fin du fil, et ses pages plus anciennes arrivent
+   * après coup. Le sidecar cale donc lui-même la lecture sur son dernier tour
+   * répondu ; côté interface, seuls les tours terminés en direct depuis
+   * l'ouverture rendent un nouveau marquage nécessaire.
    */
   function handleConversationRead() {
     if (selectedConversation === null) return
-    const syncKey = `${selectedConversation.id}:${answeredCount}`
+    const syncKey = `${selectedConversation.id}:${liveTurnsRef.current.count}`
     if (readSyncKeyRef.current === syncKey) return
     readSyncKeyRef.current = syncKey
     void markConversationRead(selectedConversation.id)
       .then((updated) => {
         setSelectedConversation((current) => current === null || current.id !== updated.id
+          || (current.last_read_turn === updated.last_read_turn
+            && current.answered_turn === updated.answered_turn
+            && current.digest_turn === updated.digest_turn)
           ? current
           : {
               ...current,
@@ -869,9 +878,7 @@ function App() {
   }
 
   async function handleAttentionOpen(item: UnreadConversation) {
-    const opened = await handleRoutineConversationSelect(item.project_id, item.id)
-    if (!opened) return
-    await attention.read(item)
+    await handleRoutineConversationSelect(item.project_id, item.id)
   }
 
   function handleDesignSelect() {

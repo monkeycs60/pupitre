@@ -164,7 +164,7 @@ export function useConversationEvents(
         }
 
         if (event.type === 'status' && event.state !== 'running') {
-          window.dispatchEvent(new Event('pupitre:turn-complete'))
+          window.dispatchEvent(new CustomEvent('pupitre:turn-complete', { detail: { conversationId: id } }))
         }
 
         if (buffer !== null) buffer.push(event)
