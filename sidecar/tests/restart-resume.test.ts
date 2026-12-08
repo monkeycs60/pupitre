@@ -13,6 +13,7 @@ const NOW = Date.parse("2026-12-08T15:00:00.000Z");
 const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 
 let convs: ConversationStore;
+let db: ReturnType<typeof openDb>;
 let projectId: string;
 let activity: ConversationActivity;
 let started: Array<{ id: string; prompt: string; autoResume?: boolean }>;
@@ -30,7 +31,7 @@ function turn(id: string, prompt: string, end: { state: "done" | "error"; error?
 }
 
 beforeEach(() => {
-  const db = openDb(mkdtempSync(join(tmpdir(), "pupitre-reprise-")));
+  db = openDb(mkdtempSync(join(tmpdir(), "pupitre-reprise-")));
   projectId = new ProjectStore(db).create({ name: "p", path: "/tmp/p" }).id;
   convs = new ConversationStore(db);
   activity = new ConversationActivity();
@@ -130,4 +131,19 @@ test("attend le délai avant de relancer", async () => {
   expect(started).toHaveLength(0);
   await Bun.sleep(60);
   expect(started.map((item) => item.id)).toEqual([id]);
+});
+
+test("borne la recherche au premier événement de la fenêtre, malgré les trous d'identifiants", () => {
+  const id = conversation("trous");
+  for (const minutes of [400, 300, 200, 100, 10]) convs.appendEvent(id, { type: "text-delta", text: `${minutes}` }, minutesAgo(minutes));
+  const ids = (db.query("SELECT id FROM events WHERE conversation_id = ? ORDER BY id").all(id) as Array<{ id: number }>).map((row) => row.id);
+  db.query("DELETE FROM events WHERE id IN (?, ?)").run(ids[1], ids[3]);
+  const inWindow = (since: string) => {
+    const first = convs.firstEventIdSince(since);
+    return first === null ? [] : ids.filter((eventId, index) => index !== 1 && index !== 3 && eventId >= first);
+  };
+  expect(inWindow(minutesAgo(250))).toEqual([ids[2], ids[4]]);
+  expect(inWindow(minutesAgo(150))).toEqual([ids[4]]);
+  expect(inWindow(minutesAgo(500))).toEqual([ids[0], ids[2], ids[4]]);
+  expect(convs.firstEventIdSince("9999-01-01T00:00:00.000Z")).toBeNull();
 });

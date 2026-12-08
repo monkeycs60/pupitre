@@ -789,13 +789,32 @@ export class ConversationStore {
     return result.changes;
   }
 
+  firstEventIdSince(since: string): number | null {
+    const bounds = this.db.query("SELECT MIN(id) AS low, MAX(id) AS high FROM events").get() as
+      { low: number | null; high: number | null };
+    if (bounds.low === null || bounds.high === null) return null;
+    const firstFrom = this.db.query("SELECT id, created_at FROM events WHERE id >= ? ORDER BY id LIMIT 1");
+    let low = bounds.low;
+    let high = bounds.high + 1;
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2);
+      const row = firstFrom.get(middle) as { id: number; created_at: string } | null;
+      if (!row || row.created_at >= since) high = middle;
+      else low = row.id + 1;
+    }
+    return low > bounds.high ? null : low;
+  }
+
   listRestartInterruptions(since: string, limit: number): RestartInterruption[] {
+    const firstId = this.firstEventIdSince(since);
+    if (firstId === null) return [];
     const rows = this.db.query(`
       WITH last_status AS (
         SELECT events.conversation_id AS conversation_id, MAX(events.id) AS id
         FROM events
         INNER JOIN conversations c ON c.id = events.conversation_id
-        WHERE c.deleted_at IS NULL
+        WHERE events.id >= ?
+          AND c.deleted_at IS NULL
           AND c.archived = 0
           AND c.handoff_pending = 0
           AND COALESCE(c.origin_type, '') <> 'promotion'
@@ -833,7 +852,7 @@ export class ConversationStore {
         AND COALESCE(json_extract(prompt_payload, '$.autoResume'), 0) = 0
       ORDER BY last_activity_at DESC
       LIMIT ?
-    `).all(INTERRUPTED_BY_RESTART, since, limit) as Array<{
+    `).all(firstId, INTERRUPTED_BY_RESTART, since, limit) as Array<{
       conversation_id: string;
       status_id: number;
       last_activity_at: string;
