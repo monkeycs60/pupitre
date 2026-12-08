@@ -164,10 +164,10 @@
   /* Repos et relief ont chacun huit couches, épaisseurs à zéro comprises :
      si les deux listes n'ont pas le même nombre de couches, la transition
      du focus saute d'un état à l'autre. */
-  --composer-side-1: color-mix(in srgb, var(--bg-panel) 62%, #000000);
-  --composer-side-2: color-mix(in srgb, var(--bg-panel) 56%, #000000);
-  --composer-side-3: color-mix(in srgb, var(--bg-panel) 50%, #000000);
-  --composer-side-4: color-mix(in srgb, var(--bg-panel) 44%, #000000);
+  --composer-side-1: color-mix(in srgb, var(--bg-panel) 94%, #ffffff);
+  --composer-side-2: color-mix(in srgb, var(--bg-panel) 95.5%, #ffffff);
+  --composer-side-3: color-mix(in srgb, var(--bg-panel) 97%, #ffffff);
+  --composer-side-4: color-mix(in srgb, var(--bg-panel) 98.5%, #ffffff);
   --shadow-composer-rest:
     inset 0 1px 0 rgba(255, 255, 255, 0),
     inset 0 -12px 20px -16px rgba(0, 0, 0, 0),
@@ -184,9 +184,9 @@
     0 3px 0 var(--composer-side-2),
     0 4.5px 0 var(--composer-side-3),
     0 6px 0 var(--composer-side-4),
-    0 9px 12px -4px rgba(0, 0, 0, 0.5),
+    0 8px 10px -3px rgba(0, 0, 0, 0.65),
     0 12px 32px -18px rgba(0, 0, 0, 0);
-  --bg-composer-lift: color-mix(in srgb, var(--bg-panel) 94%, #ffffff);
+  --bg-composer-lift: color-mix(in srgb, var(--bg-panel) 92%, #ffffff);
 
   /* Typographie */
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
