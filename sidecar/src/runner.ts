@@ -1,3 +1,4 @@
+import { batchDeltas } from "./delta-batch";
 import type { Conversation, ConversationStore } from "./stores/conversations";
 import type { Project, ProjectStore } from "./stores/projects";
 import type { MediaStore } from "./media";
@@ -267,13 +268,14 @@ export class ConversationRunner {
     const withAssistantMedia = this.assistantMedia(project, conv);
     let lastUsage: Extract<AppEvent, { type: "usage" }> | null = null;
 
-    const persist = (event: AppEvent) => {
+    const deltas = batchDeltas((event) => {
       if (event.type === "usage") lastUsage = event;
       // Les events de quota restent des events de conversation (replay intact)
       // ET alimentent le tracker global au passage.
       this.quotas.ingest(event);
       this.broadcast(conversationId, this.convs.appendStoredEvent(conversationId, event));
-    };
+    });
+    const persist = deltas.push;
 
     this.active.set(conversationId, {
       controller,
@@ -381,6 +383,11 @@ export class ConversationRunner {
       };
       await runProviderTurn(conv.provider, opts, emit);
     } finally {
+      try {
+        deltas.flush();
+      } catch (error) {
+        console.error("Écriture du dernier fragment de réponse impossible", error);
+      }
       trackCommits();
       try {
         this.convs.compactTextDeltas(conversationId);
@@ -589,10 +596,10 @@ export class ConversationRunner {
     const done = new Promise<void>((resolve) => {
       finish = resolve;
     });
-    const persist = (event: AppEvent) => {
+    const persist = batchDeltas((event) => {
       this.quotas.ingest(event);
       this.broadcast(conversationId, this.convs.appendStoredEvent(conversationId, event));
-    };
+    }).push;
     const entry: ActiveTurn = {
       controller,
       done,

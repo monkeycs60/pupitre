@@ -1,3 +1,4 @@
+import { batchDeltas } from "./delta-batch";
 import type { Database } from "bun:sqlite";
 import { INTERRUPTED_BY_RESTART, type AppEvent, type Provider, type StoredEvent } from "./events";
 import type { ConversationStore } from "./stores/conversations";
@@ -284,14 +285,17 @@ export class SubtaskRunner {
     // Objet mutable plutôt qu'une variable locale : `emit` est une closure, et
     // l'analyse de flux de TS ne suit pas les affectations faites dedans.
     const outcome: { terminal: SubtaskStatus | null } = { terminal: null };
-    const emit = (event: AppEvent) => {
-      if (event.type === "status" && event.state !== "running") {
-        outcome.terminal = event.state;
-      }
+    const deltas = batchDeltas((event) => {
       this.quotas.ingest(event);
       // Les events de la subtask vivent dans la table events sous SON id : le
       // replay HTTP et le WS par conversation marchent tels quels.
       this.broadcast(subtask.id, this.convs.appendStoredEvent(subtask.id, event));
+    });
+    const emit = (event: AppEvent) => {
+      if (event.type === "status" && event.state !== "running") {
+        outcome.terminal = event.state;
+      }
+      deltas.push(event);
     };
 
     try {
@@ -342,6 +346,7 @@ export class SubtaskRunner {
       emit({ type: "status", state: "error", error: String(error) });
     } finally {
       try {
+        deltas.flush();
         this.convs.compactTextDeltas(subtask.id);
       } catch (error) {
         console.error("Compaction des deltas de sous-tâche impossible", error);

@@ -664,6 +664,7 @@ export class ConversationStore {
       const result = this.db
         .query("INSERT INTO events (conversation_id, payload, created_at) VALUES (?, ?, ?)")
         .run(conversationId, JSON.stringify(event), createdAt);
+      if (event.type === "text-delta" || event.type === "reasoning-delta") return Number(result.lastInsertRowid);
       const messageIncrement = messageCountIncrement(event.type, assistantResponseCounted);
       const resumes = event.type === "user-message" ? 1 : 0;
       this.db.query(

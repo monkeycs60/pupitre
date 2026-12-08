@@ -528,9 +528,18 @@ test("appendEvent annule l'insertion si la mise à jour de conversation échoue"
     END;
   `);
 
-  expect(() => convs.appendEvent(c.id, { type: "text-delta", text: "perdu" }))
+  expect(() => convs.appendEvent(c.id, { type: "text-final", text: "perdu" }))
     .toThrow("mise à jour refusée");
   expect(convs.listEvents(c.id)).toEqual([]);
+});
+
+test("un fragment de réponse s'écrit sans réécrire la ligne de la conversation", () => {
+  const c = convs.create({ projectId, provider: "claude", model: "opus", firstMessage: "x" });
+  const before = convs.get(c.id)!.updated_at;
+  convs.appendEvent(c.id, { type: "text-delta", text: "a" }, "2099-01-01T00:00:00.000Z");
+  convs.appendEvent(c.id, { type: "reasoning-delta", text: "b" }, "2099-01-01T00:00:00.000Z");
+  expect(convs.get(c.id)!.updated_at).toBe(before);
+  expect(convs.listEvents(c.id).map((event) => event.type)).toEqual(["text-delta", "reasoning-delta"]);
 });
 
 test("les ids d'événements sont uniques entre conversations", () => {
