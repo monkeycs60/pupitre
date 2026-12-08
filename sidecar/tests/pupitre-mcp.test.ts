@@ -98,13 +98,17 @@ test("publish_html_document transmet un document au sidecar local", async () => 
   });
 });
 
-test("read_sibling_conversation relaie le brief en texte", async () => {
+test("read_sibling_conversation relaie le brief en texte, suivi de ses photos", async () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
     fetch(request) {
       const url = new URL(request.url);
       const { pathname } = url;
+      if (pathname === "/api/conversations/conversation-1/media/maquette.png") {
+        return new Response(png, { headers: { "content-type": "image/png" } });
+      }
       expect(pathname).toBe("/api/conversations/conversation-1/brief");
       expect(url.searchParams.get("source")).toBe("parent-1");
       return Response.json({
@@ -116,6 +120,7 @@ test("read_sibling_conversation relaie le brief en texte", async () => {
           { role: "user", text: "Bonjour" },
           { role: "assistant", text: "Salut, voici le plan." },
         ],
+        images: [{ name: "maquette.png", label: "ecran-checkout.png" }],
       });
     },
   });
@@ -135,12 +140,14 @@ test("read_sibling_conversation relaie le brief en texte", async () => {
   const result = await client.callTool({
     name: "read_sibling_conversation",
     arguments: { conversation_id: "conversation-1" },
-  }) as { content: Array<{ type: string; text?: string }>; isError?: boolean };
+  }) as { content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>; isError?: boolean };
 
   expect(result.isError).toBeFalsy();
   expect(result.content[0]?.text).toContain("# Reprise TECH-7");
   expect(result.content[0]?.text).toContain("Résumé utile");
   expect(result.content[0]?.text).toContain("Salut, voici le plan.");
+  expect(result.content[0]?.text).toContain("Photos jointes ci-dessous, de la plus ancienne à la plus récente : ecran-checkout.png.");
+  expect(result.content.slice(1)).toEqual([{ type: "image", data: Buffer.from(png).toString("base64"), mimeType: "image/png" }]);
 });
 
 test("read_conversation retrouve une conversation d'un autre projet par son titre", async () => {

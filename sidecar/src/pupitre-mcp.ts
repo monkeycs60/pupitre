@@ -83,6 +83,39 @@ async function remoteFailure(origin: string, response: Response): Promise<string
   return response.status === 502 ? message : `${origin} : ${message}`;
 }
 
+async function withConversationImages(
+  conversationUrl: string,
+  images: Array<{ name: string; label: string }>,
+  body: string,
+): Promise<{ content: ToolContent[] }> {
+  const content: ToolContent[] = [];
+  const joined: string[] = [];
+  const missing: string[] = [];
+  for (const image of images.slice(-MAX_CONVERSATION_IMAGES)) {
+    const response = await fetch(`${conversationUrl}/media/${encodeURIComponent(image.name)}`).catch(() => null);
+    const mimeType = response?.headers.get("content-type")?.split(";", 1)[0]?.trim() ?? "";
+    if (!response?.ok || !mimeType.startsWith("image/")) {
+      missing.push(`${image.label} (indisponible)`);
+      continue;
+    }
+    const bytes = await response.arrayBuffer();
+    if (bytes.byteLength > MAX_CONVERSATION_IMAGE_BYTES) {
+      missing.push(`${image.label} (trop lourde)`);
+      continue;
+    }
+    content.push({ type: "image", data: Buffer.from(bytes).toString("base64"), mimeType });
+    joined.push(image.label);
+  }
+  const notes: string[] = [];
+  if (joined.length > 0) notes.push(`Photos jointes ci-dessous, de la plus ancienne à la plus récente : ${joined.join(", ")}.`);
+  if (images.length > MAX_CONVERSATION_IMAGES) {
+    notes.push(`${images.length - MAX_CONVERSATION_IMAGES} photos plus anciennes ne sont pas jointes.`);
+  }
+  if (missing.length > 0) notes.push(`Photos non jointes : ${missing.join(", ")}.`);
+  const textBody = notes.length > 0 ? `${body}\n\n${notes.join("\n")}` : body;
+  return { content: [{ type: "text", text: textBody }, ...content] };
+}
+
 function truncatedDiscussion(contentMd: string, origin?: string): string {
   const body = contentMd.length > FULL_DISCUSSION_MAX
     ? `[Début tronqué : ${contentMd.length - FULL_DISCUSSION_MAX} caractères omis]\n\n${contentMd.slice(-FULL_DISCUSSION_MAX)}`
@@ -264,7 +297,8 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
   });
   server.registerTool("read_sibling_conversation", {
     title: "Lire une conversation Pupitre liée",
-    description: "Rend le titre, le résumé, le dernier débrief et les derniers échanges d’une autre conversation Pupitre liée au ticket courant.",
+    description: "Rend le titre, le résumé, le dernier débrief et les derniers échanges d’une autre conversation Pupitre liée au ticket courant, "
+      + "suivis des six dernières photos qui y sont jointes.",
     inputSchema: {
       conversation_id: z.string().describe("Id de la conversation à lire."),
     },
@@ -276,7 +310,11 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
       const response = await fetch(url);
       if (!response.ok) throw new Error(await errorMessage(response));
       const brief = await response.json() as ConversationBrief;
-      return text(renderConversationBrief(brief));
+      return await withConversationImages(
+        `${baseUrl()}/api/conversations/${encodeURIComponent(args.conversation_id)}`,
+        brief.images ?? [],
+        renderConversationBrief(brief),
+      );
     } catch (error) {
       return text(`Lecture impossible : ${error instanceof Error ? error.message : String(error)}`, true);
     }
@@ -319,33 +357,7 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
           const { contentMd } = await response.json() as { contentMd: string };
           body = truncatedDiscussion(contentMd, source.origin);
         }
-        const images = brief.images ?? [];
-        const content: ToolContent[] = [];
-        const joined: string[] = [];
-        const missing: string[] = [];
-        for (const image of images.slice(-MAX_CONVERSATION_IMAGES)) {
-          const response = await fetch(`${conversationUrl}/media/${encodeURIComponent(image.name)}`).catch(() => null);
-          const mimeType = response?.headers.get("content-type")?.split(";", 1)[0]?.trim() ?? "";
-          if (!response?.ok || !mimeType.startsWith("image/")) {
-            missing.push(`${image.label} (indisponible)`);
-            continue;
-          }
-          const bytes = await response.arrayBuffer();
-          if (bytes.byteLength > MAX_CONVERSATION_IMAGE_BYTES) {
-            missing.push(`${image.label} (trop lourde)`);
-            continue;
-          }
-          content.push({ type: "image", data: Buffer.from(bytes).toString("base64"), mimeType });
-          joined.push(image.label);
-        }
-        const notes: string[] = [];
-        if (joined.length > 0) notes.push(`Photos jointes ci-dessous, de la plus ancienne à la plus récente : ${joined.join(", ")}.`);
-        if (images.length > MAX_CONVERSATION_IMAGES) {
-          notes.push(`${images.length - MAX_CONVERSATION_IMAGES} photos plus anciennes ne sont pas jointes.`);
-        }
-        if (missing.length > 0) notes.push(`Photos non jointes : ${missing.join(", ")}.`);
-        const textBody = notes.length > 0 ? `${body}\n\n${notes.join("\n")}` : body;
-        return { content: [{ type: "text" as const, text: textBody }, ...content] };
+        return await withConversationImages(conversationUrl, brief.images ?? [], body);
       };
 
       for (const source of sources) {
