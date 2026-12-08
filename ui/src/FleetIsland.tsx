@@ -7,6 +7,8 @@ import { morphFromTrigger } from './morph'
 import { formatShortDuration } from './formatActiveDuration'
 import { toolPresentation, type ToolCategory, type ToolPresentation } from './toolPresentation'
 import { Icon, type IconName } from './Icon'
+import { IslandDrop } from './IslandDrop'
+import { summarizeAnnouncement, useIslandAnnouncement, type AnnouncedRun, type IslandAnnouncement } from './islandAnnouncement'
 
 const KIND_LABELS: Record<FleetItem['kind'], string> = {
   turn: 'Tour',
@@ -68,8 +70,42 @@ function moveRowFocus(root: HTMLElement | null, event: ReactKeyboardEvent) {
 
 const UNREAD_PING_MS = 15_000
 const UNREAD_BUMP_MS = 1_500
+const DEPARTURE_HOLD_MS = 2_000
+const DEPARTURE_MEMORY_MS = 60_000
 
-export function FleetIsland({ items, unread, recent, recentError = false, open, shortcutPresses = 0, switchIndex = null, onOpenChange, onRecentRefresh, onOpenRunning, onOpenUnread, onOpenViewed, onRead, onReadAll }: {
+/**
+ * La liste « à lire » se rafraîchit souvent avant que l'annonce du tour fini
+ * n'arrive : sans cette retenue, le badge compterait la conversation avant
+ * que la goutte de l'île l'atteigne.
+ */
+function useHeldFromBadge(items: FleetItem[], unread: UnreadConversation[], announcement: IslandAnnouncement | null, now: number): Set<string> {
+  const runningKey = items.map((item) => item.conversationId).join('|')
+  const unreadKey = unread.map((item) => item.id).join('|')
+  const announcedKey = announcement?.runs.map((run) => run.conversationId).join('|') ?? ''
+  const [tracked, setTracked] = useState({ running: runningKey, unread: unreadKey, announced: announcedKey, at: {} as Record<string, number> })
+  if (tracked.running !== runningKey || tracked.unread !== unreadKey || tracked.announced !== announcedKey) {
+    const stamp = Date.now()
+    const at = Object.fromEntries(Object.entries(tracked.at).filter(([, when]) => stamp - when < DEPARTURE_MEMORY_MS))
+    const still = new Set(items.map((item) => item.conversationId))
+    const unreadBefore = new Set(tracked.unread.split('|'))
+    for (const id of tracked.running.split('|')) {
+      if (!id || still.has(id)) continue
+      if (unreadBefore.has(id)) delete at[id]
+      else at[id] = stamp
+    }
+    const announcedNow = new Set(announcedKey.split('|'))
+    for (const id of tracked.announced.split('|')) {
+      if (id && !announcedNow.has(id)) delete at[id]
+    }
+    setTracked({ running: runningKey, unread: unreadKey, announced: announcedKey, at })
+  }
+  const announced = new Set(announcedKey.split('|'))
+  return new Set(Object.entries(tracked.at)
+    .filter(([id, when]) => announced.has(id) || now - when < DEPARTURE_HOLD_MS)
+    .map(([id]) => id))
+}
+
+export function FleetIsland({ items, unread, recent, recentError = false, open, shortcutPresses = 0, switchIndex = null, onOpenChange, onRecentRefresh, onOpenRunning, onOpenUnread, onOpenViewed, onOpenAnnounced, onRead, onReadAll }: {
   items: FleetItem[]
   unread: UnreadConversation[]
   recent: ViewedConversation[] | null
@@ -82,6 +118,7 @@ export function FleetIsland({ items, unread, recent, recentError = false, open, 
   onOpenRunning: (item: FleetItem) => void
   onOpenUnread: (item: UnreadConversation) => void
   onOpenViewed: (item: ViewedConversation) => void
+  onOpenAnnounced?: (run: AnnouncedRun) => void
   onRead?: (item: UnreadConversation) => Promise<void>
   onReadAll: () => Promise<void>
 }) {
@@ -95,11 +132,14 @@ export function FleetIsland({ items, unread, recent, recentError = false, open, 
   const [focusFirstRow, setFocusFirstRow] = useState(false)
   const now = useNow(1000)
   const windowActive = useWindowActive()
-  const [unreadSeen, setUnreadSeen] = useState({ count: unread.length, bumps: 0, bumpedAt: -Infinity })
-  if (unreadSeen.count !== unread.length) {
-    setUnreadSeen(unread.length > unreadSeen.count
-      ? { count: unread.length, bumps: unreadSeen.bumps + 1, bumpedAt: Date.now() }
-      : { ...unreadSeen, count: unread.length })
+  const announcement = useIslandAnnouncement()
+  const held = useHeldFromBadge(items, unread, announcement, now)
+  const badgeCount = unread.filter((item) => !held.has(item.id)).length
+  const [unreadSeen, setUnreadSeen] = useState({ count: badgeCount, bumps: 0, bumpedAt: -Infinity })
+  if (unreadSeen.count !== badgeCount) {
+    setUnreadSeen(badgeCount > unreadSeen.count
+      ? { count: badgeCount, bumps: unreadSeen.bumps + 1, bumpedAt: Date.now() }
+      : { ...unreadSeen, count: badgeCount })
   }
   const bumped = now - unreadSeen.bumpedAt < UNREAD_BUMP_MS
   const lead = items[0]
@@ -214,15 +254,24 @@ export function FleetIsland({ items, unread, recent, recentError = false, open, 
       )}
       {lead ? <span className="fleet-island-time">{since(lead.startedAt, now)}</span> : null}
       {items.length > 1 ? <span className="fleet-island-more" title={`${items.length} en cours`}>+{items.length - 1}</span> : null}
-      {unread.length > 0 ? (
+      {badgeCount > 0 ? (
         <span key={`unread-${unreadSeen.bumps}`} className={`fleet-island-badge${bumped ? ' is-bumped' : ''}`}>
           <i aria-hidden="true" />
-          {unread.length} à lire
+          {badgeCount} à lire
           {windowActive ? <span className="fleet-island-ping" key={Math.floor(now / UNREAD_PING_MS)} aria-hidden="true" /> : null}
         </span>
       ) : null}
     </>
   )
+
+  function openAnnouncement(opened: IslandAnnouncement) {
+    const [single] = opened.runs
+    if (opened.runs.length === 1 && single && onOpenAnnounced) onOpenAnnounced(single)
+    else onOpenChange(true)
+  }
+
+  const dropShown = announcement !== null && !announcement.leaving
+  const announcementSummary = announcement ? summarizeAnnouncement(announcement.runs) : null
 
   function readOne(item: UnreadConversation) {
     if (!onRead) return
@@ -236,7 +285,7 @@ export function FleetIsland({ items, unread, recent, recentError = false, open, 
         <button
           ref={pillRef}
           type="button"
-          className={`fleet-island${lead ? ' is-running' : latestUnread ? ' is-unread' : ' is-quiet'}`}
+          className={`fleet-island${lead ? ' is-running' : latestUnread ? ' is-unread' : ' is-quiet'}${dropShown ? ' has-drop' : ''}`}
           onClick={() => onOpenChange(!open)}
           aria-expanded={open}
           aria-haspopup="dialog"
@@ -245,6 +294,12 @@ export function FleetIsland({ items, unread, recent, recentError = false, open, 
         >
           {summary}
         </button>
+        {announcement ? (
+          <IslandDrop key={announcement.id} announcement={announcement} pillRef={pillRef} hidden={boardShown} onOpen={openAnnouncement} />
+        ) : null}
+      </span>
+      <span className="sr-only" role="status">
+        {announcementSummary ? [announcementSummary.lead, announcementSummary.detail, announcementSummary.word].filter(Boolean).join(' · ') : ''}
       </span>
       {boardShown ? (
         <div className="activity-board-frame" style={position ?? undefined}>

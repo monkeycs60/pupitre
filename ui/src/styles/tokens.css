@@ -226,6 +226,10 @@
   --unread-text: #ffb27d;
   --live-bright: #b9b4ff;
   --comet-head: #ffffff;
+  --ink-ok: #4ec9a5;
+  --ink-ok-bright: #8ee6cb;
+  --ink-danger: #ff6b70;
+  --ink-danger-bright: #ffa3a6;
   --tk-action-bg: rgba(139, 124, 255, 0.18);
   --tk-action-fg: #cfc8ff;
   --tk-action-ring: rgba(139, 124, 255, 0.36);

@@ -2,14 +2,16 @@ import { afterEach, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { createElement, useState } from 'react'
 import { FleetIsland } from './FleetIsland'
+import { announceRun, finishAnnouncement, getIslandAnnouncement, resetAnnouncements, type AnnouncedRun } from './islandAnnouncement'
 import type { FleetItem, UnreadConversation, ViewedConversation } from './types'
 
 if (typeof document === 'undefined') GlobalRegistrator.register()
 
-const { cleanup, fireEvent, render, screen, waitFor, within } = await import('@testing-library/react')
+const { act, cleanup, fireEvent, render, screen, waitFor, within } = await import('@testing-library/react')
 
 afterEach(() => {
   cleanup()
+  resetAnnouncements()
 })
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
@@ -36,7 +38,7 @@ const running: FleetItem = {
   title: 'Conversation 1', provider: 'claude', model: 'opus', startedAt: minutesAgo(1), lastEvent: 'Lecture',
 }
 
-function Harness({ items = [], unread = [], recent, switchIndex = null, onOpenViewed = () => {}, onRecentRefresh = () => {}, onOpenUnread = () => {}, onRead }: {
+function Harness({ items = [], unread = [], recent, switchIndex = null, onOpenViewed = () => {}, onRecentRefresh = () => {}, onOpenUnread = () => {}, onOpenAnnounced, onRead }: {
   items?: FleetItem[]
   unread?: UnreadConversation[]
   recent: ViewedConversation[] | null
@@ -44,6 +46,7 @@ function Harness({ items = [], unread = [], recent, switchIndex = null, onOpenVi
   onOpenViewed?: (item: ViewedConversation) => void
   onRecentRefresh?: () => void
   onOpenUnread?: (item: UnreadConversation) => void
+  onOpenAnnounced?: (run: AnnouncedRun) => void
   onRead?: (item: UnreadConversation) => Promise<void>
 }) {
   const [open, setOpen] = useState(false)
@@ -63,6 +66,7 @@ function Harness({ items = [], unread = [], recent, switchIndex = null, onOpenVi
     onOpenRunning: () => {},
     onOpenUnread,
     onOpenViewed,
+    onOpenAnnounced,
     onRead,
     onReadAll: async () => {},
   }))
@@ -227,4 +231,55 @@ test("sans gestionnaire de lecture, la carte à lire ne propose que « Lire »",
   fireEvent.click(pill())
   expect(screen.getByRole('button', { name: 'Lire' })).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Marquer lu' })).toBeNull()
+})
+
+function finished(index: number, overrides: Partial<AnnouncedRun> = {}): AnnouncedRun {
+  return { projectId: 'p1', projectName: 'affilae-mono', conversationId: `c${index}`, title: `Veille ${index}`, kind: 'turn', outcome: 'done', ...overrides }
+}
+
+test("un tour fini s'annonce dans l'île et s'ouvre d'un clic", async () => {
+  const opened: string[] = []
+  render(createElement(Harness, { items: [running], recent: [], onOpenAnnounced: (run) => opened.push(run.conversationId) }))
+  act(() => announceRun(finished(5)))
+
+  const drop = await screen.findByRole('button', { name: 'affilae-mono · Veille 5' })
+  expect(drop.className).toContain('is-ok')
+  expect(pill().className).toContain('has-drop')
+  expect(screen.getByRole('status').textContent).toBe('affilae-mono · Veille 5')
+
+  fireEvent.click(drop)
+  expect(opened).toEqual(['c5'])
+  expect(getIslandAnnouncement()).toBeNull()
+  expect(screen.queryByRole('button', { name: 'affilae-mono · Veille 5' })).toBeNull()
+})
+
+test("plusieurs tours finis ensemble font une seule annonce, qui ouvre l'activité", async () => {
+  render(createElement(Harness, { items: [running], recent: [] }))
+  act(() => {
+    announceRun(finished(5))
+    announceRun(finished(6, { outcome: 'error', error: 'Quota atteint' }))
+    announceRun(finished(7))
+  })
+
+  const drop = await screen.findByRole('button', { name: '3 tours terminés · dont 1 en échec' })
+  expect(drop.className).toContain('is-danger')
+  expect(drop.getAttribute('title')).toBe('affilae-mono · Veille 5\naffilae-mono · Veille 6 (en échec)\naffilae-mono · Veille 7')
+
+  fireEvent.click(drop)
+  expect(screen.getByRole('dialog', { name: 'Activité' })).toBeTruthy()
+})
+
+test("le badge « à lire » attend la fin de l'annonce pour compter la conversation finie", async () => {
+  const done: UnreadConversation = { ...viewed(1), answered_turn: 2, last_read_turn: 1 }
+  const older: UnreadConversation = { ...viewed(2), answered_turn: 2, last_read_turn: 1 }
+  const { rerender } = render(createElement(Harness, { items: [running], unread: [older], recent: [] }))
+  expect(pill().textContent).toContain('1 à lire')
+
+  rerender(createElement(Harness, { items: [], unread: [older, done], recent: [] }))
+  act(() => announceRun(finished(1, { projectName: 'pupitre', title: 'Conversation 1' })))
+  expect(pill().textContent).toContain('1 à lire')
+
+  act(() => finishAnnouncement(getIslandAnnouncement()!.id))
+  await waitFor(() => expect(pill().textContent).toContain('2 à lire'))
+  expect(document.querySelector('.fleet-island-badge')?.className).toContain('is-bumped')
 })

@@ -10,6 +10,7 @@ import { NudgeStack } from './NudgeStack'
 import { useConversationNudges } from './useConversationNudges'
 import { archiveWithUndo } from './archiveToast'
 import { pushToast } from './toasts'
+import { announceRun } from './islandAnnouncement'
 import { WorkspaceInspector, inspectorGroupOf, storedInspectorWidth, type InspectorView } from './WorkspaceInspector'
 import { InactiveProjectResume } from './ProjectResume'
 import { WorkflowsView } from './WorkflowsView'
@@ -95,6 +96,8 @@ const MAISON_INTERVIEW_KICKOFF = "Lance l'interview d'accueil décrite dans le C
 const DashboardView = lazy(() => import('./DashboardView').then((module) => ({ default: module.DashboardView })))
 const ActivityReportView = lazy(() => import('./ActivityReportView').then((module) => ({ default: module.ActivityReportView })))
 
+/** Même seuil que styles/mobile.css, où l'île est masquée. */
+const PHONE_LAYOUT_QUERY = '(max-width: 700px)'
 const DEFAULT_SIDEBAR_WIDTH = 318
 const MIN_SIDEBAR_WIDTH = 200
 /* La borne haute suit la fenêtre au lieu d'un palier fixe : sur un grand
@@ -440,14 +443,25 @@ function App() {
     const inFront = document.hasFocus() && item.conversationId === selectedConversationIdRef.current
     const spoken = isVoiceConversation(item.conversationId) || isCalledAgent(item.conversationId)
     if ((inFront || spoken) && !failed) return
+    const error = failed && item.outcomeError ? summarizeTurnError(item.outcomeError).message : undefined
+    if (!window.matchMedia?.(PHONE_LAYOUT_QUERY).matches) {
+      announceRun({
+        projectId: item.projectId,
+        projectName: item.projectName,
+        conversationId: item.conversationId,
+        title: item.title,
+        kind: item.kind === 'routine' ? 'routine' : 'turn',
+        outcome: failed ? 'error' : cancelled ? 'cancelled' : 'done',
+        error,
+      })
+      return
+    }
     const noun = item.kind === 'routine' ? 'Routine' : 'Tour'
     const feminine = item.kind === 'routine' ? 'e' : ''
     pushToast({
       tone: failed ? 'danger' : cancelled ? 'info' : 'ok',
       title: failed ? `${noun} en échec` : cancelled ? `${noun} annulé${feminine}` : `${noun} terminé${feminine}`,
-      detail: failed && item.outcomeError
-        ? `${item.title} · ${summarizeTurnError(item.outcomeError).message}`
-        : `${item.projectName} · ${item.title}`,
+      detail: error ? `${item.title} · ${error}` : `${item.projectName} · ${item.title}`,
       durationMs: failed ? 12_000 : undefined,
       onOpen: () => void openFleetConversationRef.current(item.projectId, item.conversationId),
     })
@@ -1123,6 +1137,7 @@ function App() {
           onOpenRunning={(item) => void handleRoutineConversationSelect(item.projectId, item.conversationId)}
           onOpenUnread={(item) => void handleAttentionOpen(item)}
           onOpenViewed={handleRecentOpen}
+          onOpenAnnounced={(run) => void handleRoutineConversationSelect(run.projectId, run.conversationId)}
           onRead={attention.read}
           onReadAll={attention.readAll}
         />

@@ -14,6 +14,7 @@
 /* La comète vit sur l'enveloppe : posée sur la pilule, son halo (::after en
    z-index -1) passerait devant le fond encre. */
 .fleet-island-shell {
+  position: relative;
   display: flex;
   min-width: 0;
   border-radius: var(--r-full);
@@ -37,10 +38,13 @@
   line-height: normal;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color var(--dur) var(--ease);
+  transition: background-color var(--dur) var(--ease), min-width 420ms var(--ease-out);
 }
 
 .fleet-island:hover { background: var(--ink-raised); }
+
+.fleet-island > * { transition: opacity 360ms var(--ease) 520ms; }
+.fleet-island.has-drop > :not(.fleet-island-badge) { opacity: 0.12; transition-delay: 0s; transition-duration: 220ms; }
 
 .fleet-island:focus-visible {
   outline: 2px solid var(--accent);
@@ -94,10 +98,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* margin-left et z-index servent à IslandDrop : l'île élargie pour son
+   étiquette garde le badge au bord droit, par-dessus l'étiquette. */
 .fleet-island-badge {
   position: relative;
+  z-index: 4;
   display: flex;
   flex: none;
+  margin-left: auto;
   align-items: center;
   gap: 6px;
   padding: 3px 10px 3px 8px;
@@ -126,6 +134,89 @@
   pointer-events: none;
   border-radius: inherit;
   animation: badge-ping 1.2s var(--ease-out) both;
+}
+
+.island-drop {
+  --drop: var(--ink-ok);
+  --drop-bright: var(--ink-ok-bright);
+  position: absolute;
+  z-index: 3;
+  top: 50%;
+  left: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 320px;
+  height: 22px;
+  padding: 0 10px 0 4px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--drop) 20%, var(--ink));
+  color: var(--drop-bright);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transform: translateY(-50%);
+  animation: island-drop-in 560ms var(--spring) both;
+  transition: padding 260ms var(--ease), background-color 260ms var(--ease);
+}
+
+.island-drop.is-danger { --drop: var(--ink-danger); --drop-bright: var(--ink-danger-bright); }
+.island-drop.is-info { --drop: var(--ink-muted); --drop-bright: var(--ink-faint); }
+.island-drop:hover { background: color-mix(in srgb, var(--drop) 28%, var(--ink)); }
+
+.island-drop:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.island-drop > * { flex: none; transition: opacity 140ms var(--ease); }
+.island-drop strong { font-weight: 600; }
+
+.island-drop .island-drop-detail {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--on-ink);
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+.island-drop-word { color: var(--ink-muted); font-weight: 500; }
+
+.island-drop-mark {
+  display: grid;
+  width: 14px;
+  height: 14px;
+  place-items: center;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--drop) 30%, transparent);
+}
+
+.island-drop-mark path {
+  stroke-dasharray: 1;
+  animation: island-drop-draw 380ms var(--ease-out) 160ms both;
+}
+
+.island-drop.is-leaving {
+  padding: 0;
+  background: var(--drop);
+  pointer-events: none;
+}
+
+.island-drop.is-leaving > * { opacity: 0; }
+
+@keyframes island-drop-in {
+  from { opacity: 0; transform: translate(-4px, -50%) scale(0.7); }
+  to { opacity: 1; transform: translate(0, -50%); }
+}
+
+@keyframes island-drop-draw {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
 }
 
 @keyframes badge-bump {
@@ -568,6 +659,8 @@ button.activity-card-title:hover { color: var(--accent-hover); }
   .fleet-island-shell,
   .fleet-island-badge.is-bumped,
   .fleet-island-ping,
+  .island-drop,
+  .island-drop-mark path,
   .activity-board-cascade,
   .activity-board.is-closing .activity-board-cascade { animation: none; }
 }
