@@ -39,6 +39,7 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
   const turns: TurnInput[] = []
   const cancelled: string[] = []
   const spoken: string[] = []
+  const chimes: string[] = []
   const pending: Pending[] = []
   let stops = 0
   let holdPlayback = false
@@ -90,6 +91,7 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
     speak: (text, voice) => speakImpl(text, voice),
     player: () => ({
       play: () => holdPlayback ? new Promise<void>((resolve) => { releasePlayback = resolve }) : Promise.resolve(),
+      chime: (rising) => { chimes.push(rising ? 'montant' : 'descendant') },
       stop: () => {
         stops += 1
         releasePlayback?.()
@@ -112,6 +114,7 @@ function harness(options: Partial<DiffereOptions> = {}, said: string[] = []) {
     turns,
     cancelled,
     spoken,
+    chimes,
     pending,
     stops: () => stops,
     transcribed: () => transcribed,
@@ -687,10 +690,20 @@ describe('moteur différé', () => {
     await h.talk(600)
     await h.pause(1000)
     expect(h.events.filter((event) => event.type === 'muted')).toEqual([{ type: 'muted', on: true }, { type: 'muted', on: false }])
+    expect(h.chimes).toEqual(['descendant', 'montant'])
 
     await h.talk(1500)
     await h.pause(1000)
     expect(h.turns.at(-1)?.text).toBe('Et Aliens, sept.')
+  })
+
+  test('le bouton Muet sonne aussi, une seule fois par changement', async () => {
+    const h = harness()
+    await h.engine.start()
+    h.engine.mute(true)
+    h.engine.mute(true)
+    h.engine.mute(false)
+    expect(h.chimes).toEqual(['descendant', 'montant'])
   })
 
   test('le mot dit pendant que l’agent travaille coupe le micro sans annuler son tour', async () => {

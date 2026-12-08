@@ -29,6 +29,8 @@ const LISTEN_AGAIN_MS = 300
 const MUTED_AFTER_MS = 2000
 const UNMUTE_MAX_SAMPLES = 2 * RATE
 const UNMUTE_MAX_WORDS = 4
+const CHIME_NOTE_S = 0.09
+const CHIME_MS = 250
 const MICROPHONE_WATCH_MS = 500
 const NEWS_WATCH_MS = 2500
 const MIN_SPOKEN_CHUNK = 60
@@ -149,6 +151,8 @@ export interface DiffereDeps {
 export interface DiffereAudioPlayer {
   /** Résout quand le son a fini de jouer ou a été coupé. */
   play(wavBase64: string): Promise<void>
+  /** Deux notes montantes quand le micro se rouvre, descendantes quand il se coupe. */
+  chime(rising: boolean): void
   stop(): void
   close(): void
 }
@@ -171,6 +175,26 @@ class WebAudioPlayer implements DiffereAudioPlayer {
         resolve()
       }
       source.start()
+    })
+  }
+
+  chime(rising: boolean) {
+    const context = this.context
+    if (context.state === 'closed') return
+    if (context.state === 'suspended') void context.resume()
+    const start = context.currentTime + 0.01
+    const notes = rising ? [440, 660] : [660, 440]
+    notes.forEach((frequency, i) => {
+      const at = start + i * CHIME_NOTE_S
+      const tone = context.createOscillator()
+      const gain = context.createGain()
+      tone.frequency.value = frequency
+      gain.gain.setValueAtTime(0, at)
+      gain.gain.linearRampToValueAtTime(0.12, at + 0.01)
+      gain.gain.exponentialRampToValueAtTime(0.001, at + CHIME_NOTE_S)
+      tone.connect(gain).connect(context.destination)
+      tone.start(at)
+      tone.stop(at + CHIME_NOTE_S)
     })
   }
 
@@ -320,6 +344,8 @@ export function createDiffereEngine(
     if (on === muted) return
     muted = on
     emit({ type: 'muted', on })
+    player?.chime(!on)
+    resumeAt = Math.max(resumeAt, deps.now() + CHIME_MS)
     unmuteWatch.reset()
     if (!on) {
       segmenter.reset()
