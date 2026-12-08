@@ -205,6 +205,20 @@
     font-size: 15px;
   }
 
+  .conversation-meta {
+    flex-wrap: nowrap;
+    gap: 6px;
+    margin-top: 2px;
+    overflow: hidden;
+    font-size: 12px;
+  }
+
+  .conversation-meta > span:not([class]),
+  .conversation-meta-chip,
+  .conversation-meta-ticket-title {
+    display: none;
+  }
+
   .conversation-meta-item,
   .conversation-meta .port-chip,
   .header-actions .editor-button,
@@ -226,8 +240,27 @@
 
   /* --- Fil ------------------------------------------------------------------ */
 
+  .events-view {
+    padding: 8px 6px 12px;
+  }
+
   .events-list {
-    padding: var(--space-4) var(--space-3) var(--space-6);
+    padding: 12px 8px 20px;
+  }
+
+  .action-panel {
+    gap: var(--space-2);
+    padding: 12px 10px 8px;
+    border-radius: 14px;
+  }
+
+  .action-column .markdown-task-item:not(.markdown-task-choice) {
+    gap: 10px;
+    padding: 10px 12px;
+  }
+
+  .action-panel-foot:not(:has(button)) {
+    display: none;
   }
 
   /* Le résumé d'un tour (« 6 min · 6 lectures · 17 commandes… ») passe à la
@@ -300,13 +333,25 @@
 
   .conversation-workspace .composer-actions {
     flex-wrap: nowrap;
-    gap: var(--space-2);
+    gap: 4px;
     min-height: 40px;
-    padding: 4px 6px 6px 8px;
+    padding: 4px 2px 4px 0;
   }
 
-  .composer-tools {
+  .composer-body {
+    padding: 8px 8px 4px 10px;
+  }
+
+  .composer-tools,
+  .conversation-workspace .composer-tools {
+    flex-wrap: nowrap;
+    gap: 0;
     min-width: 0;
+  }
+
+  .composer-actions:not(:has(.config-panel)) .composer-icon-button {
+    width: 32px;
+    height: 32px;
   }
 
   /* Pendant un tour, « Annuler le tour » et « Orienter » prennent la place :
@@ -314,6 +359,9 @@
   .conversation-workspace .composer-model {
     flex: 0 1 auto;
     min-width: 0;
+    margin-left: 4px;
+    padding: 5px 8px;
+    text-overflow: ellipsis;
   }
 
   /* Nouvelle conversation : la réglette de modèle prend toute la première
@@ -386,6 +434,12 @@
   /* Jauge de contexte : onglet resserré ; son menu tient dans l'écran. */
   .context-gauge {
     right: 12px;
+  }
+
+  .composer-actions:not(:has(.config-panel)) .context-gauge-chip {
+    gap: 0;
+    margin-right: 2px;
+    font-size: 0;
   }
 
   .context-gauge-capacity {
