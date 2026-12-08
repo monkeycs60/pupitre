@@ -317,25 +317,40 @@ export function createDiffereEngine(
       })
   }
 
+  function stopWordOn(): boolean {
+    return options.stopWordEnabled && options.stopWord.trim() !== ''
+  }
+
+  /** Pendant la voix sans casque, le micro n'écoute que le mot d'arrêt et le mot pour couper le micro. */
   function onStopSegment(pcm: Int16Array) {
+    if (!stopWordOn() && pcm.length > UNMUTE_MAX_SAMPLES) return
     const during = token
     const wav = wavOf(pcm)
     stopChecks = stopChecks
       .then(() => deps.transcribe(wav))
       .then(({ text }) => {
+        const echo = readAloud.join(' ')
+        if (options.muteWord.trim() && heardStopWord(text, options.muteWord, echo)) {
+          if (phase !== 'closed') setMuted(true, false)
+          return
+        }
         if (during !== token || during <= droppedUpTo || (phase !== 'speaking' && phase !== 'thinking')) return
-        if (heardStopWord(text, options.stopWord, readAloud.join(' '))) silence()
+        if (stopWordOn() && heardStopWord(text, options.stopWord, echo)) silence()
       })
       .catch(() => undefined)
   }
 
   function onMutedSegment(pcm: Int16Array) {
     if (pcm.length > UNMUTE_MAX_SAMPLES) return
+    const echo = phase === 'speaking' && !options.headset ? readAloud.join(' ') : ''
     const wav = wavOf(pcm)
     unmuteChecks = unmuteChecks
       .then(() => deps.transcribe(wav))
       .then(({ text }) => {
-        if (muted && heardUnmute(text, options.muteWord)) setMuted(false)
+        if (!muted || !heardUnmute(text, options.muteWord)) return
+        // Sans casque, le micro capte la voix : si elle vient de dire le mot, ce peut être son écho.
+        if (plainWords(echo).join('').includes(plainWords(options.muteWord).join(''))) return
+        setMuted(false)
       })
       .catch(() => undefined)
   }
@@ -615,12 +630,12 @@ export function createDiffereEngine(
     if (!isDigitalSilence(raw)) lastSoundAt = deps.now()
     const pcm = highPass.process(raw)
     if (muted) {
-      if (options.muteWord.trim() && deps.now() >= resumeAt && !(phase === 'speaking' && !options.headset)) unmuteWatch.push(pcm, deps.now())
+      if (options.muteWord.trim() && deps.now() >= resumeAt) unmuteWatch.push(pcm, deps.now())
       showMicrophone(0)
       afterChunk()
       return
     }
-    if (phase === 'speaking' && !options.headset && options.stopWordEnabled && options.stopWord.trim()) stopWatch.push(pcm, deps.now())
+    if (phase === 'speaking' && !options.headset && (stopWordOn() || options.muteWord.trim())) stopWatch.push(pcm, deps.now())
     else stopWatch.flush()
     if (deps.now() < resumeAt || (phase === 'speaking' && !options.headset)) {
       showMicrophone(0)

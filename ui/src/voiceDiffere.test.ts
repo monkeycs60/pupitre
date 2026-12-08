@@ -786,8 +786,76 @@ describe('moteur différé', () => {
     await h.pause(800)
 
     expect(h.stops()).toBe(0)
-    expect(h.transcribed()).toBe(1)
+    expect(h.events.filter((event) => event.type === 'muted')).toEqual([{ type: 'muted', on: true }])
     expect(h.phases().at(-1)).toBe('speaking')
+  })
+
+  async function whileSpeaking(said: string[], reply = 'Huit, noté. Et Aliens, le deuxième ?') {
+    const h = harness({}, ['Alien, huit.', ...said])
+    await h.engine.start()
+    h.manualReplies()
+    h.holdPlayback()
+    await h.talk(1500)
+    await h.pause(2200)
+    h.pending[0]!.onLine({ type: 'say', text: reply })
+    await h.settle()
+    expect(h.phases().at(-1)).toBe('speaking')
+    return h
+  }
+
+  test('sans casque, « mute » dit pendant la voix coupe le micro sans couper la voix', async () => {
+    const h = await whileSpeaking(['Mute.'])
+
+    await h.talk(600)
+    await h.pause(800)
+
+    expect(h.events.filter((event) => event.type === 'muted')).toEqual([{ type: 'muted', on: true }])
+    expect(h.chimes).toEqual(['descendant'])
+    expect(h.stops()).toBe(0)
+    expect(h.cancelled).toEqual([])
+    expect(h.phases().at(-1)).toBe('speaking')
+  })
+
+  test('sans casque, une longue phrase pendant la voix n’est pas transcrite', async () => {
+    const h = await whileSpeaking(['Bon, je mute, voyons voir.'])
+
+    await h.talk(3000)
+    await h.pause(800)
+
+    expect(h.transcribed()).toBe(1)
+    expect(h.events.filter((event) => event.type === 'muted')).toEqual([])
+  })
+
+  test('sans casque, l’écho de la voix qui dit « mute » ne coupe pas le micro', async () => {
+    const h = await whileSpeaking(['Mute.'], 'Dis mute pour couper ton micro.')
+
+    await h.talk(600)
+    await h.pause(800)
+
+    expect(h.events.filter((event) => event.type === 'muted')).toEqual([])
+  })
+
+  test('muet sans casque, redire « mute » pendant la voix rouvre le micro', async () => {
+    const h = await whileSpeaking(['Mute.'])
+    h.engine.mute(true)
+    await h.pause(300)
+
+    await h.talk(600)
+    await h.pause(800)
+
+    expect(h.events.filter((event) => event.type === 'muted')).toEqual([{ type: 'muted', on: true }, { type: 'muted', on: false }])
+    expect(h.stops()).toBe(0)
+  })
+
+  test('muet sans casque, l’écho de la voix qui dit « mute » ne rouvre pas le micro', async () => {
+    const h = await whileSpeaking(['Mute.'], 'Redis mute quand tu veux revenir.')
+    h.engine.mute(true)
+    await h.pause(300)
+
+    await h.talk(600)
+    await h.pause(800)
+
+    expect(h.events.filter((event) => event.type === 'muted')).toEqual([{ type: 'muted', on: true }])
   })
 })
 
