@@ -434,6 +434,13 @@ fn supervise_sidecar(app: tauri::AppHandle) {
                 }
             }
         }
+        // Une stable évincée garderait sa fenêtre ouverte, cachée derrière
+        // celle de l'instance qui l'a remplacée et branchée sur son sidecar.
+        // La fenêtre dev doit au contraire survivre à `bun run dev:sidecar`.
+        if intentional_exit && read_instance_env().name == "stable" {
+            app.exit(0);
+            break;
+        }
         if state.stopping.load(Ordering::Acquire) || intentional_exit {
             break;
         }
