@@ -366,7 +366,7 @@ function pruneReleases(current: string): void {
 
 /** Sortie gardée pour elle : seule la fin d'un échec remonte, pas des centaines de lignes de tests. */
 async function runQuiet(command: string[], step: string, cwd: string): Promise<void> {
-  const child = Bun.spawn(command, { cwd, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
+  const child = Bun.spawn(command, { cwd, env: cleanEnv(process.env), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
   const [stdout, stderr, code] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
