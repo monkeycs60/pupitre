@@ -83,14 +83,28 @@ export function forwardedClientIp(headers: Headers): string | null {
   return last || null;
 }
 
-export function gatewayRefusal(headers: Headers, config: WebGatewayConfig): string | null {
+/** Ouverture d'une page depuis une autre appli ou un autre site : lecture seule, hors API. */
+export function isPageNavigation(headers: Headers, method: string, pathname: string): boolean {
+  return (method === "GET" || method === "HEAD")
+    && headers.get("sec-fetch-mode") === "navigate"
+    && !PROXIED_PATH.test(pathname);
+}
+
+export function gatewayRefusal(
+  headers: Headers,
+  config: WebGatewayConfig,
+  method = "GET",
+  pathname = "/",
+): string | null {
   if (headers.get("host")?.toLowerCase() !== config.host) return "hôte inattendu";
   if (headers.get("tailscale-user-login")?.toLowerCase() !== config.login) return "identité Tailscale refusée";
   const ip = forwardedClientIp(headers);
   if (ip === null || !config.allowedIps.includes(ip)) return "appareil non autorisé";
   const origin = headers.get("origin");
   if (origin !== null && origin !== `https://${config.host}`) return "origine refusée";
-  if (headers.get("sec-fetch-site") === "cross-site") return "requête intersite refusée";
+  if (headers.get("sec-fetch-site") === "cross-site" && !isPageNavigation(headers, method, pathname)) {
+    return "requête intersite refusée";
+  }
   return null;
 }
 
@@ -199,9 +213,9 @@ export class WebGateway {
       maxRequestBodySize: 32 * 1024 * 1024,
       idleTimeout: 0,
       fetch: async (request, server) => {
-        const refused = gatewayRefusal(request.headers, config);
-        if (refused) return refusal(403, refused);
         const url = new URL(request.url);
+        const refused = gatewayRefusal(request.headers, config, request.method, url.pathname);
+        if (refused) return refusal(403, refused);
         if (url.pathname === "/ws") {
           const target = `ws://127.0.0.1:${this.options.upstreamPort()}/ws${url.search}`;
           if (server.upgrade(request, { data: { target, upstream: null, pending: [] } })) return undefined;

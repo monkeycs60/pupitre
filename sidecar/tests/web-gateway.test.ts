@@ -76,6 +76,15 @@ describe("contrôles d'accès", () => {
     expect(gatewayRefusal(serveHeaders({ origin: "https://exemple.test" }), config)).toBe("origine refusée");
     expect(gatewayRefusal(serveHeaders({ "sec-fetch-site": "cross-site" }), config)).toBe("requête intersite refusée");
   });
+
+  test("ouvre la page depuis un lien d'une autre appli, mais garde l'API fermée à l'intersite", () => {
+    const link = serveHeaders({ "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", origin: null });
+    expect(gatewayRefusal(link, config, "GET", "/")).toBeNull();
+    expect(gatewayRefusal(link, config, "GET", "/api/projects")).toBe("requête intersite refusée");
+    expect(gatewayRefusal(link, config, "POST", "/")).toBe("requête intersite refusée");
+    const fetchCall = serveHeaders({ "sec-fetch-site": "cross-site", "sec-fetch-mode": "cors", origin: null });
+    expect(gatewayRefusal(fetchCall, config, "GET", "/")).toBe("requête intersite refusée");
+  });
 });
 
 describe("fichiers statiques", () => {

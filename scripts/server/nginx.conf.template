@@ -10,6 +10,11 @@ http {
     client_body_temp_path /run/pupitre-web/body;
     proxy_temp_path /run/pupitre-web/proxy;
     map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+    map "$http_sec_fetch_site:$http_sec_fetch_mode:$request_method" $pupitre_cross_site_refused {
+        default 0;
+        "~^cross-site:navigate:(GET|HEAD)$" 0;
+        "~^cross-site:" 1;
+    }
     map $http_origin $pupitre_origin_allowed {
         default 0;
         '' 1;
@@ -23,12 +28,13 @@ http {
         if ($host != '__HOST__') { return 403; }
         if ($http_tailscale_user_login != '__LOGIN__') { return 403; }
         if ($pupitre_origin_allowed = 0) { return 403; }
-        if ($http_sec_fetch_site = 'cross-site') { return 403; }
+        if ($pupitre_cross_site_refused) { return 403; }
         add_header X-Content-Type-Options nosniff always;
         add_header Referrer-Policy same-origin always;
         add_header Content-Security-Policy "frame-ancestors 'self'" always;
         add_header Cache-Control 'no-store' always;
         location ~ ^/(api(?:/|$)|media(?:/|$)|ws$) {
+            if ($http_sec_fetch_site = 'cross-site') { return 403; }
             proxy_pass http://127.0.0.1:4820;
             proxy_http_version 1.1;
             proxy_set_header Host 127.0.0.1:4820;
