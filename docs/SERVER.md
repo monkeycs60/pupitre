@@ -55,6 +55,39 @@ Serve doit rester privé : ne pas utiliser Funnel. La configuration Nginx exige
 l'identité injectée par Serve et refuse les origines tierces. Elle réécrit
 l'origine uniquement après ces contrôles pour joindre le sidecar local.
 
+## Conversations du PC et du VPS
+
+Les deux instances gardent des historiques séparés. L'outil `read_conversation`
+cherche aussi dans l'instance jumelle quand le réglage `peerInstance` est
+renseigné : il essaie l'id puis le titre, et précise sur quelle instance il a
+lu. Une jumelle éteinte rend la recherche incomplète, signalée à l'agent, sans
+bloquer les résultats locaux.
+
+Chaque sidecar sert en lecture seule, sous `/api/peer/`, la recherche par titre,
+le brief et la discussion complète d'une conversation. Aucune autre route n'y
+répond, ni aucune écriture.
+
+Sur le VPS, Nginx expose déjà ces routes à l'identité autorisée. Sur le PC, ne
+publier que ce préfixe, jamais tout le port 4820 :
+
+```bash
+sudo tailscale serve --bg --yes --https=8446 --set-path=/api/peer http://127.0.0.1:4820/api/peer
+```
+
+Puis renseigner la jumelle de chaque instance (adresse sans identifiants, nom
+affiché à l'agent) :
+
+```bash
+# Sur le PC, vers le VPS
+curl -X PUT http://127.0.0.1:4820/api/settings -H 'content-type: application/json' \
+  -d '{"peerInstance":{"url":"https://<vps>.<tailnet>.ts.net","label":"le Pupitre du VPS (téléphone)"}}'
+# Sur le VPS, vers le PC
+curl -X PUT http://127.0.0.1:4820/api/settings -H 'content-type: application/json' \
+  -d '{"peerInstance":{"url":"https://<pc>.<tailnet>.ts.net:8446","label":"le Pupitre du PC"}}'
+```
+
+`{"peerInstance": null}` coupe la recherche dans la jumelle.
+
 ## Comptes
 
 Connecter les CLIs dans le compte `pupitre`, depuis son dossier personnel. Une

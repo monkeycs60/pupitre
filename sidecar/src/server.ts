@@ -86,6 +86,7 @@ import { dashboardPayload } from "./dashboard";
 import { withMediaZoom } from "./document-media-zoom";
 import { composeTicketBrief } from "./ticket-brief";
 import { searchConversationReferences } from "./conversation-references";
+import { fetchFromPeer, isPeerRequest, isSharedPath, parsePeerInstance, PEER_INSTANCE_KEY, PeerInstanceError, peerReadPath, storedPeerInstance } from "./peer-conversations";
 import {
   claudeServerDefinitions,
   codexServerDefinitions,
@@ -462,6 +463,15 @@ function handoffDocument(title: string, contentMd: string): string {
 
 const MAX_DISCUSSION_DOCUMENT_BYTES = 5 * 1024 * 1024;
 
+function attachmentNames(event: Extract<AppEvent, { type: "user-message" }>): string[] {
+  const attachments = event.attachments ?? [];
+  const attached = new Set(attachments.map((item) => item.name));
+  return [
+    ...attachments.map((item) => item.originalName || item.name),
+    ...event.images.filter((name) => !attached.has(name)),
+  ];
+}
+
 function discussionDocument(
   title: string,
   ticketInstruction: string | null,
@@ -475,12 +485,7 @@ function discussionDocument(
   for (const event of events) {
     if (event.type === "user-message") {
       sections.push("### Utilisateur", "", event.text, "");
-      const attachments = event.attachments ?? [];
-      const attachmentNames = new Set(attachments.map((item) => item.name));
-      const media = [
-        ...attachments.map((item) => item.originalName || item.name),
-        ...event.images.filter((name) => !attachmentNames.has(name)),
-      ];
+      const media = attachmentNames(event);
       if (media.length > 0) {
         sections.push("Pièces jointes :", ...media.map((name) => `- ${name}`), "");
       }
@@ -1124,7 +1129,12 @@ export function createServer(deps: ServerDeps) {
     async fetch(request, server) {
       try {
         const url = new URL(request.url);
-        const { pathname } = url;
+        const peerPath = peerReadPath(url.pathname);
+        if (isPeerRequest(url.pathname)) {
+          if (request.method !== "GET" || peerPath === null) throw new HttpError(404, "route partagée inconnue");
+          url.searchParams.delete("source");
+        }
+        const pathname = peerPath ?? url.pathname;
         const origin = request.headers.get("origin");
         const visualExtensionOrigin = origin?.startsWith("chrome-extension://") === true
           && pathname.startsWith("/api/visual-feedback/");
@@ -2424,6 +2434,20 @@ export function createServer(deps: ServerDeps) {
           ));
         }
 
+        if (request.method === "GET" && pathname.startsWith("/api/remote/")) {
+          const peer = storedPeerInstance(deps.settings.get(PEER_INSTANCE_KEY));
+          if (!peer) throw new HttpError(404, "aucune instance jumelle configurée");
+          const sharedPath = pathname.slice("/api/remote/".length);
+          if (sharedPath === "info") return json({ label: peer.label });
+          if (!isSharedPath(sharedPath)) throw new HttpError(404, "route distante inconnue");
+          try {
+            const answer = await fetchFromPeer(peer, sharedPath, url.search);
+            return json(answer.body, answer.status);
+          } catch (error) {
+            throw new HttpError(502, `${peer.label} injoignable : ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+
         if (request.method === "GET" && pathname === "/api/conversations/unread") {
           return json(deps.conversations.listUnread());
         }
@@ -2852,6 +2876,15 @@ export function createServer(deps: ServerDeps) {
               throw new HttpError(400, "intervalle de veille invalide");
             }
             deps.settings.set("nudgeIntervalMinutes", interval);
+            updated = true;
+          }
+          if (PEER_INSTANCE_KEY in body) {
+            try {
+              deps.settings.set(PEER_INSTANCE_KEY, parsePeerInstance(body[PEER_INSTANCE_KEY]));
+            } catch (error) {
+              if (error instanceof PeerInstanceError) throw new HttpError(400, error.message);
+              throw error;
+            }
             updated = true;
           }
           if ("droppedFilePaths" in body) {
@@ -3617,9 +3650,10 @@ export function createServer(deps: ServerDeps) {
             }
           }
           const exchanges = deps.conversations.listEvents(conversation.id)
-            .flatMap<Array<{ role: "user" | "assistant"; text: string }>>((event) => {
+            .flatMap<Array<{ role: "user" | "assistant"; text: string; attachments?: string[] }>>((event) => {
               if (event.type === "user-message") {
-                return [{ role: "user" as const, text: event.text.slice(0, 2_000) }];
+                const attachments = attachmentNames(event);
+                return [{ role: "user" as const, text: event.text.slice(0, 2_000), ...(attachments.length > 0 ? { attachments } : {}) }];
               }
               if (event.type === "text-final") {
                 return [{ role: "assistant" as const, text: event.text.slice(0, 2_000) }];

@@ -1112,6 +1112,89 @@ test("recherche les titres et messages par projet", async () => {
   ]);
 });
 
+test("les routes partagées avec l'instance jumelle restent en lecture et rendent les pièces jointes", async () => {
+  if (!current) throw new Error("serveur de test non démarré");
+  const project = await createProject(tmpdir());
+  const conversations = new ConversationStore(current.db);
+  const conversation = conversations.create({
+    projectId: project.id,
+    provider: "claude",
+    model: "sonnet-5.5",
+    firstMessage: "Abri à vélos",
+  });
+  conversations.appendEvent(conversation.id, {
+    type: "user-message",
+    text: "Voici les vélos",
+    images: ["photo-1.jpg"],
+    attachments: [{ name: "photo-1.jpg", originalName: "velos.jpg", mimeType: "image/jpeg", size: 10 }],
+  });
+
+  const references = await fetch(`${current.baseUrl}/api/peer/conversation-references?q=Abri`);
+  expect(await references.json()).toEqual([expect.objectContaining({ id: conversation.id })]);
+
+  const brief = await fetch(`${current.baseUrl}/api/peer/conversations/${conversation.id}/brief?source=autre`);
+  expect(brief.status).toBe(200);
+  expect((await brief.json() as { exchanges: unknown[] }).exchanges).toContainEqual({
+    role: "user",
+    text: "Voici les vélos",
+    attachments: ["velos.jpg"],
+  });
+
+  const document = await fetch(`${current.baseUrl}/api/peer/conversations/${conversation.id}/discussion-document`);
+  expect((await document.json() as { contentMd: string }).contentMd).toContain("- velos.jpg");
+
+  expect((await fetch(`${current.baseUrl}/api/peer/settings`)).status).toBe(404);
+  expect((await fetch(`${current.baseUrl}/api/peer/conversations/${conversation.id}/events`)).status).toBe(404);
+  const write = await fetch(`${current.baseUrl}/api/peer/conversation-references`, { method: "POST", body: "{}" });
+  expect(write.status).toBe(404);
+});
+
+test("l'instance jumelle se configure, relaie ses lectures et se signale injoignable", async () => {
+  if (!current) throw new Error("serveur de test non démarré");
+  expect((await fetch(`${current.baseUrl}/api/remote/info`)).status).toBe(404);
+  expect((await putJson("/api/settings", { peerInstance: { url: "ftp://vps", label: "VPS" } })).status).toBe(400);
+  expect((await putJson("/api/settings", { peerInstance: { url: "https://u:p@vps.example", label: "VPS" } })).status).toBe(400);
+
+  const requested: string[] = [];
+  const peer = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch(request) {
+      const url = new URL(request.url);
+      requested.push(`${url.pathname}${url.search}`);
+      if (url.pathname === "/api/peer/conversation-references") {
+        return Response.json([{ id: "conv-vps", title: "Abri à vélos", project_name: "Maison", updated_at: "2026-12-07" }]);
+      }
+      return Response.json({ error: "conversation inconnue" }, { status: 404 });
+    },
+  });
+  try {
+    const saved = await putJson("/api/settings", { peerInstance: { url: `http://127.0.0.1:${peer.port}/`, label: "le Pupitre du VPS" } });
+    expect(saved.status).toBe(200);
+    expect((await (await fetch(`${current.baseUrl}/api/settings`)).json() as Record<string, unknown>).peerInstance)
+      .toEqual({ url: `http://127.0.0.1:${peer.port}`, label: "le Pupitre du VPS" });
+
+    expect(await (await fetch(`${current.baseUrl}/api/remote/info`)).json()).toEqual({ label: "le Pupitre du VPS" });
+    const found = await fetch(`${current.baseUrl}/api/remote/conversation-references?q=Abri&limit=8`);
+    expect(await found.json()).toEqual([expect.objectContaining({ id: "conv-vps" })]);
+    expect((await fetch(`${current.baseUrl}/api/remote/conversations/inconnue/brief`)).status).toBe(404);
+    expect((await fetch(`${current.baseUrl}/api/remote/settings`)).status).toBe(404);
+    expect(requested).toEqual([
+      "/api/peer/conversation-references?q=Abri&limit=8",
+      "/api/peer/conversations/inconnue/brief",
+    ]);
+  } finally {
+    peer.stop(true);
+  }
+
+  const offline = await fetch(`${current.baseUrl}/api/remote/conversation-references?q=Abri`);
+  expect(offline.status).toBe(502);
+  expect((await offline.json() as { error: string }).error).toContain("le Pupitre du VPS injoignable");
+
+  expect((await putJson("/api/settings", { peerInstance: null })).status).toBe(200);
+  expect((await fetch(`${current.baseUrl}/api/remote/info`)).status).toBe(404);
+});
+
 test("rejette les Origin distants et accepte localhost, Tauri ou l'absence d'Origin", async () => {
   if (!current) throw new Error("serveur de test non démarré");
   const evil = await fetch(`${current.baseUrl}/api/health`, {

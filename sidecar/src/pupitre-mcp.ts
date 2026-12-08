@@ -41,21 +41,44 @@ interface ConversationBrief {
   title: string;
   summary: string;
   debrief: string | null;
-  exchanges: Array<{ role: string; text: string }>;
+  exchanges: Array<{ role: string; text: string; attachments?: string[] }>;
 }
 
-function renderConversationBrief(brief: ConversationBrief): string {
+function renderConversationBrief(brief: ConversationBrief, origin?: string): string {
   const lines = [`# ${brief.title}`, ""];
+  if (origin) lines.push(`Conversation lue sur ${origin}.`, "");
   if (brief.summary.trim()) lines.push(brief.summary, "");
   if (brief.debrief) lines.push("## Dernier débrief", brief.debrief, "");
   lines.push("## Derniers échanges");
   for (const exchange of brief.exchanges) {
-    lines.push(`**${exchange.role}** : ${exchange.text}`, "");
+    const attachments = exchange.attachments?.length ? ` (pièces jointes : ${exchange.attachments.join(", ")})` : "";
+    lines.push(`**${exchange.role}** : ${exchange.text}${attachments}`, "");
   }
   return lines.join("\n").trim();
 }
 
+interface ConversationMatch {
+  id: string;
+  title: string;
+  project_name: string;
+  updated_at: string;
+  origin?: string;
+}
+
+interface ConversationSource {
+  prefix: string;
+  origin?: string;
+}
+
 const FULL_DISCUSSION_MAX = 120_000;
+
+function truncatedDiscussion(contentMd: string, origin?: string): string {
+  const body = contentMd.length > FULL_DISCUSSION_MAX
+    ? `[Début tronqué : ${contentMd.length - FULL_DISCUSSION_MAX} caractères omis]\n\n${contentMd.slice(-FULL_DISCUSSION_MAX)}`
+    : contentMd;
+  return origin ? `Conversation lue sur ${origin}.\n\n${body}` : body;
+}
+
 
 const run = promisify(execFile);
 
@@ -250,6 +273,7 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
   server.registerTool("read_conversation", {
     title: "Lire une conversation Pupitre",
     description: "Lit n’importe quelle conversation Pupitre, tous projets confondus, désignée par son id ou par son titre (celui de la barre latérale). "
+      + "Cherche aussi sur l’instance jumelle quand elle est configurée (le Pupitre du VPS, utilisé depuis le téléphone, ou celui du PC). "
       + "Par défaut : titre, résumé, dernier débrief et derniers échanges. `full: true` rend la discussion complète. "
       + "Utilise-le quand l’utilisateur cite une conversation (« @[Titre] », un id ou un nom).",
     inputSchema: {
@@ -259,41 +283,62 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
   }, async (args: { conversation: string; full?: boolean }) => {
     try {
       const reference = args.conversation.trim();
-      let target = reference;
-      const direct = await fetch(`${baseUrl()}/api/conversations/${encodeURIComponent(reference)}/brief`);
-      if (direct.status === 404) {
-        const url = new URL(`${baseUrl()}/api/conversation-references`);
+      const local: ConversationSource = { prefix: "/api" };
+      const sources: ConversationSource[] = [local];
+      const remoteInfo = await fetch(`${baseUrl()}/api/remote/info`).catch(() => null);
+      if (remoteInfo?.ok) {
+        const { label } = await remoteInfo.json() as { label: string };
+        sources.push({ prefix: "/api/remote", origin: label });
+      }
+      const unreachable: string[] = [];
+
+      const read = async (source: ConversationSource, id: string): Promise<string> => {
+        if (args.full) {
+          const response = await fetch(`${baseUrl()}${source.prefix}/conversations/${encodeURIComponent(id)}/discussion-document`);
+          if (!response.ok) throw new Error(await errorMessage(response));
+          const { contentMd } = await response.json() as { contentMd: string };
+          return truncatedDiscussion(contentMd, source.origin);
+        }
+        const response = await fetch(`${baseUrl()}${source.prefix}/conversations/${encodeURIComponent(id)}/brief`);
+        if (!response.ok) throw new Error(await errorMessage(response));
+        return renderConversationBrief(await response.json() as ConversationBrief, source.origin);
+      };
+
+      for (const source of sources) {
+        const direct = await fetch(`${baseUrl()}${source.prefix}/conversations/${encodeURIComponent(reference)}/brief`);
+        if (direct.ok) {
+          if (args.full) return text(await read(source, reference));
+          return text(renderConversationBrief(await direct.json() as ConversationBrief, source.origin));
+        }
+        if (direct.status === 502) unreachable.push(await errorMessage(direct));
+        else if (direct.status !== 404) throw new Error(await errorMessage(direct));
+      }
+
+      const matches: Array<ConversationMatch & { source: ConversationSource }> = [];
+      for (const source of sources) {
+        if (source.origin && unreachable.length > 0) continue;
+        const url = new URL(`${baseUrl()}${source.prefix}/conversation-references`);
         url.searchParams.set("q", reference);
         url.searchParams.set("limit", "8");
         const search = await fetch(url);
-        if (!search.ok) throw new Error(await errorMessage(search));
-        const matches = await search.json() as Array<{ id: string; title: string; project_name: string; updated_at: string }>;
-        const exact = matches.filter((item) => item.title.trim().toLowerCase() === reference.toLowerCase());
-        const chosen = exact.length === 1 ? exact[0] : matches.length === 1 ? matches[0] : null;
-        if (!chosen) {
-          if (matches.length === 0) return text(`Aucune conversation Pupitre ne correspond à « ${reference} ».`, true);
-          return text([
-            `Plusieurs conversations correspondent à « ${reference} » ; relance avec l’id voulu :`,
-            ...matches.map((item) => `- ${item.id} · « ${item.title} » (projet ${item.project_name}, ${item.updated_at})`),
-          ].join("\n"));
+        if (search.status === 502) {
+          unreachable.push(await errorMessage(search));
+          continue;
         }
-        target = chosen.id;
-      } else if (!direct.ok) {
-        throw new Error(await errorMessage(direct));
-      } else if (!args.full) {
-        return text(renderConversationBrief(await direct.json() as ConversationBrief));
+        if (!search.ok) throw new Error(await errorMessage(search));
+        const found = await search.json() as ConversationMatch[];
+        matches.push(...found.map((item) => ({ ...item, origin: source.origin, source })));
       }
-      if (args.full) {
-        const response = await fetch(`${baseUrl()}/api/conversations/${encodeURIComponent(target)}/discussion-document`);
-        if (!response.ok) throw new Error(await errorMessage(response));
-        const { contentMd } = await response.json() as { contentMd: string };
-        return text(contentMd.length > FULL_DISCUSSION_MAX
-          ? `[Début tronqué : ${contentMd.length - FULL_DISCUSSION_MAX} caractères omis]\n\n${contentMd.slice(-FULL_DISCUSSION_MAX)}`
-          : contentMd);
-      }
-      const response = await fetch(`${baseUrl()}/api/conversations/${encodeURIComponent(target)}/brief`);
-      if (!response.ok) throw new Error(await errorMessage(response));
-      return text(renderConversationBrief(await response.json() as ConversationBrief));
+
+      const exact = matches.filter((item) => item.title.trim().toLowerCase() === reference.toLowerCase());
+      const chosen = exact.length === 1 ? exact[0] : matches.length === 1 ? matches[0] : null;
+      if (chosen) return text(await read(chosen.source, chosen.id));
+      const warning = unreachable.length > 0 ? `\n\nRecherche incomplète : ${unreachable.join(" ; ")}.` : "";
+      if (matches.length === 0) return text(`Aucune conversation Pupitre ne correspond à « ${reference} ».${warning}`, true);
+      return text([
+        `Plusieurs conversations correspondent à « ${reference} » ; relance avec l’id voulu :`,
+        ...matches.map((item) => `- ${item.id} · « ${item.title} » (projet ${item.project_name}, ${item.updated_at}${item.origin ? `, sur ${item.origin}` : ""})`),
+      ].join("\n") + warning);
     } catch (error) {
       return text(`Lecture impossible : ${error instanceof Error ? error.message : String(error)}`, true);
     }

@@ -149,7 +149,7 @@ test("read_conversation retrouve une conversation d'un autre projet par son titr
     hostname: "127.0.0.1",
     fetch(request) {
       const url = new URL(request.url);
-      if (url.pathname === "/api/conversations/Refonte%20du%20checkout/brief") {
+      if (url.pathname === "/api/conversations/Refonte%20du%20checkout/brief" || url.pathname === "/api/remote/info") {
         return Response.json({ error: "conversation inconnue" }, { status: 404 });
       }
       if (url.pathname === "/api/conversation-references") {
@@ -180,6 +180,70 @@ test("read_conversation retrouve une conversation d'un autre projet par son titr
 
   expect(result.isError).toBeFalsy();
   expect(result.content[0]?.text).toContain("Paiement branché.");
+});
+
+async function readConversationThrough(fetchHandler: (url: URL) => Response, args: Record<string, unknown>) {
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => fetchHandler(new URL(request.url)) });
+  servers.push(server);
+  const client = new Client({ name: "test-pupitre", version: "0.0.0" });
+  clients.push(client);
+  await client.connect(new StdioClientTransport({
+    command: process.execPath,
+    args: [pupitreMcpPath()],
+    env: { PATH: process.env.PATH ?? "", PUPITRE_PORT: String(server.port), PUPITRE_CONVERSATION_ID: "pupitre-1" },
+  }));
+  return await client.callTool({ name: "read_conversation", arguments: args }) as {
+    content: Array<{ type: string; text?: string }>;
+    isError?: boolean;
+  };
+}
+
+test("read_conversation lit sur l'instance jumelle une conversation absente de ce Pupitre", async () => {
+  const requested: string[] = [];
+  const result = await readConversationThrough((url) => {
+    requested.push(url.pathname);
+    if (url.pathname === "/api/remote/info") return Response.json({ label: "le Pupitre du VPS" });
+    if (url.pathname === "/api/conversation-references") return Response.json([]);
+    if (url.pathname === "/api/remote/conversation-references") {
+      return Response.json([{ id: "conv-vps", title: "Abri à vélos", project_name: "Maison", updated_at: "2026-12-07" }]);
+    }
+    if (url.pathname === "/api/remote/conversations/conv-vps/brief") {
+      return Response.json({
+        title: "Abri à vélos",
+        summary: "",
+        debrief: null,
+        exchanges: [{ role: "user", text: "Voici les vélos", attachments: ["velos.jpg"] }],
+      });
+    }
+    return Response.json({ error: "conversation inconnue" }, { status: 404 });
+  }, { conversation: "vélos" });
+
+  expect(result.isError).toBeFalsy();
+  expect(result.content[0]?.text).toContain("Conversation lue sur le Pupitre du VPS.");
+  expect(result.content[0]?.text).toContain("Voici les vélos (pièces jointes : velos.jpg)");
+  expect(requested).toEqual([
+    "/api/remote/info",
+    "/api/conversations/v%C3%A9los/brief",
+    "/api/remote/conversations/v%C3%A9los/brief",
+    "/api/conversation-references",
+    "/api/remote/conversation-references",
+    "/api/remote/conversations/conv-vps/brief",
+  ]);
+});
+
+test("read_conversation signale l'instance jumelle injoignable sans masquer les résultats locaux", async () => {
+  const result = await readConversationThrough((url) => {
+    if (url.pathname === "/api/remote/info") return Response.json({ label: "le Pupitre du PC" });
+    if (url.pathname.startsWith("/api/remote/")) {
+      return Response.json({ error: "le Pupitre du PC injoignable : délai dépassé" }, { status: 502 });
+    }
+    if (url.pathname === "/api/conversation-references") return Response.json([]);
+    return Response.json({ error: "conversation inconnue" }, { status: 404 });
+  }, { conversation: "Point du soir" });
+
+  expect(result.isError).toBe(true);
+  expect(result.content[0]?.text).toContain("Aucune conversation Pupitre ne correspond à « Point du soir ».");
+  expect(result.content[0]?.text).toContain("Recherche incomplète : 502 le Pupitre du PC injoignable : délai dépassé.");
 });
 
 test("le bridge ACP passe l'environnement sous forme de liste", () => {
