@@ -72,6 +72,11 @@ interface ConversationSource {
 
 const FULL_DISCUSSION_MAX = 120_000;
 
+async function remoteFailure(origin: string, response: Response): Promise<string> {
+  const message = await errorMessage(response);
+  return response.status === 502 ? message : `${origin} : ${message}`;
+}
+
 function truncatedDiscussion(contentMd: string, origin?: string): string {
   const body = contentMd.length > FULL_DISCUSSION_MAX
     ? `[Début tronqué : ${contentMd.length - FULL_DISCUSSION_MAX} caractères omis]\n\n${contentMd.slice(-FULL_DISCUSSION_MAX)}`
@@ -310,8 +315,9 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
           if (args.full) return text(await read(source, reference));
           return text(renderConversationBrief(await direct.json() as ConversationBrief, source.origin));
         }
-        if (direct.status === 502) unreachable.push(await errorMessage(direct));
-        else if (direct.status !== 404) throw new Error(await errorMessage(direct));
+        if (direct.status === 404) continue;
+        if (!source.origin) throw new Error(await errorMessage(direct));
+        unreachable.push(await remoteFailure(source.origin, direct));
       }
 
       const matches: Array<ConversationMatch & { source: ConversationSource }> = [];
@@ -321,8 +327,8 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
         url.searchParams.set("q", reference);
         url.searchParams.set("limit", "8");
         const search = await fetch(url);
-        if (search.status === 502) {
-          unreachable.push(await errorMessage(search));
+        if (!search.ok && source.origin) {
+          unreachable.push(await remoteFailure(source.origin, search));
           continue;
         }
         if (!search.ok) throw new Error(await errorMessage(search));

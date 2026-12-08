@@ -246,6 +246,23 @@ test("read_conversation signale l'instance jumelle injoignable sans masquer les 
   expect(result.content[0]?.text).toContain("Recherche incomplète : 502 le Pupitre du PC injoignable : délai dépassé.");
 });
 
+test("read_conversation garde les résultats locaux quand la jumelle n'a pas encore la recherche partagée", async () => {
+  const result = await readConversationThrough((url) => {
+    if (url.pathname === "/api/remote/info") return Response.json({ label: "le Pupitre du PC" });
+    if (url.pathname.startsWith("/api/remote/")) return Response.json({ error: "route inconnue" }, { status: 404 });
+    if (url.pathname === "/api/conversation-references") {
+      return Response.json([{ id: "conv-local", title: "Point du soir", project_name: "Maison", updated_at: "2026-12-08" }]);
+    }
+    if (url.pathname === "/api/conversations/conv-local/brief") {
+      return Response.json({ title: "Point du soir", summary: "", debrief: null, exchanges: [{ role: "assistant", text: "Rien d'urgent." }] });
+    }
+    return Response.json({ error: "conversation inconnue" }, { status: 404 });
+  }, { conversation: "soir" });
+
+  expect(result.isError).toBeFalsy();
+  expect(result.content[0]?.text).toContain("Rien d'urgent.");
+});
+
 test("le bridge ACP passe l'environnement sous forme de liste", () => {
   expect(acpPupitreMcpServer({ port: 4821, conversationId: "conversation-1" })).toMatchObject({
     name: "pupitre",
