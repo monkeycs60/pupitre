@@ -26,6 +26,7 @@ import { ProjectSectionSwitch } from './ProjectSectionSwitch'
 import type { ProjectSection } from './projectSections'
 import { useRunningApplications } from './runningApplicationsStore'
 import { pushArchiveToast } from './archiveToast'
+import { reuseUnchanged } from './reuseUnchanged'
 import { toolPresentation } from './toolPresentation'
 import { TicketLinkIcons } from './TicketLinkIcons'
 import type { TicketLinks } from './ticketLinks'
@@ -639,20 +640,6 @@ const ConversationRow = memo(function ConversationRow({
   )
 }, sameRowProps)
 
-/** Garde l'objet déjà affiché de chaque conversation inchangée : les lignes
- *  mémoïsées ne se redessinent alors que pour celles qui ont bougé. */
-function reuseUnchangedConversations(previous: Conversation[], next: Conversation[]): Conversation[] {
-  const byId = new Map(previous.map((item) => [item.id, item]))
-  let identical = previous.length === next.length
-  const merged = next.map((item, index) => {
-    const before = byId.get(item.id)
-    const kept = before !== undefined && JSON.stringify(before) === JSON.stringify(item) ? before : item
-    if (kept !== previous[index]) identical = false
-    return kept
-  })
-  return identical ? previous : merged
-}
-
 export const Sidebar = memo(function Sidebar({
   selectedProject,
   nudges = [],
@@ -799,7 +786,7 @@ export const Sidebar = memo(function Sidebar({
               ? { ...item, last_read_turn: selectedLoadedConversation.answered_turn ?? 0 }
               : item)
             : scopedItems
-          const ordered = reuseUnchangedConversations(conversationsRef.current, pinnedFirst(nextItems))
+          const ordered = reuseUnchanged(conversationsRef.current, pinnedFirst(nextItems))
           conversationListCache.set(listKey, ordered)
           setConversations(ordered)
           setListPending(false)
