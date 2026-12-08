@@ -1,5 +1,5 @@
 import { canonicalPath } from "./filesystem-path";
-import { listeningSockets, processCwd, processCommand } from './host-processes';
+import { listeningSockets, listeningSocketsAsync, processCwd, processCommand, type ListeningSocket } from './host-processes';
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
@@ -75,7 +75,14 @@ function currentBranch(cwd: string): string | null {
   return result.stdout.toString().trim() || null;
 }
 
-export function listRunningApplications(contexts: ApplicationContext[]): RunningApplication[] {
+export async function listRunningApplicationsAsync(contexts: ApplicationContext[]): Promise<RunningApplication[]> {
+  return listRunningApplications(contexts, await listeningSocketsAsync());
+}
+
+export function listRunningApplications(
+  contexts: ApplicationContext[],
+  sockets: ListeningSocket[] = listeningSockets(),
+): RunningApplication[] {
 
   const normalizedContexts = contexts.map((context) => ({
     ...context,
@@ -85,7 +92,7 @@ export function listRunningApplications(contexts: ApplicationContext[]): Running
   const commandCache = new Map<number, string>();
   const branchCache = new Map<string, string | null>();
 
-  return listeningSockets()
+  return sockets
     .flatMap((socket): RunningApplication[] => {
       if (isExcludedApplicationProcess(socket.process)) return [];
       let cwd = cwdCache.get(socket.pid);

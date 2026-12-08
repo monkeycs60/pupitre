@@ -42,10 +42,36 @@ function output(command: string[]): string {
   } catch { return '' }
 }
 
+async function outputAsync(command: string[]): Promise<string> {
+  try {
+    const child = Bun.spawn(command, { stdout: 'pipe', stderr: 'ignore' })
+    const timer = setTimeout(() => child.kill(), 5_000)
+    try {
+      const [text, exitCode] = await Promise.all([new Response(child.stdout).text(), child.exited])
+      return exitCode === 0 ? text : ''
+    } finally { clearTimeout(timer) }
+  } catch { return '' }
+}
+
+const LISTENING_SOCKETS_COMMAND = {
+  darwin: ['/usr/sbin/lsof', '-nP', '-iTCP', '-sTCP:LISTEN', '-Fpcn'],
+  linux: ['ss', '-ltnpH'],
+}
+
+function parseSockets(platform: NodeJS.Platform, text: string): ListeningSocket[] {
+  return platform === 'darwin' ? parseMacSockets(text) : parseLinuxSockets(text)
+}
+
 export function listeningSockets(platform = process.platform): ListeningSocket[] {
-  return platform === 'darwin'
-    ? parseMacSockets(output(['/usr/sbin/lsof', '-nP', '-iTCP', '-sTCP:LISTEN', '-Fpcn']))
-    : parseLinuxSockets(output(['ss', '-ltnpH']))
+  const command = platform === 'darwin' ? LISTENING_SOCKETS_COMMAND.darwin : LISTENING_SOCKETS_COMMAND.linux
+  return parseSockets(platform, output(command))
+}
+
+/** `ss` parcourt les descripteurs de tous les processus : 150 ms et plus avec
+ *  une dizaine d'agents, que la version synchrone retire à tout le serveur. */
+export async function listeningSocketsAsync(platform = process.platform): Promise<ListeningSocket[]> {
+  const command = platform === 'darwin' ? LISTENING_SOCKETS_COMMAND.darwin : LISTENING_SOCKETS_COMMAND.linux
+  return parseSockets(platform, await outputAsync(command))
 }
 
 export function processCwd(pid: number, platform = process.platform): string | null {

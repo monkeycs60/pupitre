@@ -131,7 +131,7 @@ import {
   type VisualFeedbackSubmission,
 } from "./visual-feedback";
 import {
-  listRunningApplications,
+  listRunningApplicationsAsync,
   type ApplicationContext,
   type RunningApplication,
 } from "./running-applications";
@@ -222,7 +222,7 @@ export interface ServerDeps {
   visualFeedback?: VisualFeedbackService;
   jarvis?: JarvisService;
   voiceDiffere?: VoiceDiffere;
-  runningApplications?: (contexts: ApplicationContext[]) => RunningApplication[];
+  runningApplications?: (contexts: ApplicationContext[]) => RunningApplication[] | Promise<RunningApplication[]>;
   /**
    * Arrêt propre du sidecar, déclenché par `POST /api/shutdown` : c'est ce qui
    * permet à un sidecar plus récent de reprendre le port (cf. claimServer).
@@ -1505,7 +1505,8 @@ export function createServer(deps: ServerDeps) {
             const key = extractTicketKey(branch, patterns.get(projectId)!);
             return key ? deps.tickets.findByKey(projectId, key) : null;
           };
-          return json((deps.runningApplications ?? listRunningApplications)(contexts).map((application) => {
+          const applications = await (deps.runningApplications ?? listRunningApplicationsAsync)(contexts);
+          return json(applications.map((application) => {
             const ticket = application.branch ? ticketOf(application.projectId, application.branch) : null;
             return { ...application, ticket: ticket ? { key: ticket.key, title: ticket.title, url: ticket.external_url } : null };
           }));
