@@ -168,7 +168,7 @@ test('les passages Jarvis recentrent le fil au clic, pas quand le fil se met à 
     return Response.json({ error: 'route inattendue' }, { status: 404 })
   }) as typeof fetch
   const centered: Element[] = []
-  const original = HTMLElement.prototype.scrollIntoView
+  const ownScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
   HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { centered.push(this) }
   try {
     const events = [
@@ -202,7 +202,8 @@ test('les passages Jarvis recentrent le fil au clic, pas quand le fil se met à 
     rerender(createElement(Chat, { ...props, highlightEventIds: [3] }))
     expect(centered.filter((element) => element.classList.contains('is-jarvis-hit'))).toHaveLength(2)
   } finally {
-    HTMLElement.prototype.scrollIntoView = original
+    if (ownScroll) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', ownScroll)
+    else delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView
   }
 })
 

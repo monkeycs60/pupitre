@@ -8,10 +8,12 @@ const { cleanup, fireEvent, render, screen, waitFor } = await import('@testing-l
 const { ConversationHeader } = await import('./ConversationHeader')
 const { ToastHost } = await import('./ToastHost')
 const { archiveWithUndo } = await import('./archiveToast')
+const { clearToasts } = await import('./toasts')
 
 const defaultFetch = globalThis.fetch
 afterEach(() => {
   cleanup()
+  clearToasts()
   globalThis.fetch = defaultFetch
 })
 

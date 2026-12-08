@@ -42,6 +42,10 @@ export function removeToast(id: number) {
   publish(toasts.filter((toast) => toast.id !== id))
 }
 
+export function clearToasts() {
+  publish([])
+}
+
 function subscribe(listener: () => void) {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
