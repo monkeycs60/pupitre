@@ -56,6 +56,11 @@ reste permise depuis une conversation Pupitre.
   Linux : `bun run measure:webkit --project <nom> --conversation <titre>`.
   Chrome est resté fluide là où l'app tombait à 4 images/s. La commande
   refuse un Vite qui sert une version figée des fichiers.
+- **Un changement de la barre latérale, du rail, des animations d'entrée ou
+  d'App se vérifie au clic** : `bun run measure:webkit --scenario switch
+  --project pupitre --other-project affilae-mono` passe d'une conversation et
+  d'un projet à l'autre sur un écran virtuel et échoue au-delà des budgets.
+  La refonte du 05/12 avait doublé ces temps sans qu'aucun test ne bouge.
 
 ## Fin de tâche et Git
 

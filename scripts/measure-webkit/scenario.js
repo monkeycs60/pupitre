@@ -14,7 +14,98 @@ window.__probe = { step: 'start' };
     return null;
   };
   const step = (name) => { window.__probe = { ...window.__probe, step: name }; };
+
+  async function measureSwitches() {
+    document.hasFocus = () => true;
+    window.dispatchEvent(new Event('focus'));
+    const projectButton = (name) => [...document.querySelectorAll('button')].find((button) => {
+      const label = button.getAttribute('aria-label') ?? '';
+      return label === name || label.startsWith(`${name},`);
+    });
+    const rows = () => [...document.querySelectorAll('.sidebar-section.conversations [data-conversation-id]')];
+    const pick = async (name) => {
+      const button = await until(() => projectButton(name));
+      if (!button) throw new Error(`projet introuvable : ${name}`);
+      return button;
+    };
+    step('project');
+    await pick(params.project);
+    await sleep(2_000);
+    (await pick(params.project)).click();
+    if (!await until(() => rows().length >= 3)) throw new Error(`moins de trois conversations dans ${params.project}`);
+    await sleep(2_500);
+    const ids = rows().slice(0, 6).map((row) => row.dataset.conversationId);
+
+    const timed = async (click, ready) => {
+      await sleep(400);
+      await frame();
+      const durations = [];
+      let last = performance.now();
+      let running = true;
+      let firstFrame = null;
+      let readyAt = null;
+      const started = performance.now();
+      const loop = (now) => {
+        durations.push(now - last);
+        last = now;
+        if (firstFrame === null) firstFrame = Math.round(now - started);
+        if (readyAt === null && ready()) readyAt = Math.round(now - started);
+        if (running) requestAnimationFrame(loop);
+      };
+      click();
+      requestAnimationFrame(loop);
+      if (!await until(() => readyAt !== null, 10_000)) throw new Error('le changement ne s’est pas affiché en 10 s');
+      await frame();
+      let remaining = 0;
+      for (const animation of document.getAnimations()) {
+        const timing = animation.effect?.getComputedTiming?.();
+        if (!timing || !Number.isFinite(timing.endTime)) continue;
+        remaining = Math.max(remaining, timing.endTime - (timing.localTime ?? 0));
+      }
+      const settledAt = Math.round(performance.now() - started + remaining);
+      while (performance.now() - started < params.windowMs) await sleep(20);
+      running = false;
+      return {
+        firstFrame,
+        readyAt,
+        settledAt,
+        max: Math.round(Math.max(...durations)),
+        long: durations.filter((duration) => duration > 50).length,
+      };
+    };
+
+    const conversation = [];
+    step('conversations');
+    for (let index = 0; index < params.switches; index += 1) {
+      const id = ids[(index + 1) % ids.length];
+      const row = document.querySelector(`.sidebar-section.conversations [data-conversation-id="${CSS.escape(id)}"] .navigation-main`);
+      if (!row) throw new Error(`conversation ${id} absente de la liste`);
+      const before = document.querySelector('.events-list');
+      conversation.push(await timed(() => row.click(), () => {
+        const list = document.querySelector('.events-list');
+        return list !== null && list !== before && list.childElementCount > 0;
+      }));
+    }
+    const project = [];
+    step('projets');
+    for (let index = 0; index < params.switches; index += 1) {
+      const name = index % 2 === 0 ? params.otherProject : params.project;
+      const button = await pick(name);
+      const before = new Set(rows().map((row) => row.dataset.conversationId));
+      project.push(await timed(() => button.click(), () => {
+        const shown = rows();
+        return document.querySelector('.conv-sidebar-name')?.textContent === name
+          && shown.length > 0 && !before.has(shown[0].dataset.conversationId);
+      }));
+      await sleep(600);
+    }
+    return { switches: { conversation, project } };
+  }
   try {
+    if (params.scenario === 'switch') {
+      window.__probe = { step: 'done', ...(await measureSwitches()) };
+      return;
+    }
     step('project');
     const project = await until(() => [...document.querySelectorAll('button')]
       .find((button) => {
