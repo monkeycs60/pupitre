@@ -99,9 +99,16 @@ export function requiresLaunchConfirmation(model: string): boolean {
   return CONFIRMED_MODELS.has(model)
 }
 
+const ANTHROPIC_MODEL_ID = /^claude-(fable|opus|sonnet|haiku)-(\d+)(?:-(\d+))?(?:-\d{8})?$/
+
 /** Un modèle inconnu s'affiche tel quel plutôt que de disparaître. */
 export function modelLabel(model: string): string {
-  return MODEL_LABELS[model] ?? model
+  const known = MODEL_LABELS[model]
+  if (known) return known
+  const anthropic = ANTHROPIC_MODEL_ID.exec(model)
+  if (!anthropic) return model
+  const [, family, major, minor] = anthropic
+  return `${family[0].toUpperCase()}${family.slice(1)} ${minor === undefined ? major : `${major}.${minor}`}`
 }
 
 /**

@@ -35,3 +35,12 @@ test('propose Haiku 5.5 à la place de Haiku 4.5', () => {
   expect(options.modelLabel('haiku-5.5')).toBe('Haiku 5.5')
   expect(options.formatModelPrice('haiku-5.5')).toBe('0,10 / 0,50 $')
 })
+
+test('affiche les identifiants complets d’Anthropic sous leur nom court', () => {
+  expect(options.modelLabel('claude-sonnet-5-5')).toBe('Sonnet 5.5')
+  expect(options.modelLabel('claude-opus-5-5')).toBe('Opus 5.5')
+  expect(options.modelLabel('claude-fable-5-2')).toBe('Fable 5.2')
+  expect(options.modelLabel('claude-haiku-4-5-20251001')).toBe('Haiku 4.5')
+  expect(options.modelLabel('claude-opus-5')).toBe('Opus 5')
+  expect(options.modelLabel('claude-inconnu-9')).toBe('claude-inconnu-9')
+})
