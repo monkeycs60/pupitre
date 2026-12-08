@@ -9,8 +9,18 @@
  * `--runs` fois, et échoue si le 95e centile du scénario dépasse `--budget`.
  * `--scenario live` attend un tour en cours dans la conversation, mesure le
  * défilement pendant que l'orbe tourne, puis une fois le tour terminé.
+ *
+ *   bun run measure:webkit --scenario switch --project pupitre --other-project affilae-mono
+ *
+ * `--scenario switch` passe d'une conversation à l'autre puis d'un projet à
+ * l'autre, sur un écran virtuel (xvfb-run) quand il est installé : aucune
+ * fenêtre ne s'ouvre. Échoue si la première image après le clic ou la fin
+ * des animations d'entrée dépasse son budget (SWITCH_BUDGETS, réglés sur le
+ * serveur Vite de développement), que `--budget` et `--settle-budget`
+ * remplacent pour les deux types de changement.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -18,8 +28,17 @@ import { parseArgs } from "node:util";
 const HERE = import.meta.dir;
 const UI_SRC = resolve(HERE, "../../ui/src");
 
+export interface SwitchSample {
+  firstFrame: number;
+  readyAt: number;
+  settledAt: number;
+  max: number;
+  long: number;
+}
+
 export interface ProbeResult {
   step: string;
+  switches?: { conversation: SwitchSample[]; project: SwitchSample[] };
   message?: string;
   renderMs?: number | null;
   nodes?: number | null;
@@ -52,6 +71,16 @@ export function summarize(results: ProbeResult[]): Required<Pick<ProbeResult, "p
   };
 }
 
+export const SWITCH_BUDGETS = {
+  conversation: { firstFrame: 250, settledAt: 1_000 },
+  project: { firstFrame: 400, settledAt: 1_300 },
+} as const;
+
+export function summarizeSwitches(samples: SwitchSample[]): Omit<SwitchSample, "readyAt"> {
+  const pick = (key: keyof SwitchSample) => median(samples.map((sample) => sample[key]));
+  return { firstFrame: pick("firstFrame"), settledAt: pick("settledAt"), max: pick("max"), long: pick("long") };
+}
+
 /**
  * Vrai si le Vite visé sert le fichier tel qu'il est sur le disque : un Vite
  * lancé sans surveillance des fichiers continue de servir une version figée,
@@ -64,10 +93,21 @@ export function servesCurrentSource(served: string, onDisk: string): boolean {
   return decoded.sourcesContent?.[0] === onDisk;
 }
 
-async function probe(url: string, params: Record<string, unknown>, timeoutSeconds: number): Promise<ProbeResult> {
+function hasXvfb(): boolean {
+  return spawnSync("sh", ["-c", "command -v xvfb-run"]).status === 0;
+}
+
+async function probe(url: string, params: Record<string, unknown>, timeoutSeconds: number, offscreen = false): Promise<ProbeResult> {
   const script = join(tmpdir(), `pupitre-measure-${process.pid}.js`);
   writeFileSync(script, `window.__params = ${JSON.stringify(params)};\n${readFileSync(join(HERE, "scenario.js"), "utf8")}`);
-  const child = Bun.spawn(["python3", "-I", join(HERE, "probe.py"), url, script, String(timeoutSeconds)], { stdout: "pipe", stderr: "pipe" });
+  const command = ["python3", "-I", join(HERE, "probe.py"), url, script, String(timeoutSeconds)];
+  const env: Record<string, string | undefined> = { ...process.env };
+  if (offscreen) {
+    delete env.WAYLAND_DISPLAY;
+    env.GDK_BACKEND = "x11";
+    command.unshift("xvfb-run", "-a", "-s", "-screen 0 1920x1080x24");
+  }
+  const child = Bun.spawn(command, { stdout: "pipe", stderr: "pipe", env });
   const output = await new Response(child.stdout).text();
   await child.exited;
   const line = output.trim().split("\n").at(-1) ?? "";
@@ -109,21 +149,72 @@ async function main() {
       runs: { type: "string", default: "2" },
       frames: { type: "string", default: "150" },
       "step-px": { type: "string", default: "60" },
-      budget: { type: "string", default: "80" },
+      budget: { type: "string" },
+      "other-project": { type: "string" },
+      "settle-budget": { type: "string" },
       json: { type: "boolean", default: false },
     },
   });
-  if (!values.project || !values.conversation) {
+  const isSwitch = values.scenario === "switch";
+  if (!values.project || (isSwitch ? !values["other-project"] : !values.conversation)) {
     console.error("Usage : bun run measure:webkit --project <nom> --conversation <début du titre> [--scenario changes|thread|live] [--url http://localhost:5173] [--runs 2] [--budget 80]");
+    console.error("        bun run measure:webkit --scenario switch --project <nom> --other-project <nom> [--runs 2] [--budget <ms>] [--settle-budget <ms>]");
     process.exit(2);
   }
   const url = values.url!.replace(/\/$/, "");
-  const problem = await preflight(url, values.scenario === "changes" ? "ConversationChangesView.tsx" : "Chat.tsx");
+  const problem = await preflight(url, values.scenario === "changes" ? "ConversationChangesView.tsx" : isSwitch ? "Sidebar.tsx" : "Chat.tsx");
   if (problem) {
     console.error(problem);
     process.exit(2);
   }
   const runs = Math.max(1, Number(values.runs));
+  const budget = Number(values.budget ?? 80);
+
+  if (isSwitch) {
+    const offscreen = hasXvfb();
+    if (!offscreen) console.error("xvfb-run absent : la fenêtre de mesure s'ouvre à l'écran.");
+    const conversation: SwitchSample[] = [];
+    const project: SwitchSample[] = [];
+    for (let index = 0; index < runs; index += 1) {
+      const result = await probe(url, { scenario: "switch", project: values.project, otherProject: values["other-project"], switches: 6, windowMs: 1_600 }, 300, offscreen);
+      if (result.step !== "done" || !result.switches) {
+        console.error(`switch : ${result.step}${result.message ? ` — ${result.message}` : ""}`);
+        process.exit(2);
+      }
+      // Le premier changement de chaque passage paie le chargement à froid.
+      conversation.push(...result.switches.conversation.slice(1));
+      project.push(...result.switches.project.slice(1));
+    }
+    const stats = { conversation: summarizeSwitches(conversation), project: summarizeSwitches(project) };
+    const budgets = {
+      conversation: {
+        firstFrame: Number(values.budget ?? SWITCH_BUDGETS.conversation.firstFrame),
+        settledAt: Number(values["settle-budget"] ?? SWITCH_BUDGETS.conversation.settledAt),
+      },
+      project: {
+        firstFrame: Number(values.budget ?? SWITCH_BUDGETS.project.firstFrame),
+        settledAt: Number(values["settle-budget"] ?? SWITCH_BUDGETS.project.settledAt),
+      },
+    };
+    const failures = (["conversation", "project"] as const).flatMap((kind) => {
+      const label = kind === "project" ? "projet" : kind;
+      const value = stats[kind];
+      return [
+        ...(value.firstFrame > budgets[kind].firstFrame ? [`${label} : première image à ${value.firstFrame} ms (budget ${budgets[kind].firstFrame} ms)`] : []),
+        ...(value.settledAt > budgets[kind].settledAt ? [`${label} : en place à ${value.settledAt} ms (budget ${budgets[kind].settledAt} ms)`] : []),
+      ];
+    });
+    if (values.json) {
+      console.log(JSON.stringify({ ...stats, budgets, failed: failures.length > 0 }));
+    } else {
+      console.log(`WebKitGTK · changements dans ${values.project} et vers ${values["other-project"]} · ${runs} passage${runs > 1 ? "s" : ""} (médianes)`);
+      for (const [kind, value] of Object.entries(stats)) {
+        console.log(`${(kind === "project" ? "projet" : kind).padEnd(13)} première image ${String(value.firstFrame).padStart(4)} ms   en place ${String(value.settledAt).padStart(5)} ms   pire image ${String(value.max).padStart(4)} ms   images > 50 ms ${value.long}`);
+      }
+      console.log(failures.length > 0 ? `ÉCHEC : ${failures.join(" ; ")}.` : "OK : dans les budgets.");
+    }
+    process.exit(failures.length > 0 ? 1 : 0);
+  }
   const base = { project: values.project, conversation: values.conversation, frames: Number(values.frames), stepPx: Number(values["step-px"]), settleMs: 1_500 };
   const collect = async (scenario: string) => {
     const results: ProbeResult[] = [];
@@ -146,7 +237,6 @@ async function main() {
     }
     const live = summarize([{ ...result.live, step: "done" }]);
     const idle = summarize([result]);
-    const budget = Number(values.budget);
     const failed = live.p95 > budget;
     if (values.json) {
       console.log(JSON.stringify({ live, idle, canvases: result.live.canvases, budget, failed }));
@@ -161,7 +251,6 @@ async function main() {
 
   const baseline = await collect("thread");
   const measured = values.scenario === "thread" ? baseline : await collect(values.scenario!);
-  const budget = Number(values.budget);
   const failed = measured.p95 > budget || measured.heightShift !== 0;
   if (values.json) {
     console.log(JSON.stringify({ baseline, measured, budget, failed }));

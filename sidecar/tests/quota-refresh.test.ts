@@ -230,3 +230,33 @@ test("un relevé Claude limité est signalé, puis laissé en paix jusqu'au dél
   expect(reads).toBe(2);
   expect(snapshot.claude?.windows.find((window) => window.label === "five_hour")?.usedPercent).toBe(13);
 });
+
+test("la sortie de veille relève aussitôt, puis réessaie tant que Claude reste injoignable", async () => {
+  let reads = 0;
+  const waking = new QuotaRefresher(quotas, {
+    readCodexRateLimits: async () => null,
+    readGrokUsage: async () => null,
+    readOpenCodeGoUsage: async () => null,
+    readClaudeUsage: async () => {
+      reads += 1;
+      return reads <= 3 ? null : usagePayload();
+    },
+  });
+  waking.start(60_000);
+  await Bun.sleep(5);
+  expect(reads).toBe(1);
+
+  waking.afterWake([10, 10, 10, 10]);
+  await Bun.sleep(80);
+  waking.stop();
+  // Relève au réveil et un essai sans réseau, un essai réussi, puis plus rien.
+  expect(reads).toBe(4);
+  expect(quotas.get("claude")?.windows.find((window) => window.label === "seven_day")?.usedPercent).toBe(8);
+});
+
+test("la sortie de veille ne relève rien quand la relève de fond est éteinte", async () => {
+  const idle = refresher(usagePayload());
+  idle.afterWake([10]);
+  await Bun.sleep(30);
+  expect(claudeReads).toBe(0);
+});

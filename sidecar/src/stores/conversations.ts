@@ -20,6 +20,8 @@ export interface Conversation {
   answered_turn: number;
   message_count: number; last_read_turn: number;
   archived: boolean; deleted_at: string | null;
+  archived_at?: string | null;
+  archived_by?: string | null;
   continued_from: string | null;
   handoff_pending: boolean;
   routine_id: string | null;
@@ -32,11 +34,17 @@ export interface Conversation {
   ticket_id: string | null;
   ticket_locked?: number;
   ticket_key?: string | null;
-  ticket_backlog_count?: number;
   ticket_title?: string | null;
+  ticket_branch?: string | null;
   ticket_instruction: string | null;
-  origin_type?: "sentry" | "problem" | "promotion" | "documents" | null;
+  origin_type?: "problem" | "promotion" | "documents" | null;
   origin_key?: string | null;
+  /** Suivie depuis claude.ai et l'app mobile Claude (Remote Control). */
+  remote_control: boolean;
+  fork_session_id: string | null;
+  fork_preamble: string | null;
+  /** Session claude.ai de la conversation, connue après le premier enregistrement. */
+  remote_control_url: string | null;
   created_at: string; updated_at: string;
 }
 
@@ -51,6 +59,10 @@ export interface UnreadConversation {
   answered_turn: number;
   last_read_turn: number;
   updated_at: string;
+}
+
+export interface ViewedConversation extends UnreadConversation {
+  viewed_at: string;
 }
 
 export interface ConversationReference {
@@ -109,6 +121,7 @@ export class ConversationStore {
   }
 
   create(input: {
+    id?: string;
     projectId: string;
     provider: Provider;
     model: string;
@@ -127,19 +140,21 @@ export class ConversationStore {
     createdOnBranch?: string | null;
     ticketId?: string | null;
     ticketInstruction?: string | null;
-    originType?: "sentry" | "problem" | "promotion" | "documents" | null;
+    originType?: "problem" | "promotion" | "documents" | null;
     originKey?: string | null;
+    forkSessionId?: string | null;
+    forkPreamble?: string | null;
     firstMessage: string;
   }): Conversation {
-    const id = crypto.randomUUID();
+    const id = input.id ?? crypto.randomUUID();
     const now = new Date().toISOString();
     const title = taskTitle(input.firstMessage);
     const summary = taskSummary(input.firstMessage);
     this.db.query(
       `INSERT INTO conversations
          (id, project_id, title, summary, provider, model, preset_id, effort, speed, permission_mode,
-          continued_from, handoff_pending, routine_id, worktree_path, worktree_paths, created_on_branch, ticket_id, ticket_instruction, origin_type, origin_key, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          continued_from, handoff_pending, routine_id, worktree_path, worktree_paths, created_on_branch, ticket_id, ticket_instruction, origin_type, origin_key, fork_session_id, fork_preamble, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       input.projectId,
@@ -161,6 +176,8 @@ export class ConversationStore {
       input.ticketInstruction?.trim() || null,
       input.originType ?? null,
       input.originKey ?? null,
+      input.forkSessionId ?? null,
+      input.forkPreamble ?? null,
       now,
       now,
     );
@@ -182,14 +199,33 @@ export class ConversationStore {
     return this.get(id);
   }
 
-  setOrigin(id: string, originType: "sentry" | "problem" | "promotion" | "documents" | null, originKey: string | null): Conversation | null {
+  setRemoteControl(id: string, enabled: boolean): Conversation | null {
+    this.db.query("UPDATE conversations SET remote_control = ? WHERE id = ?").run(enabled ? 1 : 0, id);
+    return this.get(id);
+  }
+
+  setRemoteControlUrl(id: string, url: string): void {
+    this.db.query("UPDATE conversations SET remote_control_url = ? WHERE id = ?").run(url, id);
+  }
+
+  /** Conversations Claude suivies depuis le téléphone et actives depuis `since`. */
+  listRemoteControlled(since: string): Conversation[] {
+    const rows = this.db.query(
+      `SELECT id FROM conversations
+       WHERE remote_control = 1 AND provider = 'claude' AND cli_session_id IS NOT NULL
+         AND deleted_at IS NULL AND archived = 0 AND updated_at >= ?`,
+    ).all(since) as Array<{ id: string }>;
+    return rows.flatMap((row) => this.get(row.id) ?? []);
+  }
+
+  setOrigin(id: string, originType: "problem" | "promotion" | "documents" | null, originKey: string | null): Conversation | null {
     this.db.query(
       "UPDATE conversations SET origin_type = ?, origin_key = ?, updated_at = ? WHERE id = ?",
     ).run(originType, originKey, new Date().toISOString(), id);
     return this.get(id);
   }
 
-  latestByOrigin(originType: "sentry" | "problem" | "promotion" | "documents", originKey: string): Conversation | null {
+  latestByOrigin(originType: "problem" | "promotion" | "documents", originKey: string): Conversation | null {
     const row = this.db.query(`
       SELECT * FROM conversations
       WHERE origin_type = ? AND origin_key = ? AND deleted_at IS NULL
@@ -205,6 +241,8 @@ export class ConversationStore {
       summary: row.summary || row.title,
       pinned: !!row.pinned,
       title_locked: !!row.title_locked,
+      remote_control: !!row.remote_control,
+      remote_control_url: row.remote_control_url ?? null,
       digest_turn: row.digest_turn ?? 0,
       answered_turn: row.answered_turn ?? 0,
       message_count: row.message_count ?? 0,
@@ -224,13 +262,11 @@ export class ConversationStore {
         : "c.deleted_at IS NULL AND c.archived = 0";
     const rows = this.db.query(
       `SELECT c.*, t.key AS ticket_key, t.title AS ticket_title,
-              (SELECT COUNT(*) FROM project_todos pt WHERE pt.project_id=c.project_id AND json_extract(pt.payload,'$.ticket_id')=t.id AND json_extract(pt.payload,'$.status')='backlog') AS ticket_backlog_count,
-              COALESCE(c.origin_type, CASE WHEN st.issue_id IS NOT NULL THEN 'sentry' ELSE NULL END) AS origin_type,
-              COALESCE(c.origin_key, json_extract(si.payload_json, '$.shortId')) AS origin_key
+              (SELECT tr.ref FROM ticket_refs tr WHERE tr.ticket_id=t.id AND tr.kind='branch' ORDER BY tr.seen_at DESC LIMIT 1) AS ticket_branch,
+              CASE WHEN c.origin_type = 'sentry' THEN NULL ELSE c.origin_type END AS origin_type,
+              CASE WHEN c.origin_type = 'sentry' THEN NULL ELSE c.origin_key END AS origin_key
        FROM conversations c
        LEFT JOIN tickets t ON t.id = c.ticket_id
-       LEFT JOIN sentry_triages st ON st.conversation_id = c.id OR st.correction_conversation_id = c.id
-       LEFT JOIN sentry_issues si ON si.id = st.issue_id
        WHERE c.project_id = ? AND ${predicate}
        ORDER BY c.pinned DESC, c.updated_at DESC`
     ).all(projectId) as any[];
@@ -239,6 +275,8 @@ export class ConversationStore {
       summary: r.summary || r.title,
       pinned: !!r.pinned,
       title_locked: !!r.title_locked,
+      remote_control: !!r.remote_control,
+      remote_control_url: r.remote_control_url ?? null,
       digest_turn: r.digest_turn ?? 0,
       answered_turn: r.answered_turn ?? 0,
       message_count: r.message_count ?? 0,
@@ -283,6 +321,29 @@ export class ConversationStore {
         AND c.answered_turn > c.last_read_turn
       ORDER BY c.updated_at DESC
     `).all() as UnreadConversation[];
+    return rows.map((row) => ({ ...row, summary: row.summary || row.title }));
+  }
+
+  markViewed(id: string, at = new Date().toISOString()): void {
+    this.db.query(`
+      INSERT INTO conversation_views (conversation_id, viewed_at) VALUES (?, ?)
+      ON CONFLICT(conversation_id) DO UPDATE SET viewed_at = excluded.viewed_at
+    `).run(id, at);
+  }
+
+  listViewed(limit: number): ViewedConversation[] {
+    const rows = this.db.query(`
+      SELECT c.id, c.project_id, p.name AS project_name, c.title, c.summary,
+             c.provider, c.model, c.answered_turn, c.last_read_turn, c.updated_at,
+             v.viewed_at
+      FROM conversation_views v
+      JOIN conversations c ON c.id = v.conversation_id
+      JOIN projects p ON p.id = c.project_id
+      WHERE c.deleted_at IS NULL
+        AND c.archived = 0
+      ORDER BY v.viewed_at DESC
+      LIMIT ?
+    `).all(limit) as ViewedConversation[];
     return rows.map((row) => ({ ...row, summary: row.summary || row.title }));
   }
 
@@ -335,6 +396,26 @@ export class ConversationStore {
     return rows.flatMap((row) => (row.name ? [row.name] : []));
   }
 
+  /** Messages utilisateur des conversations récentes du projet, du plus ancien au plus récent. */
+  sentMessagesByProject(projectId: string, limit: number): Array<Extract<AppEvent, { type: "user-message" }>> {
+    // Le LIKE évite d'analyser le JSON de chaque event : la sérialisation place `type` en première clé.
+    const rows = this.db.query(
+      `SELECT payload FROM events
+       WHERE conversation_id IN (
+         SELECT id FROM conversations
+         WHERE project_id = ? AND deleted_at IS NULL
+         ORDER BY updated_at DESC LIMIT 40
+       )
+         AND payload LIKE '{"type":"user-message"%'
+       ORDER BY id DESC
+       LIMIT ?`
+    ).all(projectId, limit) as Array<{ payload: string }>;
+    return rows.reverse().flatMap((row) => {
+      const event = JSON.parse(row.payload) as AppEvent;
+      return event.type === "user-message" ? [event] : [];
+    });
+  }
+
   /** Nombre de messages utilisateur : sert de compteur de tours pour le digest. */
   turnCount(id: string): number {
     const row = this.db.query(
@@ -372,9 +453,46 @@ export class ConversationStore {
     return { first: texts[0] ?? "", latest: texts.slice(-recent) };
   }
 
-  setArchived(id: string, archived: boolean): Conversation | null {
-    this.db.query("UPDATE conversations SET archived = ?, updated_at = ? WHERE id = ?")
-      .run(archived ? 1 : 0, new Date().toISOString(), id);
+  /** Dernier message final de l'agent depuis le dernier message utilisateur. */
+  latestTurnAnswer(id: string): string | null {
+    const row = this.db.query(
+      `SELECT payload FROM events
+       WHERE conversation_id = ?1
+         AND json_valid(payload)
+         AND json_extract(payload, '$.type') = 'text-final'
+         AND id > COALESCE((
+           SELECT MAX(id) FROM events
+           WHERE conversation_id = ?1
+             AND json_valid(payload)
+             AND json_extract(payload, '$.type') = 'user-message'
+         ), 0)
+       ORDER BY id DESC
+       LIMIT 1`
+    ).get(id) as { payload: string } | null;
+    if (!row) return null;
+    const text = (JSON.parse(row.payload) as { text?: unknown }).text;
+    return typeof text === "string" ? text : null;
+  }
+
+  recentSideQuestions(id: string, limit: number): Array<{ question: string; answer: string }> {
+    const rows = this.db.query(
+      `SELECT payload FROM events
+       WHERE conversation_id = ? AND json_valid(payload) AND json_extract(payload, '$.type') = 'side-question'
+       ORDER BY id DESC
+       LIMIT ?`,
+    ).all(id, limit) as Array<{ payload: string }>;
+    return rows.reverse().map((row) => JSON.parse(row.payload) as { question: string; answer: string });
+  }
+
+  latestMessageText(id: string): string | null {
+    const row = this.db.query(`SELECT payload FROM events WHERE conversation_id = ?
+      AND json_extract(payload, '$.type') IN ('user-message', 'text-final') ORDER BY id DESC LIMIT 1`).get(id) as { payload: string } | null;
+    return row ? (JSON.parse(row.payload) as { text: string }).text : null;
+  }
+
+  setArchived(id: string, archived: boolean, by: "triage" | null = null): Conversation | null {
+    this.db.query("UPDATE conversations SET archived = ?, archived_at = ?, archived_by = ? WHERE id = ?")
+      .run(archived ? 1 : 0, archived ? new Date().toISOString() : null, archived ? by : null, id);
     return this.get(id);
   }
 
@@ -493,7 +611,7 @@ export class ConversationStore {
   }
 
   setCliSessionId(id: string, cliSessionId: string): void {
-    this.db.query("UPDATE conversations SET cli_session_id = ?, updated_at = ? WHERE id = ?")
+    this.db.query("UPDATE conversations SET cli_session_id = ?, fork_preamble = NULL, updated_at = ? WHERE id = ?")
       .run(cliSessionId, new Date().toISOString(), id);
   }
 
@@ -537,11 +655,15 @@ export class ConversationStore {
         .query("INSERT INTO events (conversation_id, payload, created_at) VALUES (?, ?, ?)")
         .run(conversationId, JSON.stringify(event), createdAt);
       const messageIncrement = messageCountIncrement(event.type, assistantResponseCounted);
+      const resumes = event.type === "user-message" ? 1 : 0;
       this.db.query(
         `UPDATE conversations
-         SET updated_at = ?, message_count = message_count + ?
+         SET updated_at = ?, message_count = message_count + ?,
+             archived = CASE WHEN ? THEN 0 ELSE archived END,
+             archived_at = CASE WHEN ? THEN NULL ELSE archived_at END,
+             archived_by = CASE WHEN ? THEN NULL ELSE archived_by END
          WHERE id = ?`,
-      ).run(createdAt, messageIncrement, conversationId);
+      ).run(createdAt, messageIncrement, resumes, resumes, resumes, conversationId);
       return Number(result.lastInsertRowid);
     });
     return append();

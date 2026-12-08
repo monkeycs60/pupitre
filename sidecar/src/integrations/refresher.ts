@@ -8,15 +8,10 @@ import type { ConversationStore } from "../stores/conversations";
 import type { IntegrationStore, ProjectIntegration } from "../stores/integrations";
 import type { ProjectStore } from "../stores/projects";
 import type { TicketStore } from "../stores/tickets";
-import type { SentryIssue, SentryStore } from "../stores/sentry";
-import { SentryAuthError, SentryHttpError, type SentryIssueSummary } from "./sentry";
-import { classifySentryIssue } from "../sentry-ticket-relevance";
 import { discoverRepositories } from "../git-repositories";
 
 export const INTEGRATIONS_POLL_MS = 5 * 60 * 1000;
 export const INTEGRATIONS_IDLE_POLL_MS = 30 * 60 * 1000;
-export const SENTRY_POLL_MS = 15 * 60 * 1000;
-export const SENTRY_IDLE_POLL_MS = 60 * 60 * 1000;
 
 export interface ClickUpConfig {
   teamId: string;
@@ -52,18 +47,6 @@ export interface RefresherStores {
   tickets: TicketStore;
   conversations: ConversationStore;
   projects: ProjectStore;
-  sentry?: SentryStore;
-}
-export interface SentryHandle {
-  listIssues(input: {
-    org: string;
-    project: string;
-    environment: "production";
-    statsPeriod: string;
-    query: string;
-  }): Promise<SentryIssueSummary[]>;
-  issueDetail(org: string, id: string): Promise<unknown>;
-  issueEvents?(org: string, id: string, input: { environment: "production"; statsPeriod: string }): Promise<unknown>;
 }
 
 export type ClickUpContext = {
@@ -109,7 +92,6 @@ export interface GitLabHandle {
 export interface RefresherDeps {
   clickUpClient?: (integration: ProjectIntegration) => ClickUpHandle | null;
   gitLabClient?: (integration: ProjectIntegration) => GitLabHandle | null;
-  sentryClient?: (integration: ProjectIntegration) => SentryHandle | null;
   branchOfWorktree?: (path: string) => string | null;
   ticketKeysOfCommits?: (projectPath: string, commits: string[], pattern: RegExp | null) => string[];
 }
@@ -121,9 +103,6 @@ export class IntegrationsRefresher {
   private readonly inFlight = new Map<string, Promise<void>>();
   private readonly queuedRefreshes = new Map<string, Promise<void>>();
   private readonly mergeRequestCache = new Map<string, GitLabMergeRequest>();
-  private readonly lastSentryRefresh = new Map<string, number>();
-  private readonly forcedSentryRefresh = new Set<string>();
-  private active = true;
   private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
@@ -174,12 +153,7 @@ export class IntegrationsRefresher {
     );
   }
 
-  setActive(active: boolean): void {
-    this.active = active;
-  }
-
-  refreshProject(projectId: string, options: { forceSentry?: boolean } = {}): Promise<void> {
-    if (options.forceSentry) this.forcedSentryRefresh.add(projectId);
+  refreshProject(projectId: string): Promise<void> {
     const queued = this.queuedRefreshes.get(projectId);
     if (queued) return queued;
 
@@ -254,30 +228,12 @@ export class IntegrationsRefresher {
     return task;
   }
 
-  async sentryIssueContext(issue: SentryIssue): Promise<{ detail: unknown; events: unknown }> {
-    const integration = this.stores.integrations.listByProject(issue.project_id)
-      .find((item) => item.id === issue.integration_id && item.type === "sentry");
-    if (!integration) throw new Error("Intégration Sentry inconnue");
-    const client = this.deps.sentryClient?.(integration) ?? null;
-    const config = integration.config as { org?: string };
-    if (!client || !config.org) throw new Error("Sentry n'est pas configuré");
-    const [detail, events] = await Promise.all([
-      client.issueDetail(config.org, issue.sentry_issue_id),
-      client.issueEvents?.(config.org, issue.sentry_issue_id, {
-        environment: "production",
-        statsPeriod: "24h",
-      }) ?? Promise.resolve([]),
-    ]);
-    return { detail, events };
-  }
-
   private async run(projectId: string): Promise<void> {
-    const forceSentry = this.forcedSentryRefresh.delete(projectId);
     const items = this.stores.integrations.listByProject(projectId);
     const pattern = compiledPattern(items);
     const mergedKeys = new Set<string>();
     for (const item of orderIntegrations(items)) {
-      for (const key of await this.refreshOne(item, pattern, forceSentry)) mergedKeys.add(key);
+      for (const key of await this.refreshOne(item, pattern)) mergedKeys.add(key);
     }
     this.refreshGitSource(projectId, pattern);
     this.stores.tickets.archiveKeys(projectId, mergedKeys);
@@ -290,23 +246,16 @@ export class IntegrationsRefresher {
   private async refreshOne(
     item: ProjectIntegration,
     pattern: RegExp | null,
-    forceSentry: boolean,
   ): Promise<Set<string>> {
     try {
       if (item.type === "clickup") {
         await this.refreshClickUp(item);
       } else if (item.type === "gitlab") {
         return await this.refreshGitLab(item, pattern);
-      } else if (item.type === "sentry") {
-        const cadence = this.active ? SENTRY_POLL_MS : SENTRY_IDLE_POLL_MS;
-        const lastRefresh = this.lastSentryRefresh.get(item.id) ?? 0;
-        if (!forceSentry && Date.now() - lastRefresh < cadence) return new Set<string>();
-        await this.refreshSentry(item);
-        this.lastSentryRefresh.set(item.id, Date.now());
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      const isAuth = error instanceof ClickUpAuthError || error instanceof GitLabAuthError || error instanceof SentryAuthError;
+      const isAuth = error instanceof ClickUpAuthError || error instanceof GitLabAuthError;
       this.stores.integrations.markError(item.id, isAuth ? "à reconfigurer" : "dégradée", message);
     }
     return new Set<string>();
@@ -314,75 +263,6 @@ export class IntegrationsRefresher {
 
   private clickUp(item: ProjectIntegration): ClickUpHandle | null {
     return this.deps.clickUpClient?.(item) ?? null;
-  }
-
-  private async refreshSentry(item: ProjectIntegration): Promise<void> {
-    const client = this.deps.sentryClient?.(item) ?? null;
-    const store = this.stores.sentry;
-    if (!client || !store) {
-      this.stores.integrations.markUnconfigured(item.id);
-      return;
-    }
-    const config = item.config as {
-      org?: string;
-      projects?: string[];
-    };
-    if (!config.org || !Array.isArray(config.projects) || config.projects.length === 0) {
-      this.stores.integrations.markUnconfigured(item.id);
-      return;
-    }
-    const scannedAt = new Date().toISOString();
-    const seen = new Set<string>();
-    let count = 0;
-    for (const project of config.projects) {
-      let issues: SentryIssueSummary[];
-      try {
-        issues = await client.listIssues({
-          org: config.org,
-          project,
-          environment: "production",
-          statsPeriod: "24h",
-          query: "is:unresolved",
-        });
-      } catch (error) {
-        if (error instanceof SentryHttpError && error.status === 404)
-          throw new Error(`projet Sentry « ${config.org}/${project} » introuvable (404) : vérifier les slugs dans les réglages`);
-        throw error;
-      }
-      for (const issue of issues) {
-        seen.add(issue.id);
-        count++;
-        store.upsertIssue({
-          integrationId: item.id,
-          projectId: item.project_id,
-          sentryIssueId: issue.id,
-          payload: { ...issue },
-          relevance: classifySentryIssue(issue, this.stores.tickets.listActive(item.project_id)),
-          scannedAt,
-        });
-      }
-    }
-    const resolved = new Set<string>();
-    for (const issue of staleIssueBatch(store.listProject(item.project_id).filter((candidate) =>
-      candidate.integration_id === item.id && !seen.has(candidate.sentry_issue_id)))) {
-      try {
-        const detail = await client.issueDetail(config.org, issue.sentry_issue_id);
-        if (isResolvedSentryIssue(detail)) resolved.add(issue.sentry_issue_id);
-      } catch (error) {
-        // Une issue supprimée ou fusionnée côté Sentry répond 404 pour toujours :
-        // la considérer résolue, sinon elle bloque chaque relève suivante.
-        if (error instanceof SentryHttpError && error.status === 404) {
-          resolved.add(issue.sentry_issue_id);
-          continue;
-        }
-        if (error instanceof SentryHttpError && !(error instanceof SentryAuthError))
-          throw new Error(`détail de l'issue Sentry ${issue.sentry_issue_id} : ${error.message}`);
-        throw error;
-      }
-    }
-    store.markMissing(item.id, seen, resolved, scannedAt);
-    store.sweep();
-    this.stores.integrations.markOk(item.id, { issues: count, projects: config.projects.length });
   }
 
   private async refreshClickUp(item: ProjectIntegration): Promise<void> {
@@ -701,14 +581,8 @@ function orderIntegrations(items: ProjectIntegration[]): ProjectIntegration[] {
     gitlab: 1,
     github: 2,
     notion: 3,
-    sentry: 4,
   };
   return [...items].sort((left, right) => rank[left.type] - rank[right.type]);
-}
-
-function isResolvedSentryIssue(value: unknown): boolean {
-  if (!value || typeof value !== "object") return false;
-  return (value as { status?: unknown }).status === "resolved";
 }
 
 function defaultBranchOfWorktree(path: string): string | null {
@@ -721,16 +595,4 @@ function defaultBranchOfWorktree(path: string): string | null {
   } catch {
     return null;
   }
-}
-
-const STALE_DETAIL_BATCH = 25;
-const STALE_DETAIL_ROTATION_MS = 900_000;
-
-/** Issues absentes de la liste des 24 h : on n'en revérifie qu'un lot par relève,
- *  en tournant, pour ne pas refaire des centaines d'appels détail toutes les 15 min. */
-export function staleIssueBatch<T extends { sentry_issue_id: string }>(stale: T[], now = Date.now()): T[] {
-  if (stale.length <= STALE_DETAIL_BATCH) return stale;
-  const ordered = [...stale].sort((left, right) => left.sentry_issue_id.localeCompare(right.sentry_issue_id));
-  const offset = (Math.floor(now / STALE_DETAIL_ROTATION_MS) * STALE_DETAIL_BATCH) % ordered.length;
-  return [...ordered, ...ordered].slice(offset, offset + STALE_DETAIL_BATCH);
 }

@@ -10,8 +10,6 @@ import { ConversationStore } from "../src/stores/conversations";
 import { IntegrationStore } from "../src/stores/integrations";
 import { ProjectStore } from "../src/stores/projects";
 import { TicketStore } from "../src/stores/tickets";
-import { SentryStore } from "../src/stores/sentry";
-import { SentryHttpError } from "../src/integrations/sentry";
 
 let projectId: string;
 let integrations: IntegrationStore;
@@ -207,108 +205,6 @@ test("rapproche tâche ClickUp, MR, pipeline et déploiement sur la clé du tick
     expect.objectContaining({ project: "reactor", name: "absente", missing: true }),
   ]);
   expect(notified).toEqual([projectId]);
-});
-
-test("relève Sentry en production, classe les tickets et respecte la cadence", async () => {
-  const sentry = new SentryStore(db);
-  tickets.upsert(projectId, { key: "TECH-12", source: "clickup", title: "Matching signup", status: "open", externalUrl: null });
-  integrations.upsert(projectId, "sentry", {
-    config: {
-      org: "affilae",
-      projects: ["hapigator", "reactor", "reactivator"],
-    },
-    branchPattern: null,
-  });
-  const calls: string[] = [];
-  const refresher = new IntegrationsRefresher(
-    { integrations, tickets, conversations, projects: new ProjectStore(db), sentry },
-    {
-      clickUpClient: () => fakeClickUp() as any,
-      gitLabClient: () => fakeGitLab() as any,
-      sentryClient: () => ({
-        listIssues: async (input) => {
-          calls.push(input.project);
-          return input.project === "hapigator" ? [{
-            id: "42", shortId: "HAPI-42", project: "hapigator",
-            title: "Matching signup timed out", culprit: "POST /matching/search",
-            transaction: "/matching/search", level: "error", status: "unresolved",
-            count: 7, userCount: 2, firstSeen: "2026-08-20T10:00:00Z",
-            lastSeen: "2026-08-21T10:00:00Z", permalink: "https://sentry/42",
-            release: null, tags: {},
-          }] : [];
-        },
-        issueDetail: async () => ({ status: "unresolved" }),
-      }),
-    },
-  );
-
-  await refresher.refreshProject(projectId, { forceSentry: true });
-  await refresher.refreshProject(projectId);
-
-  expect(calls).toEqual(["hapigator", "reactor", "reactivator"]);
-  expect(sentry.listProject(projectId)[0]).toEqual(expect.objectContaining({
-    sentry_issue_id: "42",
-    relevance: expect.objectContaining({ matched: true }),
-  }));
-});
-
-test("une issue Sentry supprimée (404 sur le détail) est résolue au lieu de bloquer la relève", async () => {
-  const sentry = new SentryStore(db);
-  integrations.upsert(projectId, "sentry", {
-    config: { org: "affilae", projects: ["hapigator"] },
-    branchPattern: null,
-  });
-  const summary = {
-    id: "42", shortId: "HAPI-42", project: "hapigator", title: "Timeout", culprit: null,
-    transaction: null, level: "error", status: "unresolved", count: 1, userCount: 1,
-    firstSeen: new Date(Date.now() - 86_400_000).toISOString(), lastSeen: new Date().toISOString(),
-    permalink: "https://sentry/42", release: null, tags: {},
-  };
-  let present = true;
-  const refresher = new IntegrationsRefresher(
-    { integrations, tickets, conversations, projects: new ProjectStore(db), sentry },
-    {
-      clickUpClient: () => fakeClickUp() as any,
-      gitLabClient: () => fakeGitLab() as any,
-      sentryClient: () => ({
-        listIssues: async () => (present ? [summary] : []),
-        issueDetail: async () => { throw new SentryHttpError(404, "Sentry request failed: 404"); },
-      }),
-    },
-  );
-
-  await refresher.refreshProject(projectId, { forceSentry: true });
-  present = false;
-  await refresher.refreshProject(projectId, { forceSentry: true });
-
-  expect(integrations.find(projectId, "sentry")).toEqual(expect.objectContaining({ status: "ok", last_error: null }));
-  expect(sentry.listProject(projectId)[0]).toEqual(expect.objectContaining({ sentry_issue_id: "42", lifecycle: "resolved_remote" }));
-});
-
-test("un slug de projet Sentry inconnu nomme le projet fautif", async () => {
-  const sentry = new SentryStore(db);
-  integrations.upsert(projectId, "sentry", {
-    config: { org: "affilae", projects: ["inconnu"] },
-    branchPattern: null,
-  });
-  const refresher = new IntegrationsRefresher(
-    { integrations, tickets, conversations, projects: new ProjectStore(db), sentry },
-    {
-      clickUpClient: () => fakeClickUp() as any,
-      gitLabClient: () => fakeGitLab() as any,
-      sentryClient: () => ({
-        listIssues: async () => { throw new SentryHttpError(404, "Sentry request failed: 404"); },
-        issueDetail: async () => ({ status: "unresolved" }),
-      }),
-    },
-  );
-
-  await refresher.refreshProject(projectId, { forceSentry: true });
-
-  expect(integrations.find(projectId, "sentry")).toEqual(expect.objectContaining({
-    status: "dégradée",
-    last_error: expect.stringContaining("affilae/inconnu"),
-  }));
 });
 
 test("séquence ClickUp avant GitLab pour rattacher dès le premier refresh une MR non mienne à un ticket ClickUp", async () => {

@@ -70,7 +70,7 @@ test('la ligne vivante suit la réflexion, puis l’outil qui la relaie', async 
   ]
   const props = { onImageOpen: () => {}, onImageLoad: () => {} }
   const { container, rerender } = render(createElement(EventStream, { ...props, blocks: groupEvents(events) }))
-  const act = () => container.querySelector('.turn-work.is-live .turn-live-act')?.textContent
+  const act = () => container.querySelector('.turn-work.is-live .turn-step.is-running .turn-step-line')?.textContent
 
   expect(act()).toBe('RéfléchitInspecting config')
   expect(container.querySelector('.reasoning-body')).toBeNull()

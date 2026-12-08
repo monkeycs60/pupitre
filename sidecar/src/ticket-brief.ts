@@ -113,7 +113,7 @@ export function composeTicketBrief(input: TicketBriefInput): string {
   const consigne = [
     "## Consigne",
     "Prends ce contexte comme point de départ. Pour creuser une conversation précédente, appelle l'outil",
-    "`read_sibling_conversation` avec son id plutôt que de deviner. Confirme brièvement la reprise, puis traite la demande ci-dessous.",
+    "`read_sibling_conversation` avec son id plutôt que de deviner. Confirme brièvement la reprise, puis traite la demande de l'utilisateur, en tête de ce message.",
   ].join("\n");
 
   const contextBudget = MAX_BRIEF_CHARS - consigne.length - 2;

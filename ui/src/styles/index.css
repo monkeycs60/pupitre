@@ -8,6 +8,7 @@
 @import './sidebar.css';
 @import './conversation-list.css';
 @import './jarvis.css';
+@import './voice.css';
 @import './chat.css';
 @import './composer.css';
 @import './git.css';
@@ -22,6 +23,7 @@
 @import './memory.css';
 @import './help.css';
 @import './cards.css';
+@import './pupitre-ui.css';
 @import './dialogs.css';
 @import './feedback.css';
 @import './settings.css';

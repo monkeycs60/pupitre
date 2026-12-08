@@ -374,6 +374,33 @@ test("liste les conversations non lues de tous les projets avec leur projet", ()
   ]);
 });
 
+test("liste les conversations consultées de la plus récente à la plus ancienne, tous projets confondus", () => {
+  const otherProjectId = new ProjectStore(db).create({ name: "Autre projet", path: "/tmp/autre" }).id;
+  const first = convs.create({ projectId, provider: "claude", model: "opus", firstMessage: "première" });
+  const second = convs.create({ projectId: otherProjectId, provider: "codex", model: "gpt-5", firstMessage: "seconde" });
+  convs.create({ projectId, provider: "claude", model: "opus", firstMessage: "jamais ouverte" });
+  convs.markViewed(first.id, "2026-11-20T10:00:00.000Z");
+  convs.markViewed(second.id, "2026-11-20T10:05:00.000Z");
+  convs.markViewed(first.id, "2026-11-20T10:09:00.000Z");
+
+  expect(convs.listViewed(8).map((row) => [row.title, row.project_name, row.viewed_at])).toEqual([
+    ["première", "p", "2026-11-20T10:09:00.000Z"],
+    ["seconde", "Autre projet", "2026-11-20T10:05:00.000Z"],
+  ]);
+  expect(convs.listViewed(1).map((row) => row.id)).toEqual([first.id]);
+});
+
+test("écarte des consultations les conversations archivées ou supprimées", () => {
+  const kept = convs.create({ projectId, provider: "claude", model: "opus", firstMessage: "gardée" });
+  const archived = convs.create({ projectId, provider: "claude", model: "opus", firstMessage: "archivée" });
+  const deleted = convs.create({ projectId, provider: "claude", model: "opus", firstMessage: "supprimée" });
+  for (const conversation of [kept, archived, deleted]) convs.markViewed(conversation.id);
+  db.query("UPDATE conversations SET archived = 1 WHERE id = ?").run(archived.id);
+  db.query("UPDATE conversations SET deleted_at = ? WHERE id = ?").run(new Date().toISOString(), deleted.id);
+
+  expect(convs.listViewed(8).map((row) => row.id)).toEqual([kept.id]);
+});
+
 test("un tour répondu rend la conversation à lire, sans attendre le digest", () => {
   const c = convs.create({ projectId, provider: "claude", model: "opus", firstMessage: "x" });
   convs.appendEvent(c.id, { type: "user-message", text: "x", images: [] });
@@ -640,4 +667,23 @@ test("retrouve le dernier outil du tour sans relire les événements déjà vus"
 
   convs.appendEvent(c.id, { type: "tool-start", toolId: "b", toolName: "Bash", input: { command: "bun test" } }, "2026-10-07T10:00:04.000Z");
   expect(convs.latestToolStartSince(c.id, second.lastId, since).tool?.toolName).toBe("Bash");
+});
+
+test("liste les messages envoyés dans le projet, du plus ancien au plus récent, sans la corbeille ni les autres projets", () => {
+  const first = convs.create({ projectId, provider: "claude", model: "opus", firstMessage: "a" });
+  const second = convs.create({ projectId, provider: "claude", model: "opus", firstMessage: "b" });
+  const trashed = convs.create({ projectId, provider: "claude", model: "opus", firstMessage: "c" });
+  const otherProject = new ProjectStore(db).create({ name: "autre", path: "/tmp/autre" }).id;
+  const elsewhere = convs.create({ projectId: otherProject, provider: "claude", model: "opus", firstMessage: "d" });
+  convs.appendEvent(first.id, { type: "user-message", text: "lance la stack", images: [] });
+  convs.appendEvent(first.id, { type: "text-final", text: "c'est lancé" });
+  convs.appendEvent(second.id, { type: "user-message", text: "regarde la capture", images: ["x.png"], attachments: [{ name: "x.png", originalName: "capture.png", mimeType: "image/png", size: 3 }] });
+  convs.appendEvent(trashed.id, { type: "user-message", text: "à la corbeille", images: [] });
+  convs.appendEvent(elsewhere.id, { type: "user-message", text: "autre projet", images: [] });
+  db.query("UPDATE conversations SET deleted_at = ? WHERE id = ?").run(new Date().toISOString(), trashed.id);
+
+  const sent = convs.sentMessagesByProject(projectId, 50);
+  expect(sent.map((event) => event.text)).toEqual(["lance la stack", "regarde la capture"]);
+  expect(sent[1]?.attachments?.[0]?.originalName).toBe("capture.png");
+  expect(convs.sentMessagesByProject(projectId, 1).map((event) => event.text)).toEqual(["regarde la capture"]);
 });

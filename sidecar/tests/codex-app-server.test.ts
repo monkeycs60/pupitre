@@ -5,6 +5,21 @@ import { homedir, tmpdir } from "node:os";
 import { CodexAppServerClient, requestTimeoutMs } from "../src/adapters/codex-app-server";
 import type { AppEvent } from "../src/events";
 import type { TurnOptions } from "../src/adapters/types";
+
+async function until(predicate: () => boolean, timeoutMs = 5_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate() && Date.now() < deadline) await Bun.sleep(10);
+  return predicate();
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 import type { SteerFn } from "../src/adapters/types";
 
 const FAKE = join(import.meta.dir, "fake-bins/fake-codex-app-server");
@@ -419,7 +434,7 @@ test("le process est partagé entre deux tours puis relancé s'il meurt", async 
   expect(Number(readFileSync(files.pid, "utf8"))).toBe(firstPid); // même process
 
   process.kill(firstPid, "SIGKILL");
-  await Bun.sleep(50);
+  await until(() => !alive(firstPid));
 
   const events = await collect(client);
   const secondPid = Number(readFileSync(files.pid, "utf8"));
@@ -435,8 +450,7 @@ test("le watchdog arrête l'app-server inactif puis le relance au tour suivant",
   await collect(client);
   const firstPid = Number(readFileSync(files.pid, "utf8"));
 
-  await Bun.sleep(120);
-  expect(() => process.kill(firstPid, 0)).toThrow();
+  expect(await until(() => !alive(firstPid))).toBe(true);
 
   const events = await collect(client);
   const secondPid = Number(readFileSync(files.pid, "utf8"));
@@ -451,7 +465,7 @@ test("un process qui meurt pendant un tour termine le tour en erreur", async () 
 
   const events: AppEvent[] = [];
   const turn = client.runTurn(turnOptions(), (event) => events.push(event));
-  await Bun.sleep(300);
+  await until(() => existsSync(files.pid) && events.some((e) => e.type === "text-delta"));
   process.kill(Number(readFileSync(files.pid, "utf8")), "SIGKILL");
   await turn;
 
@@ -469,14 +483,13 @@ test("annulation : envoie turn/interrupt et termine en erreur « annulé »", as
     turnOptions({ signal: controller.signal }),
     (event) => events.push(event),
   );
-  await Bun.sleep(300);
-  expect(events.some((e) => e.type === "text-delta")).toBe(true);
+  expect(await until(() => events.some((e) => e.type === "text-delta"))).toBe(true);
   controller.abort();
   await turn;
 
   expect(events.at(-1)).toEqual({ type: "status", state: "error", error: "annulé" });
   // L'interruption part en fire-and-forget : on laisse le fake la journaliser.
-  await Bun.sleep(100);
+  await waitForRequest(files.log, "turn/interrupt");
   const interrupt = sentRequests(files.log).find((r) => r.method === "turn/interrupt")!;
   expect(interrupt.params).toMatchObject({ threadId: "fake-thread-0001" });
   expect(typeof interrupt.params.turnId).toBe("string");
@@ -508,8 +521,7 @@ test("shutdown pendant un tour : le tour est résolu en erreur, pas suspendu", a
 
   const events: AppEvent[] = [];
   const turn = client.runTurn(turnOptions(), (event) => events.push(event));
-  await Bun.sleep(200);
-  expect(events.some((e) => e.type === "text-delta")).toBe(true);
+  expect(await until(() => events.some((e) => e.type === "text-delta"))).toBe(true);
 
   client.shutdown();
   // Sans le cleanup dans shutdown(), ce await ne se résoudrait jamais.
@@ -521,7 +533,7 @@ test("shutdown pendant un tour : le tour est résolu en erreur, pas suspendu", a
 test("requête JSON-RPC sans réponse : timeout → status error", async () => {
   useFake();
   process.env.FAKE_APP_SERVER_SILENT = "turn/start";
-  process.env.PUPITRE_APPSERVER_TIMEOUT_MS = "200";
+  process.env.PUPITRE_APPSERVER_TIMEOUT_MS = "1500";
 
   const events = await collect(newClient());
 
@@ -614,7 +626,7 @@ test("deux tours sur le même thread : le second termine en erreur explicite", a
     turnOptions({ cliSessionId: "thread-abc", signal: controller.signal }),
     (event) => first.push(event),
   );
-  await Bun.sleep(200);
+  await until(() => first.some((e) => e.type === "text-delta"));
 
   const second = await collect(client, { cliSessionId: "thread-abc" });
   expect(second.at(-1)).toMatchObject({
@@ -641,10 +653,9 @@ test("shutdown tue aussi les serveurs MCP enfants de l'app-server", async () => 
   expect(() => process.kill(childPid, 0)).not.toThrow(); // l'enfant MCP tourne
 
   client.shutdown();
-  await Bun.sleep(200);
   // Sans kill du groupe de process, l'enfant survivrait orphelin (le bloat
   // observé : des dizaines de serveurs MCP npx accumulés au fil des sessions).
-  expect(() => process.kill(childPid, 0)).toThrow();
+  expect(await until(() => !alive(childPid))).toBe(true);
 });
 
 test("le watchdog d'inactivité tue aussi les serveurs MCP enfants", async () => {
@@ -657,8 +668,7 @@ test("le watchdog d'inactivité tue aussi les serveurs MCP enfants", async () =>
   await collect(client);
   const childPid = Number(readFileSync(childPidFile, "utf8"));
 
-  await Bun.sleep(200);
-  expect(() => process.kill(childPid, 0)).toThrow();
+  expect(await until(() => !alive(childPid))).toBe(true);
 });
 
 test("handshake initialize en erreur : status error et pas de process orphelin", async () => {
@@ -669,8 +679,7 @@ test("handshake initialize en erreur : status error et pas de process orphelin",
   expect(events.at(-1)).toMatchObject({ type: "status", state: "error" });
 
   const pid = Number(readFileSync(files.pid, "utf8"));
-  await Bun.sleep(200);
-  expect(() => process.kill(pid, 0)).toThrow(); // ESRCH : le process a bien été tué
+  expect(await until(() => !alive(pid))).toBe(true);
 });
 
 test("depuis un worktree, le dépôt principal reste accessible au bac à sable", async () => {

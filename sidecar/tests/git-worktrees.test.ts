@@ -61,50 +61,6 @@ test("crée un worktree sur une branche neuve, hors du dépôt", () => {
   expect(git.snapshot(projectId).worktrees.map((item) => item.branch)).toContain("ticket-42");
 });
 
-test("crée un worktree Scout détaché depuis develop sans créer de branche", () => {
-  run("branch", "develop");
-
-  const created = git.createDetachedWorktree(projectId, { name: "sentry-REACTOR-B4S", startPoint: "develop" });
-
-  expect(created.detached).toBe(true);
-  expect(run("branch", "--list", "scout/*")).toBe("");
-  expect(Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: created.path }).stdout.toString().trim())
-    .toBe(run("rev-parse", "develop"));
-});
-
-test("choisit la branche par défaut du remote quand origin/develop n'existe pas", () => {
-  run("remote", "add", "origin", repo);
-  run("fetch", "origin");
-  run("remote", "set-head", "origin", "main");
-
-  expect(git.preferredStartPoint(projectId, "origin/develop")).toBe("origin/main");
-});
-
-test("crée le worktree Scout depuis le dépôt applicatif demandé", () => {
-  const hapigator = join(repo, "apps", "hapigator");
-  mkdirSync(hapigator, { recursive: true });
-  const inHapigator = (...args: string[]): string => {
-    const result = Bun.spawnSync(["git", ...args], { cwd: hapigator });
-    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
-    return result.stdout.toString().trim();
-  };
-  inHapigator("init", "-q", "-b", "develop");
-  inHapigator("config", "user.email", "git@example.test");
-  inHapigator("config", "user.name", "Git Fixture");
-  writeFileSync(join(hapigator, "package.json"), "{}\n");
-  inHapigator("add", "package.json");
-  inHapigator("commit", "-qm", "hapigator");
-
-  const created = git.createDetachedWorktree(projectId, {
-    name: "sentry-HAPIGATOR-4HA",
-    startPoint: "develop",
-    repositoryPath: hapigator,
-  });
-
-  expect(Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: created.path }).stdout.toString().trim())
-    .toBe(inHapigator("rev-parse", "develop"));
-});
-
 test("liste les branches des dépôts applicatifs avec leur provenance", () => {
   const hapigator = join(repo, "apps", "hapigator");
   mkdirSync(hapigator, { recursive: true });

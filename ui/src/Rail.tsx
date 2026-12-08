@@ -1,19 +1,24 @@
-import { memo, type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, type CSSProperties, type MutableRefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { open } from '@tauri-apps/plugin-dialog'
-import { createProject, createProjectGroup, deleteProjectGroup, getUnreadConversationCounts, listProjectGroups, listProjects, reorderProjects, removeProject, updateProject, updateProjectGroup, type ProjectAppearancePatch } from './api'
-import type { Project, ProjectGroup, WorkspaceView } from './types'
+import { createProject, createProjectGroup, deleteProjectGroup, listProjectGroups, listProjects, reorderProjects, removeProject, updateProject, updateProjectGroup, type ProjectAppearancePatch } from './api'
+import type { Project, ProjectGroup, Provider, QuotaSnapshot, WorkspaceView } from './types'
 import { retryUntilAvailable } from './startupRetry'
 import { ProjectAvatar } from './ProjectAvatar'
 import { ProjectAppearancePanel, ProjectGroupMenu, ProjectMenu } from './ProjectActions'
+import { QuotaRings } from './QuotaBar'
+import { reuseUnchanged } from './reuseUnchanged'
 
-/** Rail vertical (56 px) : bascule de projet. Les destinations globales
+/** Rail vertical (68 px) : bascule de projet. Les destinations globales
  *  vivent dans la barre de titre. */
+
+const NO_UNREAD: Record<string, number> = {}
 
 interface RailProps {
   selectedProject: Project | null
   projectListVersion: number
-  conversationListVersion?: number
+  /** Nombre de conversations à lire par projet. */
+  unreadByProject?: Record<string, number>
   onProjectSelect: (project: Project) => void
   onProjectCreated: (project: Project) => void
   onProjectRemoved?: (project: Project, remaining: Project[]) => void
@@ -21,6 +26,8 @@ interface RailProps {
   workspaceView: WorkspaceView
   /** Nombre de conversations en cours par projet, d'après Fleet. */
   liveConversationsByProject?: Record<string, number>
+  quotas?: QuotaSnapshot
+  quotaProviders?: readonly Provider[]
 }
 
 function pathBasename(path: string): string {
@@ -79,18 +86,141 @@ function readFoldedGroups(): Set<string> {
 const isGroup = (value: unknown): value is ProjectGroup => typeof value === 'object' && value !== null
   && typeof (value as ProjectGroup).id === 'string' && typeof (value as ProjectGroup).name === 'string' && typeof (value as ProjectGroup).color === 'string'
 
-const LIVE_RING_MAX = 6
+const MOON_TRAIL: Array<[number, number, number, number]> = [
+  [53.84, 41.17, 2.2, 0.55],
+  [56.14, 35.02, 1.7, 0.35],
+  [56.96, 29.52, 1.25, 0.2],
+]
 
-/** Une comète par conversation en cours, réparties à égale distance sur
- *  l'anneau : le nombre se lit d'un coup d'œil, au-delà de six on ne compte plus. */
-function LiveRing({ count }: { count: number }) {
-  const shown = Math.min(count, LIVE_RING_MAX)
-  const period = 360 / shown
-  const style = { '--live-period': `${period}deg`, '--live-arc': `${Math.min(120, period * 0.55)}deg` } as CSSProperties
-  return <span className="rail-live-ring" data-count={shown} style={style} aria-hidden="true" />
+function LiveMoon({ count }: { count: number }) {
+  return (
+    <svg className="rail-live-moon" viewBox="0 0 56 56" aria-hidden="true">
+      <g className="rail-live-orbit" key={count}>
+        {MOON_TRAIL.map(([cx, cy, r, opacity]) => <circle key={cx} className="rail-live-trail" cx={cx} cy={cy} r={r} opacity={opacity} />)}
+        <circle className="rail-live-disc" cx="48.51" cy="48.51" r="8.5" />
+        <text x="48.51" y="52.1" textAnchor="middle">{count > 9 ? '9+' : count}</text>
+      </g>
+    </svg>
+  )
 }
 
 const ARCHIVE_OPEN_KEY = 'pupitre.rail.archiveOpen'
+
+interface TileActions {
+  select: (project: Project) => void
+  startRename: (projectId: string) => void
+  finishRename: (project: Project, name: string | null) => void
+  dragStart: (projectId: string) => void
+  dragEnd: () => void
+  toggleMenu: (project: Project, button: HTMLElement) => void
+  registerRow: (projectId: string, element: HTMLDivElement | null) => void
+}
+
+function forwardTileActions(latest: MutableRefObject<TileActions | null>): TileActions {
+  return {
+    select: (project) => latest.current?.select(project),
+    startRename: (projectId) => latest.current?.startRename(projectId),
+    finishRename: (project, name) => latest.current?.finishRename(project, name),
+    dragStart: (projectId) => latest.current?.dragStart(projectId),
+    dragEnd: () => latest.current?.dragEnd(),
+    toggleMenu: (project, button) => latest.current?.toggleMenu(project, button),
+    registerRow: (projectId, element) => latest.current?.registerRow(projectId, element),
+  }
+}
+
+interface ProjectTileProps {
+  project: Project
+  archived: boolean
+  active: boolean
+  current: boolean
+  unread: number
+  liveCount: number
+  renaming: boolean
+  menuOpen: boolean
+  menuExpanded: boolean
+  dragging: boolean
+  draggable: boolean
+  actions: TileActions
+}
+
+const ProjectTile = memo(function ProjectTile({
+  project, archived, active, current, unread, liveCount, renaming, menuOpen, menuExpanded, dragging, draggable, actions,
+}: ProjectTileProps) {
+  return (
+    <div
+      className={`rail-project${dragging ? ' is-dragging' : ''}${archived ? ' is-archived' : ''}${menuOpen ? ' is-menu-open' : ''}`}
+      ref={archived ? undefined : (element) => actions.registerRow(project.id, element)}
+      draggable={draggable}
+      onDragStart={archived ? undefined : (event) => {
+        event.dataTransfer.setData('text/plain', project.id)
+        event.dataTransfer.effectAllowed = 'move'
+        actions.dragStart(project.id)
+      }}
+      onDragEnd={archived ? undefined : actions.dragEnd}
+    >
+      {active ? <span className="rail-project-bar" aria-hidden="true" /> : null}
+      {renaming ? (
+        <form
+          className="rail-avatar rail-rename"
+          onSubmit={(event) => {
+            event.preventDefault()
+            const name = new FormData(event.currentTarget).get('name')
+            actions.finishRename(project, typeof name === 'string' ? name : null)
+          }}
+        >
+          <ProjectAvatar project={project} />
+          <input
+            name="name"
+            aria-label={`Nouveau nom du projet ${project.name}`}
+            defaultValue={project.name}
+            autoFocus
+            onFocus={(event) => event.currentTarget.select()}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape') return
+              event.currentTarget.value = project.name
+              actions.finishRename(project, null)
+            }}
+            onBlur={(event) => event.currentTarget.form?.requestSubmit()}
+          />
+        </form>
+      ) : (
+        <button
+          type="button"
+          className={`rail-avatar ${current ? 'is-current' : ''}`}
+          onClick={() => actions.select(project)}
+          onDoubleClick={() => actions.startRename(project.id)}
+          title={[project.name, liveCount > 0 ? `${liveCount} en cours` : '', unread > 0 ? `${unread} à lire` : ''].filter(Boolean).join(' · ')}
+          aria-current={current ? 'true' : undefined}
+          aria-label={[project.name, liveCount > 0 ? `${liveCount} conversation${liveCount > 1 ? 's' : ''} en cours` : '', unread > 0 ? `${unread} conversation${unread > 1 ? 's' : ''} à lire` : ''].filter(Boolean).join(', ')}
+        >
+          <span className="rail-avatar-slot">
+            <ProjectAvatar project={project} />
+            {current ? <span className="rail-avatar-ring" aria-hidden="true" /> : null}
+            {liveCount > 0 ? <LiveMoon count={liveCount} /> : null}
+            {unread > 0 ? (
+              <span className="rail-project-count" aria-hidden="true">{unread > 9 ? '9+' : unread}</span>
+            ) : null}
+          </span>
+          <span className="rail-project-label">{project.name}</span>
+        </button>
+      )}
+      {renaming ? null : (
+        <button
+          type="button"
+          className="rail-project-more"
+          aria-label={`Actions pour le projet ${project.name}`}
+          aria-haspopup="menu"
+          aria-expanded={menuExpanded}
+          onClick={(event) => actions.toggleMenu(project, event.currentTarget)}
+        >
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+            <circle cx="3.5" cy="8" r="1.3" /><circle cx="8" cy="8" r="1.3" /><circle cx="12.5" cy="8" r="1.3" />
+          </svg>
+        </button>
+      )}
+    </div>
+  )
+})
 
 function readArchiveOpen(): boolean {
   try { return localStorage.getItem(ARCHIVE_OPEN_KEY) === '1' } catch { return false }
@@ -99,13 +229,15 @@ function readArchiveOpen(): boolean {
 export const Rail = memo(function Rail({
   selectedProject,
   projectListVersion,
-  conversationListVersion = 0,
+  unreadByProject = NO_UNREAD,
   onProjectSelect,
   onProjectCreated,
   onProjectRemoved,
   onProjectUpdated,
   workspaceView,
   liveConversationsByProject = {},
+  quotas,
+  quotaProviders,
 }: RailProps) {
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const [preview, setPreview] = useState<{ order: string[]; group: string | null } | null>(null)
@@ -125,7 +257,6 @@ export const Rail = memo(function Rail({
   const dragGeometry = useRef<DragGeometry | null>(null)
   const [saving, setSaving] = useState(false)
   const [projects, setProjects] = useState<Project[]>([])
-  const [unreadByProject, setUnreadByProject] = useState<Record<string, number>>({})
   const [isLabelExpanded, setIsLabelExpanded] = useState(false)
   /** Dans la vue Claude Design, le rail reste déplié et occupe réellement sa
    *  colonne au lieu de déborder au survol. Le panneau y est une webview, une
@@ -143,18 +274,15 @@ export const Rail = memo(function Rail({
     )
       .then((items) => {
         if (ignore || items === null) return
-        setProjects(items)
+        setProjects((current) => reuseUnchanged(current, items))
         void listProjectGroups().then((next) => {
-          if (!ignore && Array.isArray(next)) setGroups(next.filter(isGroup))
-        }).catch(() => {})
-        void getUnreadConversationCounts().then((counts) => {
-          if (!ignore) setUnreadByProject(counts)
+          if (!ignore && Array.isArray(next)) setGroups((current) => reuseUnchanged(current, next.filter(isGroup)))
         }).catch(() => {})
       })
     return () => {
       ignore = true
     }
-  }, [projectListVersion, conversationListVersion])
+  }, [projectListVersion])
 
   async function handleAddProject() {
     if (!window.__TAURI__) return
@@ -323,99 +451,54 @@ export const Rail = memo(function Rail({
     try { localStorage.setItem(ARCHIVE_OPEN_KEY, next ? '1' : '0') } catch { /* stockage indisponible */ }
   }
 
+  const tileHandlers: TileActions = {
+    select: onProjectSelect,
+    startRename: setRenamingId,
+    finishRename: (project, name) => {
+      setRenamingId(null)
+      if (name !== null && name.trim() && name.trim() !== project.name) void runPatch(project, { name })
+    },
+    dragStart: (projectId) => {
+      setPopup(null)
+      startDrag(projectId)
+    },
+    dragEnd: endDrag,
+    toggleMenu: (project, button) => {
+      const row = button.getBoundingClientRect()
+      const railRight = navRef.current?.getBoundingClientRect().right ?? row.right
+      const anchor = new DOMRect(railRight, row.top - 6, 0, row.height)
+      setPopup(popup?.kind === 'menu' && popup.projectId === project.id ? null : { kind: 'menu', projectId: project.id, anchor })
+    },
+    registerRow: (projectId, element) => {
+      if (element) rowRefs.current.set(projectId, element)
+      else rowRefs.current.delete(projectId)
+    },
+  }
+  const tileHandlersRef = useRef<TileActions | null>(null)
+  useLayoutEffect(() => {
+    tileHandlersRef.current = tileHandlers
+  })
+  const tileActions = useMemo(() => forwardTileActions(tileHandlersRef), [])
+
   function renderRow(project: Project, archived: boolean) {
-    const active = selectedProject?.id === project.id && workspaceView === 'conversations'
-    const current = selectedProject?.id === project.id
-    const unread = unreadByProject[project.id] ?? 0
-    const liveCount = liveConversationsByProject[project.id] ?? 0
     const renaming = renamingId === project.id
     const menuOpen = popup?.projectId === project.id
     return (
-      <div
-        className={`rail-project${draggedId === project.id ? ' is-dragging' : ''}${archived ? ' is-archived' : ''}${menuOpen ? ' is-menu-open' : ''}`}
+      <ProjectTile
         key={project.id}
-        ref={archived ? undefined : (element) => {
-          if (element) rowRefs.current.set(project.id, element)
-          else rowRefs.current.delete(project.id)
-        }}
+        project={project}
+        archived={archived}
+        active={selectedProject?.id === project.id && workspaceView === 'conversations'}
+        current={selectedProject?.id === project.id}
+        unread={unreadByProject[project.id] ?? 0}
+        liveCount={liveConversationsByProject[project.id] ?? 0}
+        renaming={renaming}
+        menuOpen={menuOpen}
+        menuExpanded={popup?.kind === 'menu' && menuOpen}
+        dragging={draggedId === project.id}
         draggable={!archived && !saving && !renaming}
-        onDragStart={archived ? undefined : (event) => {
-          event.dataTransfer.setData('text/plain', project.id)
-          event.dataTransfer.effectAllowed = 'move'
-          setPopup(null)
-          startDrag(project.id)
-        }}
-        onDragEnd={archived ? undefined : endDrag}
-      >
-        <span
-          className={`rail-project-bar ${active ? 'is-active' : ''} ${!active && unread > 0 ? 'is-unread' : ''}`}
-          aria-hidden="true"
-        />
-        {renaming ? (
-          <form
-            className="rail-avatar rail-rename"
-            onSubmit={(event) => {
-              event.preventDefault()
-              const name = new FormData(event.currentTarget).get('name')
-              setRenamingId(null)
-              if (typeof name === 'string' && name.trim() && name.trim() !== project.name) void runPatch(project, { name })
-            }}
-          >
-            <ProjectAvatar project={project} />
-            <input
-              name="name"
-              aria-label={`Nouveau nom du projet ${project.name}`}
-              defaultValue={project.name}
-              autoFocus
-              onFocus={(event) => event.currentTarget.select()}
-              onKeyDown={(event) => {
-                if (event.key !== 'Escape') return
-                event.currentTarget.value = project.name
-                setRenamingId(null)
-              }}
-              onBlur={(event) => event.currentTarget.form?.requestSubmit()}
-            />
-          </form>
-        ) : (
-          <button
-            type="button"
-            className={`rail-avatar ${current ? 'is-current' : ''}`}
-            onClick={() => onProjectSelect(project)}
-            onDoubleClick={() => setRenamingId(project.id)}
-            title={[project.name, liveCount > 0 ? `${liveCount} en cours` : '', unread > 0 ? `${unread} à lire` : ''].filter(Boolean).join(' · ')}
-            aria-current={current ? 'true' : undefined}
-            aria-label={[project.name, liveCount > 0 ? `${liveCount} conversation${liveCount > 1 ? 's' : ''} en cours` : '', unread > 0 ? `${unread} conversation${unread > 1 ? 's' : ''} à lire` : ''].filter(Boolean).join(', ')}
-          >
-            <span className="rail-avatar-slot">
-              <ProjectAvatar project={project} />
-              {liveCount > 0 ? <LiveRing count={liveCount} /> : null}
-              {unread > 0 ? (
-                <span className="rail-project-count" aria-hidden="true">{unread > 9 ? '9+' : unread}</span>
-              ) : null}
-            </span>
-            <span className="rail-project-label">{project.name}</span>
-          </button>
-        )}
-        {renaming ? null : (
-          <button
-            type="button"
-            className="rail-project-more"
-            aria-label={`Actions pour le projet ${project.name}`}
-            aria-haspopup="menu"
-            aria-expanded={popup?.kind === 'menu' && menuOpen}
-            onClick={(event) => {
-              const row = event.currentTarget.getBoundingClientRect()
-              const railRight = navRef.current?.getBoundingClientRect().right ?? row.right
-              const anchor = new DOMRect(railRight, row.top - 6, 0, row.height)
-              setPopup(popup?.kind === 'menu' && menuOpen ? null : { kind: 'menu', projectId: project.id, anchor })
-            }}
-          >
-            <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
-              <circle cx="3.5" cy="8" r="1.3" /><circle cx="8" cy="8" r="1.3" /><circle cx="12.5" cy="8" r="1.3" />
-            </svg>
-          </button>
-        )}
-      </div>
+        actions={tileActions}
+      />
     )
   }
 
@@ -565,6 +648,7 @@ export const Rail = memo(function Rail({
         ) : null}
         {error ? <p role="alert" className="rail-error">{error}</p> : null}
       </div>
+      {quotas && quotaProviders?.length !== 0 ? <div className="rail-footer"><QuotaRings snapshot={quotas} providers={quotaProviders} /></div> : null}
       {popup?.kind === 'menu' && popupProject ? (
         <ProjectMenu
           project={popupProject}

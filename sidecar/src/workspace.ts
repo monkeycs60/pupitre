@@ -18,13 +18,13 @@ import type { Conversation } from "./stores/conversations";
 /** Le répertoire de travail d'une conversation : son worktree, sinon le dépôt. */
 export function conversationCwd(
   project: Project,
-  conversation: Conversation | null | undefined,
+  conversation: Pick<Conversation, "worktree_path"> | null | undefined,
 ): string {
   return conversation?.worktree_path ?? project.path;
 }
 
 /** Worktrees possédés par la conversation, sans doublon et principal en tête. */
-export function conversationWorktrees(conversation: Conversation | null | undefined): string[] {
+export function conversationWorktrees(conversation: Pick<Conversation, "worktree_path" | "worktree_paths"> | null | undefined): string[] {
   if (!conversation) return [];
   return [...new Set([
     ...(conversation.worktree_path ? [conversation.worktree_path] : []),

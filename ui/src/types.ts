@@ -245,6 +245,10 @@ export interface UnreadConversation {
   updated_at: string
 }
 
+export interface ViewedConversation extends UnreadConversation {
+  viewed_at: string
+}
+
 export interface Project {
   trunk_branch?: string | null
   detected_trunk?: string | null
@@ -254,14 +258,11 @@ export interface Project {
   permission_mode: PresetPermissionMode
   filesystem_scope: FilesystemScope
   pinned: boolean
+  /** Le projet Maison : point de départ des demandes hors projet et mémoire de l'utilisateur. */
+  maison?: boolean
   created_at: string
   default_preset_id: string | null
-  default_scout_preset_id?: string | null
-  /** Preset des nouvelles TODO ; `null` = suivre `default_preset_id`. */
-  default_todo_preset_id?: string | null
   default_launch_config?: ProjectLaunchConfig | null
-  scout_launch_config?: ProjectLaunchConfig | null
-  todo_launch_config?: ProjectLaunchConfig | null
   auto_rescan: boolean
   /** Couleur de la pastille, `#rrggbb`. */
   color?: string
@@ -274,7 +275,7 @@ export interface Project {
 
 export interface ProjectGroup { id: string; name: string; color: string; created_at: string }
 
-export type ProjectLaunchSlot = 'default' | 'scout' | 'todo'
+export type ProjectLaunchSlot = 'default'
 
 export interface ProjectLaunchConfig {
   provider: Provider
@@ -315,11 +316,14 @@ export interface Conversation {
   created_on_branch: string | null
   ticket_id: string | null
   ticket_key?: string | null
-  ticket_backlog_count?: number
   ticket_title?: string | null
+  /** Dernière branche vue du ticket : celle où le sidecar crée le worktree d'une conversation sans branche. */
+  ticket_branch?: string | null
   ticket_instruction: string | null
-  origin_type?: 'sentry' | 'problem' | 'promotion' | 'documents' | null
+  origin_type?: 'problem' | 'promotion' | 'documents' | null
   origin_key?: string | null
+  remote_control?: boolean
+  remote_control_url?: string | null
   cli_session_id: string | null
   preset_id?: string | null
   pinned: boolean
@@ -332,12 +336,14 @@ export interface Conversation {
   answered_turn?: number
   last_read_turn?: number
   archived: boolean
+  archived_at?: string | null
+  archived_by?: string | null
   deleted_at: string | null
   created_at: string
   updated_at: string
 }
 
-export type IntegrationType = 'clickup' | 'gitlab' | 'github' | 'notion' | 'sentry'
+export type IntegrationType = 'clickup' | 'gitlab' | 'github' | 'notion'
 export type IntegrationStatus = 'ok' | 'dégradée' | 'hors ligne' | 'non configurée' | 'à reconfigurer'
 
 export interface ProjectIntegration {
@@ -364,7 +370,7 @@ export interface DashboardIntegration {
 }
 
 export type TicketSource = 'clickup' | 'notion' | 'git'
-export type TicketRefKind = 'branch' | 'mr' | 'pipeline' | 'deployment' | 'sentry_issue'
+export type TicketRefKind = 'branch' | 'mr' | 'pipeline' | 'deployment'
 
 export interface TicketRef {
   id: string
@@ -482,7 +488,6 @@ export interface Problem {
   project_id: string
   ticket_id: string | null
   ticket_key?: string | null
-  ticket_backlog_count?: number
   ticket_title?: string | null
   ticket_branch?: string | null
   title: string
@@ -514,51 +519,6 @@ export interface DashboardPayload {
   environments: EnvironmentState[]
   toReview: ReviewRequest[]
   problems?: ProblemProjectPayload
-}
-
-export type SentryLifecycle = 'new' | 'active' | 'quiet' | 'resolved_remote'
-export type SentryVerdict = 'real_fixable' | 'real_investigate' | 'noise' | 'uncertain'
-
-export interface SentryRelevance {
-  matched: boolean
-  reasons: Array<{ ticket: string; signal: string }>
-}
-
-export interface SentryTriage {
-  issue_id: string
-  conversation_id: string | null
-  correction_conversation_id: string | null
-  ticket_id: string | null
-  status: 'idle' | 'running' | 'done' | 'error'
-  verdict: SentryVerdict | null
-  report: Record<string, unknown>
-  created_at: string
-  updated_at: string
-}
-
-export interface SentryIssue {
-  id: string
-  integration_id: string
-  project_id: string
-  sentry_issue_id: string
-  payload: Record<string, unknown>
-  relevance: SentryRelevance
-  lifecycle: SentryLifecycle
-  first_seen_at: string
-  last_seen_at: string
-  last_scanned_at: string
-  triage?: SentryTriage | null
-}
-
-export interface SentryInboxPayload {
-  projectId: string
-  issues: SentryIssue[]
-  integration: {
-    status: IntegrationStatus
-    lastOkAt: string | null
-    lastError: string | null
-    tokenConfigured: boolean
-  } | null
 }
 
 export interface TimeCounter {
@@ -952,9 +912,10 @@ export type AppEvent =
   // Titre et résumé régénérés après un tour : met la sidebar à jour, ne s'affiche
   // pas dans le fil.
   | { type: 'conversation-digest'; title: string; summary: string }
-  | { type: 'user-message'; text: string; images: string[]; attachments?: Attachment[]; steering?: boolean; queued?: boolean }
+  | { type: 'user-message'; text: string; images: string[]; attachments?: Attachment[]; steering?: boolean; queued?: boolean; remote?: boolean; kickoff?: boolean }
   | { type: 'text-delta'; text: string }
   | { type: 'text-final'; text: string }
+  | { type: 'reply-superseded'; reason: string }
   | { type: 'reasoning-delta'; text: string }
   | { type: 'turn-phase'; phase: string }
   | { type: 'background-task'; status: string; summary: string }
@@ -982,6 +943,24 @@ export type AppEvent =
       provider: Provider
       model: string
       label?: string
+    }
+  | {
+      type: 'side-question'
+      questionId: string
+      question: string
+      answer: string
+      createdAt: string
+      duringTurn?: boolean
+      /** Question pas encore enregistrée par le sidecar : seule l'interface la produit. */
+      state?: 'pending' | 'failed'
+    }
+  | {
+      type: 'fork-ref'
+      role: 'source' | 'copy'
+      conversationId: string
+      label: string
+      branch: string | null
+      createdAt: string
     }
   | {
       type: 'debrief-ref'
@@ -1154,7 +1133,6 @@ export interface SidecarJournal {
 /* --- Jarvis : contrat de /api/jarvis ------------------------------------ */
 
 export type JarvisMode = 'auto' | 'fast' | 'orchestrate'
-export type JarvisShortcut = 'waiting' | 'running'
 
 export interface JarvisStep {
   id: string
@@ -1165,12 +1143,23 @@ export interface JarvisStep {
 }
 
 export interface JarvisRoute {
-  model: 'haiku-5.5' | 'opus-5.5' | 'jev' | 'local'
-  effort: 'high' | null
+  model: 'qwen-3.8' | 'haiku-5.5' | 'opus-5.5'
+  effort: 'high'
   label: string
   reason: string
   escalated: boolean
-  by: 'mode' | 'haiku' | 'router' | 'shortcut'
+  by: 'mode' | 'fast' | 'router'
+}
+
+/** Conversation trouvée par la recherche sémantique, avant la réponse du modèle. */
+export interface JarvisPreview {
+  conversationId: string
+  projectId: string
+  projectName: string
+  title: string
+  reason: string
+  /** Certitude de 0 à 100. */
+  score: number | null
 }
 
 export interface JarvisResult {
@@ -1178,11 +1167,13 @@ export interface JarvisResult {
   projectId: string
   projectName: string
   title: string
-  status: 'waiting' | 'running' | 'unread' | 'idle' | 'archived'
+  status: 'waiting' | 'running' | 'unread' | 'idle'
+  archived: boolean
   ticketKey: string | null
   branch: string | null
   updatedAt: string
   reason: string
+  score: number | null
   events: Array<{ id: number; at: string; excerpt: string }>
 }
 
@@ -1203,11 +1194,21 @@ export interface JarvisAnswer {
   durationMs: number
 }
 
+export interface JarvisCost {
+  label: string
+  inputTokens: number
+  outputTokens: number
+  usd: number
+  billing: 'api' | 'subscription'
+}
+
 export interface JarvisJob {
   id: string
   status: 'running' | 'done' | 'error' | 'cancelled'
   steps: JarvisStep[]
   route: JarvisRoute | null
+  preview: JarvisPreview[]
+  costs?: JarvisCost[]
   answer: JarvisAnswer | null
   error: string | null
   startedAt: string
@@ -1220,5 +1221,31 @@ export interface JarvisAskInput {
   conversationId: string | null
   history: Array<{ role: 'user' | 'jarvis'; text: string }>
   mode: JarvisMode
-  shortcut?: JarvisShortcut
+}
+
+export interface TriageProposal {
+  conversationId: string
+  projectId: string
+  projectName: string
+  title: string
+  lastActivityAt: string
+  verdict: 'done' | 'stale'
+  reason: string
+}
+
+export interface TriageArchived {
+  conversationId: string
+  projectId: string
+  projectName: string
+  title: string
+  archivedAt: string
+  reason: string
+}
+
+export interface TriageState {
+  mode: 'preview' | 'auto'
+  running: boolean
+  lastPassAt: string | null
+  proposals: TriageProposal[]
+  archived: TriageArchived[]
 }

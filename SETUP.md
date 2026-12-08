@@ -37,7 +37,7 @@ Le premier build peut prendre plusieurs minutes. Gardez le terminal ouvert jusqu
 | Connecter Claude et Codex | Réutilise les connexions existantes ; ouvre le login sinon | Se connecter avec les comptes souhaités |
 | Installer et ouvrir l'application | Oui | Ajouter ensuite ses dossiers de projets |
 
-Le setup ne configure pas ClickUp, GitLab, Sentry, Grok, Reasonix ou les outils de vos projets. Ils ne sont pas requis pour démarrer des conversations Claude/Codex. Les dépendances propres à chaque projet restent à installer dans ces projets.
+Le setup ne configure pas ClickUp, GitLab, Grok, Reasonix ou les outils de vos projets. Ils ne sont pas requis pour démarrer des conversations Claude/Codex. Les dépendances propres à chaque projet restent à installer dans ces projets.
 
 Sous Linux, les paquets système Tauri sont contrôlés ; s'ils manquent, le setup affiche la commande Debian/Ubuntu à exécuter. Il n'exécute pas sudo automatiquement. Les autres étapes et le lanceur suivent le même parcours.
 
@@ -49,6 +49,13 @@ Sous Linux, les paquets système Tauri sont contrôlés ; s'ils manquent, le set
 - Ajoutez vos propres dossiers de projets dans Pupitre. Affilae et les intégrations professionnelles du créateur ne sont pas nécessaires.
 - Les skills, plugins, mémoires et fichiers d'instructions utilisés sont ceux présents sur votre machine et dans vos projets.
 - Choisissez un fournisseur et un modèle accessibles à votre compte. Certaines fonctions auxiliaires utilisent Codex ; le setup prévoit donc les deux CLIs. `--skip-auth` permet à un agent de terminer l'installation sans connexion interactive, mais il faut ensuite connecter les fournisseurs avant de les utiliser.
+
+## La Maison
+
+Au premier lancement, Pupitre crée le projet **Maison** dans `~/Maison`, ou dans `~/Maison-Pupitre` si `~/Maison` contient déjà autre chose. C'est un dépôt Git local avec un `CLAUDE.md` générique, un dossier `wiki/` et un dossier `outils/`. Il sert de point de départ aux demandes qui ne relèvent d'aucun projet, et les agents y notent ce qu'ils apprennent sur l'utilisateur. Le bouton « Faire connaissance » lance une interview de cinq questions, chacune peut être passée.
+
+- Une installation existante reçoit sa Maison au premier démarrage après la mise à jour. Un projet nommé Maison, ou un dossier `~/maison` qui contient un `CLAUDE.md` ou un `AGENTS.md`, est repris tel quel, sans qu'aucun fichier soit écrit.
+- Pour s'en passer, il suffit de retirer le projet : Pupitre ne le recrée jamais, et le dossier reste sur le disque.
 
 ## Vérifications obligatoires pour l'agent
 

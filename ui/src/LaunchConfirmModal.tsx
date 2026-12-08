@@ -14,14 +14,13 @@ interface LaunchConfirmModalProps {
   provider: Provider
   model: string
   quota: QuotaState | null
-  isTodo: boolean
   onCancel: () => void
   onConfirm: () => void
 }
 
 const CRITICAL_PERCENT = 90
 
-export function LaunchConfirmModal({ provider, model, quota, isTodo, onCancel, onConfirm }: LaunchConfirmModalProps) {
+export function LaunchConfirmModal({ provider, model, quota, onCancel, onConfirm }: LaunchConfirmModalProps) {
   const now = useNow()
   const target = `${PROVIDER_LABELS[provider]} · ${modelLabel(model)}`
   const windows = launchQuotaWindows(quota, model)
@@ -53,7 +52,7 @@ export function LaunchConfirmModal({ provider, model, quota, isTodo, onCancel, o
           }}
         >
           <p className="switch-warning">
-            Êtes-vous sûr de {isTodo ? 'préparer cette tâche' : 'lancer cette conversation'} avec{' '}
+            Êtes-vous sûr de lancer cette conversation avec{' '}
             <strong>{target}</strong> ? Ce modèle consomme fortement le quota.
           </p>
           <div className="launch-quota" aria-label={`Quota ${PROVIDER_LABELS[provider]}`}>

@@ -56,12 +56,12 @@
   --meeting-text: #bae6fd;
   /* Non-lu : une seule teinte pour les trois échelles (projet, vue, groupe).
      Le point ambre, la barre ambre et le compteur ambre sont le même signal. */
-  --unread: #f0b64a;
-  --unread-soft: rgba(240, 182, 74, 0.13);
+  --unread: #ff8a3d;
+  --unread-soft: rgba(255, 138, 61, 0.14);
   --vscode: #3b8eea;
   /* En cours : un tour d'agent tourne. */
-  --live: #6ea2ff;
-  --live-soft: rgba(110, 162, 255, 0.14);
+  --live: #9c8fff;
+  --live-soft: rgba(156, 143, 255, 0.14);
   /* Pastille de couleur par application dans les ports des serveurs. */
   --app-1: #9d8cff;
   --app-2: #5d9cf5;
@@ -78,7 +78,6 @@
   --prov-grok-soft: rgba(200, 181, 106, 0.14);
   --prov-reasonix: #71b7a8;
   --prov-reasonix-soft: rgba(113, 183, 168, 0.14);
-  --sentry-gold: #d6ad55;
   --user-bubble: rgba(255, 255, 255, 0.06);
   --neutral-soft: rgba(255, 255, 255, 0.05);
 
@@ -98,6 +97,15 @@
   --viz-6: #008300;
   --viz-7: #9085e9;
   --viz-8: #e66767;
+
+  /* Médailles d'un classement et texte posé sur une photo : identiques dans
+     tous les thèmes, car posés sur leur propre fond. */
+  --medal-gold: #e5b54f;
+  --medal-silver: #b9bec8;
+  --medal-bronze: #c98a5d;
+  --on-medal: #1c1710;
+  --on-image: #ffffff;
+  --image-scrim: rgba(0, 0, 0, 0.62);
 
   /* Coloration syntaxique du lecteur de code */
   --code-keyword: #b3a8ff;
@@ -153,16 +161,44 @@
   --shadow-overlay: 0 18px 48px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.4);
   --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.45);
   --shadow-composer: 0 1px 2px rgba(0, 0, 0, 0.2), 0 12px 32px -18px rgba(0, 0, 0, 0.6);
+  /* Repos et relief ont chacun huit couches, épaisseurs à zéro comprises :
+     si les deux listes n'ont pas le même nombre de couches, la transition
+     du focus saute d'un état à l'autre. */
+  --composer-side-1: color-mix(in srgb, var(--bg-panel) 94%, #ffffff);
+  --composer-side-2: color-mix(in srgb, var(--bg-panel) 95.5%, #ffffff);
+  --composer-side-3: color-mix(in srgb, var(--bg-panel) 97%, #ffffff);
+  --composer-side-4: color-mix(in srgb, var(--bg-panel) 98.5%, #ffffff);
+  --shadow-composer-rest:
+    inset 0 1px 0 rgba(255, 255, 255, 0),
+    inset 0 -12px 20px -16px rgba(0, 0, 0, 0),
+    0 0 0 var(--composer-side-1),
+    0 0 0 var(--composer-side-2),
+    0 0 0 var(--composer-side-3),
+    0 0 0 var(--composer-side-4),
+    0 1px 2px rgba(0, 0, 0, 0.2),
+    0 12px 32px -18px rgba(0, 0, 0, 0.6);
+  --shadow-composer-lift:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    inset 0 -12px 20px -16px rgba(0, 0, 0, 0.35),
+    0 1.5px 0 var(--composer-side-1),
+    0 3px 0 var(--composer-side-2),
+    0 4.5px 0 var(--composer-side-3),
+    0 6px 0 var(--composer-side-4),
+    0 8px 10px -3px rgba(0, 0, 0, 0.65),
+    0 12px 32px -18px rgba(0, 0, 0, 0);
+  --bg-composer-lift: color-mix(in srgb, var(--bg-panel) 92%, #ffffff);
 
   /* Typographie */
-  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, "JetBrains Mono", monospace;
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  --font-display: "Bricolage Grotesque Variable", "Inter Variable", ui-sans-serif, sans-serif;
   --text-xs: 11.5px;
   --text-sm: 12.5px;
   --text-base: 13px;
   --text-md: 15px;
   --text-reading: 14.5px;
   --text-lg: 17px;
+  --text-figure: 22px;
   --text-code: 12.5px;
 
   /* Mouvement */
@@ -172,6 +208,57 @@
   --dur-slow: 280ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  /* Refonte conversation et navigation : surfaces encre (île, boutons forts),
+     pastilles de commande, bulle de l'utilisateur, alertes de contexte. */
+  --ink: #0e0e12;
+  --ink-raised: #202027;
+  --ink-border: rgba(255, 255, 255, 0.09);
+  --on-ink: #ffffff;
+  --ink-text: #f4f3f0;
+  --ink-muted: #a9a6b2;
+  --ink-faint: #c9c6d1;
+  --ink-accent: #b9b4ff;
+  --ink-accent-soft: #3a2f66;
+  --ink-accent-text: #d9d4ff;
+  --chip-bg: rgba(255, 255, 255, 0.06);
+  --unread-strong: #ff8a3d;
+  --on-unread: #1b1209;
+  --unread-text: #ffb27d;
+  --live-bright: #b9b4ff;
+  --comet-head: #ffffff;
+  --tk-action-bg: rgba(139, 124, 255, 0.18);
+  --tk-action-fg: #cfc8ff;
+  --tk-action-ring: rgba(139, 124, 255, 0.36);
+  --tk-skill-bg: rgba(240, 168, 82, 0.16);
+  --tk-skill-fg: #f6c894;
+  --tk-skill-ring: rgba(240, 168, 82, 0.34);
+  --tk-tool-bg: rgba(78, 201, 165, 0.15);
+  --tk-tool-fg: #93e3c9;
+  --tk-tool-ring: rgba(78, 201, 165, 0.32);
+  --on-user-bubble: var(--text-strong);
+  --amber: #f0953a;
+  --amber-soft: rgba(240, 149, 58, 0.14);
+  --amber-band: rgba(240, 149, 58, 0.1);
+  --amber-border: rgba(240, 149, 58, 0.32);
+  --amber-text: #f6b878;
+  --amber-track: rgba(240, 149, 58, 0.22);
+  --todo-bg: rgba(255, 138, 61, 0.07);
+  --todo-border: rgba(255, 138, 61, 0.26);
+  --todo-text: #ffb27d;
+  --gauge-track: rgba(255, 255, 255, 0.12);
+  --send-idle-bg: rgba(139, 124, 255, 0.22);
+  --send-idle-fg: rgba(255, 255, 255, 0.55);
+  --r-xl: 14px;
+  --r-2xl: 20px;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25), 0 8px 24px -12px rgba(0, 0, 0, 0.6);
+  --shadow-accent: 0 6px 16px -6px rgba(139, 124, 255, 0.55);
+  /* Bulle Jarvis de la barre du haut. */
+  --orb-hi: #5a50b4;
+  --orb-mid: #3a3474;
+  --orb-lo: #2a2552;
+  --orb-ring: rgba(156, 143, 255, 0.4);
+  --shadow-chip: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-menu: 0 18px 40px -16px rgba(0, 0, 0, 0.7);
   --spring: linear(0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%, 1.003 76.9%, 1.004 83.8%, 1);
 }
 
@@ -292,35 +379,35 @@ pre {
   color-scheme: light;
   --tint: #000;
 
-  --bg-app: #f0efea;
-  --bg-workspace: #fdfcfa;
+  --bg-app: #f4f3f0;
+  --bg-workspace: #ffffff;
   --bg-panel: #ffffff;
-  --bg-sidebar: #f7f6f2;
-  --bg-rail: #f0efea;
-  --bg-sidebar-header: #f7f6f2;
-  --bg-titlebar: #f0efea;
-  --bg-toolbar: #fdfcfa;
+  --bg-sidebar: #f4f3f0;
+  --bg-rail: #f4f3f0;
+  --bg-sidebar-header: #f4f3f0;
+  --bg-titlebar: #f4f3f0;
+  --bg-toolbar: #ffffff;
   --bg-raised: #ffffff;
   --bg-overlay: #ffffff;
   --bg-input: #ffffff;
-  --bg-hover: rgba(23, 22, 28, 0.045);
-  --bg-active: rgba(91, 74, 230, 0.09);
+  --bg-hover: #eae8e3;
+  --bg-active: #f1efff;
   --scrim: rgba(36, 32, 48, 0.34);
 
-  --border-subtle: rgba(23, 22, 28, 0.08);
-  --border: rgba(23, 22, 28, 0.13);
-  --border-strong: rgba(23, 22, 28, 0.22);
+  --border-subtle: #f0eeea;
+  --border: #e4e1db;
+  --border-strong: #c9c6bf;
 
-  --text: #1f1d26;
-  --text-strong: #17161c;
-  --text-muted: #4a4752;
-  --text-faint: #6b6773;
+  --text: #24232a;
+  --text-strong: #18171c;
+  --text-muted: #57555f;
+  --text-faint: #6b6873;
 
-  --accent: #5b4ae6;
-  --accent-hover: #4b3ad8;
-  --accent-bright: #4434c4;
-  --accent-soft: rgba(91, 74, 230, 0.1);
-  --accent-border: rgba(91, 74, 230, 0.42);
+  --accent: #5b47f5;
+  --accent-hover: #4b3be8;
+  --accent-bright: #3a2bc9;
+  --accent-soft: #f1efff;
+  --accent-border: #c9c2ff;
   --on-accent: #ffffff;
   --danger: #d0343d;
   --danger-soft: rgba(208, 52, 61, 0.1);
@@ -333,10 +420,10 @@ pre {
   --meeting: #0ea5e9;
   --meeting-bg: #c4eefb;
   --meeting-text: #0c4a6e;
-  --unread: #a8690a;
-  --unread-soft: rgba(184, 118, 10, 0.12);
-  --live: #2563d6;
-  --live-soft: rgba(37, 99, 214, 0.1);
+  --unread: #f26b1d;
+  --unread-soft: #ffe7d6;
+  --live: #7c6cff;
+  --live-soft: #f1efff;
   --vscode: #1f7bd1;
   --app-1: #6d5ce8;
   --app-2: #2f74d6;
@@ -352,9 +439,46 @@ pre {
   --prov-grok-soft: rgba(138, 116, 32, 0.12);
   --prov-reasonix: #2b8573;
   --prov-reasonix-soft: rgba(43, 133, 115, 0.12);
-  --sentry-gold: #9f7514;
-  --user-bubble: #efeee9;
+  --user-bubble: #f1efff;
   --neutral-soft: rgba(24, 20, 40, 0.08);
+
+  --ink: #18171c;
+  --ink-raised: #24232a;
+  --ink-border: rgba(255, 255, 255, 0.06);
+  --chip-bg: #f4f3f0;
+  --unread-strong: #ff8a3d;
+  --unread-text: #b5470a;
+  --live-bright: #b9b4ff;
+  --tk-action-bg: #eeebff;
+  --tk-action-fg: #3a2bc9;
+  --tk-action-ring: #dad4ff;
+  --tk-skill-bg: #fff0e4;
+  --tk-skill-fg: #8a3a0c;
+  --tk-skill-ring: #fbd7bc;
+  --tk-tool-bg: #ddf3ef;
+  --tk-tool-fg: #0b5f57;
+  --tk-tool-ring: #b8e4dc;
+  --on-user-bubble: #1e1a3d;
+  --amber: #e8730c;
+  --amber-soft: #fff1e6;
+  --amber-band: #fff6ee;
+  --amber-border: #f6dfcc;
+  --amber-text: #8a3a0c;
+  --amber-track: #f5d9c2;
+  --todo-bg: #fff7f0;
+  --todo-border: #fbdcc4;
+  --todo-text: #8a3a0c;
+  --gauge-track: #e2dff0;
+  --send-idle-bg: #dad6f5;
+  --send-idle-fg: #ffffff;
+  --shadow-card: 0 1px 2px rgba(24, 23, 28, 0.06), 0 8px 24px -12px rgba(24, 23, 28, 0.18);
+  --shadow-accent: 0 6px 16px -6px rgba(91, 71, 245, 0.6);
+  --orb-hi: #ffffff;
+  --orb-mid: #ece9ff;
+  --orb-lo: #c9c2ff;
+  --orb-ring: #d6d0ff;
+  --shadow-chip: 0 1px 2px rgba(24, 23, 28, 0.1);
+  --shadow-menu: 0 18px 40px -16px rgba(24, 23, 28, 0.35);
 
   --code-keyword: #5a3ccf;
   --code-builtin: #0b7482;
@@ -373,7 +497,50 @@ pre {
 
   --shadow-overlay: 0 18px 48px rgba(30, 26, 48, 0.16), 0 2px 8px rgba(30, 26, 48, 0.08);
   --shadow-popover: 0 8px 24px rgba(30, 26, 48, 0.13);
-  --shadow-composer: 0 1px 2px rgba(23, 22, 28, 0.04), 0 10px 28px -18px rgba(23, 22, 28, 0.35);
+  --shadow-composer: 0 12px 32px -16px rgba(24, 23, 28, 0.25);
+  --composer-side-1: #e6e2db;
+  --composer-side-2: #ddd9d1;
+  --composer-side-3: #d3cec5;
+  --composer-side-4: #c8c2b8;
+  --shadow-composer-rest:
+    inset 0 1px 0 rgba(255, 255, 255, 0),
+    inset 0 -12px 20px -16px rgba(24, 23, 28, 0),
+    0 0 0 var(--composer-side-1),
+    0 0 0 var(--composer-side-2),
+    0 0 0 var(--composer-side-3),
+    0 0 0 var(--composer-side-4),
+    0 1px 2px rgba(24, 23, 28, 0),
+    0 12px 32px -16px rgba(24, 23, 28, 0.25);
+  --shadow-composer-lift:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    inset 0 -12px 20px -16px rgba(24, 23, 28, 0.07),
+    0 1.5px 0 var(--composer-side-1),
+    0 3px 0 var(--composer-side-2),
+    0 4.5px 0 var(--composer-side-3),
+    0 6px 0 var(--composer-side-4),
+    0 9px 12px -4px rgba(24, 23, 28, 0.16),
+    0 12px 32px -16px rgba(24, 23, 28, 0);
+  --bg-composer-lift: var(--bg-panel);
+}
+
+/* Barre latérale des conversations : cartes posées sur le fond papier
+   (conversations en cours ou à traiter, tickets) et rail du contrôle
+   segmenté des onglets. */
+:root {
+  --sidebar-card: #2c2f37;
+  --sidebar-card-ring: 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --sidebar-segment: #1c1e23;
+}
+
+:root[data-theme="night"] {
+  --sidebar-card: #1b1b20;
+  --sidebar-segment: #0a0a0c;
+}
+
+:root[data-theme="light"] {
+  --sidebar-card: #ffffff;
+  --sidebar-card-ring: 0 1px 2px rgba(24, 23, 28, 0.05);
+  --sidebar-segment: #e9e7e2;
 }
 
 :root[data-theme="light"] ::highlight(pupitre-search) {
@@ -424,6 +591,180 @@ pre {
   to { opacity: 1; transform: none; }
 }
 
+/* Comète qui fait le tour d'une bordure : le signe d'un agent au travail.
+   `.comet` occupe ::before (le contour) et ::after (le halo flou) de son
+   élément : un composant qui la porte ne peut pas utiliser ces deux
+   pseudo-éléments. `.is-ink` pour un fond encre, `.no-glow` sans halo.
+   L'angle est une propriété enregistrée pour que le dégradé conique s'anime. */
+@property --comet-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes comet-orbit {
+  to { --comet-angle: 360deg; }
+}
+
+.comet {
+  position: relative;
+  isolation: isolate;
+}
+
+.comet::before,
+.comet::after {
+  --comet-angle: 0deg;
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  background: conic-gradient(
+    from var(--comet-angle),
+    transparent 0deg 170deg,
+    color-mix(in srgb, var(--live-bright) 60%, transparent) 250deg,
+    var(--live) 310deg,
+    var(--accent) 340deg,
+    transparent 360deg
+  );
+  pointer-events: none;
+  animation: comet-orbit 3.2s linear infinite;
+  content: '';
+}
+
+.comet::before {
+  z-index: 2;
+  padding: 1.5px;
+  -webkit-mask: linear-gradient(black 0 0) content-box, linear-gradient(black 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(black 0 0) content-box exclude, linear-gradient(black 0 0);
+}
+
+.comet::after {
+  z-index: -1;
+  opacity: 0.45;
+  filter: blur(14px);
+}
+
+.comet.is-ink::before,
+.comet.is-ink::after {
+  background: conic-gradient(
+    from var(--comet-angle),
+    transparent 0deg 170deg,
+    color-mix(in srgb, var(--live-bright) 55%, transparent) 250deg,
+    var(--live-bright) 305deg,
+    var(--comet-head) 335deg,
+    transparent 360deg
+  );
+}
+
+.comet.no-glow::after { display: none; }
+
+/* Point « en cours » qui émet une onde. */
+.live-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  background: var(--live);
+  border-radius: 50%;
+  animation: live-pulse 1.6s ease-out infinite;
+}
+
+@keyframes live-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--live) 70%, transparent); }
+  100% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--live) 0%, transparent); }
+}
+
+/* Texte d'une étape en cours : un reflet le traverse en boucle. */
+.shimmer-text {
+  color: transparent;
+  background: linear-gradient(90deg, var(--text-strong) 0 36%, var(--live) 50%, var(--text-strong) 64% 100%);
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: shimmer-sweep 2.4s linear infinite;
+}
+
+.shimmer-text.is-soft {
+  background-image: linear-gradient(90deg, var(--text-muted) 0 36%, var(--live) 50%, var(--text-muted) 64% 100%);
+}
+
+@keyframes shimmer-sweep {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
+
+/* Pastilles de commande : action `/`, skill `$`, outil `@`. Même allure dans
+   le composer, la palette et les messages envoyés. */
+.token {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 1px;
+  padding: 1px 8px 1px 6px;
+  color: var(--tk-action-fg);
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  vertical-align: baseline;
+  background: var(--tk-action-bg);
+  border-radius: 7px;
+  box-shadow: inset 0 0 0 1px var(--tk-action-ring);
+}
+
+.token .icon { flex: none; }
+
+.token.is-skill {
+  color: var(--tk-skill-fg);
+  background: var(--tk-skill-bg);
+  box-shadow: inset 0 0 0 1px var(--tk-skill-ring);
+}
+
+.token.is-tool {
+  color: var(--tk-tool-fg);
+  background: var(--tk-tool-bg);
+  box-shadow: inset 0 0 0 1px var(--tk-tool-ring);
+}
+
+/* Entrées douces : mots qui sortent du flou, blocs qui montent en place,
+   lignes qui glissent, panneaux qui descendent, contenu en cascade. */
+@keyframes word-in {
+  from { opacity: 0; filter: blur(6px); transform: translateY(5px); }
+  to { opacity: 1; filter: none; transform: none; }
+}
+
+@keyframes rise-in {
+  from { opacity: 0; filter: blur(8px); transform: translateY(10px); }
+  to { opacity: 1; filter: none; transform: none; }
+}
+
+@keyframes slide-in {
+  from { opacity: 0; transform: translateX(-8px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes drop-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes cascade-in {
+  from { opacity: 0; transform: translateY(-10px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes select-in {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .comet::before,
+  .comet::after,
+  .live-dot,
+  .shimmer-text { animation: none; }
+}
+
 @keyframes scrim-in {
   from { opacity: 0; }
 }
@@ -445,7 +786,7 @@ pre {
   to { stroke-dashoffset: 0; }
 }
 
-@keyframes rise-in {
+@keyframes lift-in {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: none; }
 }
@@ -469,10 +810,5 @@ pre {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
-  }
-
-  .quota-status-gauge.is-last-hour,
-  .quota-status-gauge.is-last-hour > span {
-    animation: none !important;
   }
 }

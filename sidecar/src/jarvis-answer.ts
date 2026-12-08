@@ -1,11 +1,9 @@
-import { readHead } from "./git-repositories";
 import {
   clipText,
   type JarvisContext,
   type JarvisConversationEntry,
   type JarvisConversationStatus,
   type JarvisProjectEntry,
-  type JarvisSearchOption,
 } from "./jarvis-context";
 
 export interface JarvisResult {
@@ -14,10 +12,13 @@ export interface JarvisResult {
   projectName: string;
   title: string;
   status: JarvisConversationStatus;
+  archived: boolean;
   ticketKey: string | null;
   branch: string | null;
   updatedAt: string;
   reason: string;
+  /** Certitude de la recherche sémantique, de 0 à 100. */
+  score: number | null;
   events: Array<{ id: number; at: string; excerpt: string }>;
 }
 
@@ -67,9 +68,6 @@ const MAX_MESSAGE_CHARS = 4_000;
 const MAX_PROMPT_CHARS = 8_000;
 const HISTORY_ENTRIES = 6;
 const HISTORY_CHARS = 600;
-const SEARCH_RESULTS = 5;
-const SEARCH_RESULT_FLOOR = 0.1;
-const SEARCH_PASSAGES = 3;
 const READ_ONLY_KINDS = new Set(["open", "open-url"]);
 const ACTION_KINDS = new Set(["open", "send-message", "new-conversation", "archive", "pin", "stop", "open-url"]);
 
@@ -78,7 +76,6 @@ const STATUS_LABELS: Record<JarvisConversationStatus, string> = {
   waiting: "t'attend",
   unread: "non lue",
   idle: "terminée",
-  archived: "archivée",
 };
 
 const DAYS = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
@@ -113,7 +110,7 @@ RÈGLES
 6. Si les données ne permettent pas de répondre, dis-le franchement en une phrase.
 
 SELON LA QUESTION
-- Retrouver une discussion, une décision, un bug : "results" contient les conversations qui y répondent vraiment (pas celles qui partagent seulement un mot), avec les numéros des messages qui le montrent ; propose "open" vers la meilleure avec ces numéros.
+- Retrouver une discussion, une décision, un bug : "results" contient les conversations qui y répondent vraiment (pas celles qui partagent seulement un mot), avec les numéros des messages qui le montrent ; propose "open" vers la meilleure avec ces numéros. Une conversation archivée compte autant qu'une active : retiens la plus pertinente, archivée ou non.
 - « Qui m'attend ? » et ses variantes : "results" liste toutes les conversations au statut « t'attend », la question posée en "reason". Quand l'agent propose des réponses toutes faites, un "send-message" peut porter la plus probable ; sinon "open".
 - Ce qui tourne (agents en cours, serveurs, « qu'est-ce qui tourne sur 8090 ? ») : appuie-toi sur l'ÉTAT et les SERVEURS ; propose "open-url" vers le serveur et "open" vers la conversation liée.
 - Agir sur une conversation : "send-message" porte le message exact, rédigé comme la personne l'écrirait elle-même à l'agent (première personne, direct, sans formule de politesse). "stop" seulement pour une conversation en cours, "archive" seulement pour des conversations terminées qui ne t'attendent pas, "pin" pour épingler ou désépingler.
@@ -153,6 +150,7 @@ function conversationBlock(entry: JarvisConversationEntry, context: JarvisContex
     `[${entry.alias}] « ${entry.title} »`,
     `projet ${project ? `${project.alias} ` : ""}${entry.projectName}`,
     `statut : ${STATUS_LABELS[entry.status]}`,
+    entry.archived ? "archivée" : null,
     entry.ticketKey ? `ticket ${entry.ticketKey}${entry.ticketUrl ? ` (${entry.ticketUrl})` : ""}` : null,
     entry.branch ? `branche ${entry.branch}` : null,
     `mise à jour ${localStamp(entry.updatedAt, context.now)}`,
@@ -229,7 +227,7 @@ export function jarvisPrompt(context: JarvisContext, options: JarvisPromptOption
       ? `ÉCHANGES PRÉCÉDENTS AVEC TOI\n${context.history.slice(-HISTORY_ENTRIES).map((entry) => `${entry.role === "user" ? "Utilisateur" : "Jarvis"} : ${clipText(entry.text, HISTORY_CHARS)}`).join("\n")}`
       : null,
     options.draft
-      ? `BROUILLON DU PREMIER PASSAGE\nHaiku 5.5 a préparé ce brouillon et juge qu'il faut un plan : « ${options.draft.reason} ». Repars de la demande et des données : garde ce qui est juste, corrige le reste, complète le plan.\n${options.draft.json}`
+      ? `BROUILLON DU PREMIER PASSAGE\nUn premier modèle a préparé ce brouillon et juge qu'il faut un plan : « ${options.draft.reason} ». Repars de la demande et des données : garde ce qui est juste, corrige le reste, complète le plan.\n${options.draft.json}`
       : null,
     `QUESTION\n${context.question}`,
   ];
@@ -419,7 +417,7 @@ function sanitizeAction(
       const conversations = [...new Set(requested
         .map((value) => resolver.conversation(value))
         .filter((entry): entry is JarvisConversationEntry => entry !== null)
-        .filter((entry) => entry.status !== "archived" && entry.status !== "running" && entry.status !== "waiting")
+        .filter((entry) => !entry.archived && entry.status !== "running" && entry.status !== "waiting")
         .map((entry) => entry.alias))];
       if (conversations.length === 0) return `${name} : aucune conversation archivable`;
       if (conversations.length < requested.length) {
@@ -518,22 +516,26 @@ export function sanitizeDraft(
 
 const EARLY_ESCALATION = /^\s*(?:```(?:json)?\s*)?\{\s*"needsOrchestration"\s*:\s*true\s*,\s*"orchestrationReason"\s*:\s*("(?:[^"\\]|\\.)*"|null)/;
 
-/** Raison d'escalade lisible dès le début du JSON de Haiku, avant la fin de sa réponse ; null tant qu'elle n'y est pas. */
-export function earlyEscalation(text: string): string | null {
+function planVerdict(model: string): string {
+  return `${model} juge que la demande appelle un plan.`;
+}
+
+/** Raison d'escalade lisible dès le début du JSON du premier modèle, avant la fin de sa réponse ; null tant qu'elle n'y est pas. */
+export function earlyEscalation(text: string, model: string): string | null {
   const match = EARLY_ESCALATION.exec(text);
   if (!match) return null;
-  if (match[1] === "null") return "Haiku 5.5 juge que la demande appelle un plan.";
+  if (match[1] === "null") return planVerdict(model);
   try {
     const reason = JSON.parse(match[1]!) as unknown;
-    return typeof reason === "string" && reason.trim() ? clipText(reason.trim(), 200) : "Haiku 5.5 juge que la demande appelle un plan.";
+    return typeof reason === "string" && reason.trim() ? clipText(reason.trim(), 200) : planVerdict(model);
   } catch {
     return null;
   }
 }
 
-/** Pourquoi le brouillon de Haiku doit passer à Opus, ou null s'il se suffit. */
-export function escalationReason(draft: JarvisDraft): string | null {
-  if (draft.needsOrchestration) return draft.orchestrationReason ?? "Haiku 5.5 juge que la demande appelle un plan.";
+/** Pourquoi le brouillon du premier modèle doit passer à Opus, ou null s'il se suffit. */
+export function escalationReason(draft: JarvisDraft, model: string): string | null {
+  if (draft.needsOrchestration) return draft.orchestrationReason ?? planVerdict(model);
   const changes = draft.actions.filter((action) => !READ_ONLY_KINDS.has(action.kind));
   if (changes.some((action) => action.kind === "new-conversation")) return "Il faut rédiger le travail d'un nouvel agent.";
   if (changes.some((action) => action.kind === "archive" && action.conversations.length > 1)) {
@@ -563,10 +565,12 @@ export function finalizeAnswer(draft: JarvisDraft, context: JarvisContext, durat
       projectName: conversation.projectName,
       title: conversation.title,
       status: conversation.status,
+      archived: conversation.archived,
       ticketKey: conversation.ticketKey,
       branch: conversation.branch,
       updatedAt: conversation.updatedAt,
       reason: result.reason,
+      score: conversation.semanticScore,
       events: ids.flatMap((id) => {
         const excerpt = conversation.excerpts.find((item) => item.id === id);
         return excerpt ? [{ id: excerpt.id, at: excerpt.at, excerpt: excerpt.text }] : [];
@@ -604,113 +608,4 @@ export function finalizeAnswer(draft: JarvisDraft, context: JarvisContext, durat
     }
   });
   return { text: draft.text, results, actions, durationMs };
-}
-
-/** Réponse à une recherche que Jev a tranchée seul : la meilleure piste, et celles qui restent plausibles. */
-export function searchAnswer(
-  options: JarvisSearchOption[],
-  ranking: Array<{ alias: string; probability: number; passages?: number[] }>,
-  durationMs: number,
-): JarvisAnswer {
-  const byAlias = new Map(options.map((option) => [option.alias, option]));
-  const picked = ranking
-    .filter(({ probability }, index) => index === 0 || probability >= SEARCH_RESULT_FLOOR)
-    .slice(0, SEARCH_RESULTS)
-    .flatMap(({ alias, passages }) => {
-      const option = byAlias.get(alias);
-      return option ? [{ option, passages: passages ?? option.passages.map((passage) => passage.id) }] : [];
-    });
-  const [best, ...others] = picked.map(({ option }) => option);
-  const place = best?.current ? "la conversation ouverte" : `dans ${best?.projectName}`;
-  const text = !best
-    ? "Je n'ai trouvé aucune conversation sur ce sujet."
-    : others.length === 0
-      ? `Trouvée : « ${best.title} », ${place}.`
-      : `Meilleure piste : « ${best.title} », ${place}. ${others.length === 1 ? "Une autre conversation reste plausible." : `${others.length} autres restent plausibles.`}`;
-  return {
-    text,
-    results: picked.map(({ option, passages }): JarvisResult => ({
-      conversationId: option.id,
-      projectId: option.projectId,
-      projectName: option.projectName,
-      title: option.title,
-      status: option.status,
-      ticketKey: option.ticketKey,
-      branch: option.worktreePath ? readHead(option.worktreePath).branch : null,
-      updatedAt: option.updatedAt,
-      reason: clipText(option.summary || option.lastMessage || "", 300),
-      events: passages.slice(0, SEARCH_PASSAGES).flatMap((id) => {
-        const passage = option.passages.find((item) => item.id === id);
-        return passage ? [{ id: passage.id, at: passage.at, excerpt: passage.text }] : [];
-      }),
-    })),
-    actions: [],
-    durationMs,
-  };
-}
-
-function waitingDraft(context: JarvisContext): JarvisDraft {
-  const entries = context.conversations.filter((entry) => entry.status === "waiting");
-  const total = context.totals.waiting;
-  const unlisted = total - entries.length;
-  const text = total === 0
-    ? "Personne ne t'attend."
-    : total === 1
-      ? "Une conversation t'attend."
-      : `${total} conversations t'attendent.${unlisted > 0 ? ` Voici les ${entries.length} premières.` : ""}`;
-  return {
-    text,
-    results: entries.map((entry) => ({ conversation: entry.alias, reason: clipText(entry.waiting?.question ?? "", 300), eventIds: [] })),
-    actions: entries.flatMap((entry): JarvisDraftAction[] => (entry.waiting?.options ?? []).map((option) => ({
-      kind: "send-message",
-      conversation: entry.alias,
-      message: option.message.slice(0, MAX_MESSAGE_CHARS),
-      label: clipText(option.label, 60),
-      why: clipText(`Réponse proposée par l'agent de « ${entry.title} ».`, 240),
-    }))).slice(0, MAX_ACTIONS),
-    needsOrchestration: false,
-    orchestrationReason: null,
-    dropped: [],
-  };
-}
-
-function runningReason(running: { since: string; activity: string }, now: Date): string {
-  const since = `En cours ${elapsed(running.since, now)}`;
-  return running.activity && running.activity !== "en cours" ? `${since} : ${running.activity}` : since;
-}
-
-function runningDraft(context: JarvisContext): JarvisDraft {
-  const entries = context.conversations.filter((entry) => entry.status === "running");
-  const total = context.totals.running;
-  const titles = new Map(context.conversations.map((entry) => [entry.alias, entry.title]));
-  const agents = total === 0 ? "Aucun agent ne tourne" : total === 1 ? "Un agent tourne" : `${total} agents tournent`;
-  const servers = context.servers.length === 0
-    ? "aucun serveur n'écoute dans les projets"
-    : context.servers.length === 1 ? "un serveur écoute" : `${context.servers.length} serveurs écoutent`;
-  return {
-    text: `${agents}, ${servers}.`,
-    results: entries.map((entry) => ({
-      conversation: entry.alias,
-      reason: clipText(entry.running ? runningReason(entry.running, context.now) : "", 300),
-      eventIds: [],
-    })),
-    actions: context.servers.slice(0, MAX_ACTIONS).map((server): JarvisDraftAction => ({
-      kind: "open-url",
-      url: server.url,
-      label: clipText(`${server.name} :${server.port}`, 60),
-      why: clipText([
-        `Projet ${server.projectName}`,
-        server.branch ? `branche ${server.branch}` : null,
-        ...server.conversations.slice(0, 1).map((alias) => `lié à « ${titles.get(alias) ?? ""} »`),
-      ].filter(Boolean).join(" · "), 240),
-    })),
-    needsOrchestration: false,
-    orchestrationReason: null,
-    dropped: [],
-  };
-}
-
-/** Réponse aux raccourcis du panneau, tirée de l'état de Pupitre sans appeler de modèle. */
-export function localDraft(shortcut: "waiting" | "running", context: JarvisContext): JarvisDraft {
-  return shortcut === "waiting" ? waitingDraft(context) : runningDraft(context);
 }

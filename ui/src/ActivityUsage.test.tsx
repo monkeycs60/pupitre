@@ -78,7 +78,7 @@ test('l’onglet Usage met en avant les fonctions jamais utilisées, puis classe
   const unusedLabels = texts(unused, 'li')
   expect(unusedLabels).toHaveLength(USAGE_CATALOG.length - Object.keys(USED).length)
   expect(unused.querySelector('h2 small')!.textContent).toBe(String(unusedLabels.length))
-  expect(unusedLabels).toContain('Onglet Sentry')
+  expect(unusedLabels).toContain('Onglet Conversations')
   expect(unusedLabels).not.toContain('Onglet Tickets')
   expect(unusedLabels).not.toContain('Envoyer un message')
   expect(new Set(unusedLabels).size).toBe(unusedLabels.length)
@@ -120,8 +120,6 @@ test('l’onglet Usage montre qui a choisi le modèle de Jarvis, en combien de t
   serve({
     30: usageReport(30, USED, { 0: 3 }, [], {
       questions: [
-        { path: 'jev', count: 4, failed: 0, medianSeconds: 0.4 },
-        { path: 'local', count: 2, failed: 0, medianSeconds: 0.1 },
         { path: 'haiku', count: 12, failed: 1, medianSeconds: 9.6 },
         { path: 'router', count: 3, failed: 0, medianSeconds: 41.2 },
         { path: 'fast', count: 1, failed: 0, medianSeconds: null },
@@ -135,17 +133,53 @@ test('l’onglet Usage montre qui a choisi le modèle de Jarvis, en combien de t
   const view = render(createElement(ActivityReportView, { initialTab: 'usage', onOpenConversation: () => {} }))
   await waitFor(() => expect(view.getByText('Qui a choisi le modèle')).toBeTruthy())
 
-  expect(texts(view.container, '.usage-section')).toContain('Jarvis 22 questions')
+  expect(texts(view.container, '.usage-section')).toContain('Jarvis 16 questions')
   const [, paths, actions] = [...view.container.querySelectorAll('.usage-table')]
   expect([...paths!.querySelectorAll('tbody tr')].map((row) => texts(row, 'td'))).toEqual([
-    ['Jev seul, sans Claude', '4', '0,4 s', '0'],
-    ['État de Pupitre, sans modèle', '2', '0,1 s', '0'],
-    ['Haiku 5.5 seul', '12', '9,6 s', '1'],
+    ['Modèle rapide seul', '12', '9,6 s', '1'],
     ['Jev, puis Opus 5.5', '3', '41,2 s', '0'],
     ['Mode Rapide', '1', '—', '0'],
   ])
   expect([...actions!.querySelectorAll('tbody tr')].map((row) => texts(row, 'td'))).toEqual([
     ['Ouvrir et surligner', '9', '6', '1', '0'],
     ['Archiver', '2', '0', '1', '1'],
+  ])
+})
+
+test('l’onglet Usage chiffre ce que Jarvis a coûté, jour par jour et poste par poste', async () => {
+  const today = localDay(new Date())
+  serve({
+    30: usageReport(30, USED, { 0: 3 }, [], {
+      questions: [{ path: 'haiku', count: 3, failed: 0, medianSeconds: 2.4 }],
+      actions: [],
+      costs: {
+        billedUsd: 0.039,
+        subscriptionUsd: 0.21,
+        questions: 3,
+        daily: [
+          { day: addDays(today, -1), questions: 1, billedUsd: 0.015, subscriptionUsd: 0 },
+          { day: today, questions: 2, billedUsd: 0.024, subscriptionUsd: 0.21 },
+        ],
+        lines: [
+          { label: 'Opus 5.5 · plan', billing: 'subscription', calls: 1, usd: 0.21 },
+          { label: 'Qwen 3.8 · réponse', billing: 'api', calls: 3, usd: 0.039 },
+        ],
+      },
+    }),
+  })
+  const view = render(createElement(ActivityReportView, { initialTab: 'usage', onOpenConversation: () => {} }))
+  await waitFor(() => expect(view.container.querySelector('.usage-subsection')?.textContent).toBe('Coût'))
+
+  expect(view.container.querySelector('.usage-subsection + .usage-note')?.textContent)
+    .toBe('0,039 $ facturés pour 3 questions, soit 0,013 $ par question, plus ≈ 0,21 $ couverts par l’abonnement Claude.')
+  const tables = [...view.container.querySelectorAll('.usage-table')]
+  const [days, lines] = tables.slice(-2)
+  expect([...days!.querySelectorAll('tbody tr')].map((row) => texts(row, 'td').slice(1))).toEqual([
+    ['2', '0,024 $', '≈ 0,21 $'],
+    ['1', '0,015 $', '—'],
+  ])
+  expect([...lines!.querySelectorAll('tbody tr')].map((row) => texts(row, 'td'))).toEqual([
+    ['Opus 5.5 · plan · abonnement', '1', '≈ 0,21 $'],
+    ['Qwen 3.8 · réponse', '3', '0,039 $'],
   ])
 })

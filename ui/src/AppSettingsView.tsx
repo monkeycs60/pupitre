@@ -1,5 +1,6 @@
 import { ThemePicker } from './ThemePicker'
 import { ReadingSettings } from './ReadingSettings'
+import { AvatarSettings } from './UserAvatar'
 import { SidecarJournalCard } from './SidecarJournalCard'
 import { useEffect, useState } from 'react'
 import {
@@ -47,10 +48,12 @@ function nextActivityRun(hour: string): string {
   return next.toLocaleString('fr-FR', { weekday: 'long', hour: '2-digit', minute: '2-digit' })
 }
 
-const OTHER_TOKENS: Array<{ name: 'openai' | 'cerebras' | 'typesafe' | 'googleCalendar'; label: string; help: string }> = [
-  { name: 'openai', label: 'OpenAI', help: 'Clé OpenAI (embeddings de la recherche IA)' },
-  { name: 'cerebras', label: 'Cerebras', help: 'Clé Cerebras (tri des résultats par gpt-oss-120b)' },
-  { name: 'typesafe', label: 'TypeSafe', help: 'Clé TypeSafe : Jev trie chaque demande à Jarvis, retrouve seul les conversations cherchées et confie les plans à Opus 5.5 d’emblée' },
+const OTHER_TOKENS: Array<{ name: 'openai' | 'cerebras' | 'typesafe' | 'gemini' | 'brave' | 'googleCalendar'; label: string; help: string }> = [
+  { name: 'openai', label: 'OpenAI', help: 'Clé OpenAI : embeddings de la recherche IA' },
+  { name: 'gemini', label: 'Gemini', help: 'Clé Google Gemini : voix Google du mode vocal différé' },
+  { name: 'cerebras', label: 'Cerebras', help: 'Clé Cerebras : tri des résultats par gpt-oss-120b et réponses de Jarvis par Qwen 3.8 en une à trois secondes' },
+  { name: 'typesafe', label: 'TypeSafe', help: 'Clé TypeSafe : Jev trie chaque demande à Jarvis et confie les plans à Opus 5.5 d’emblée' },
+  { name: 'brave', label: 'Brave Search', help: 'Clé Brave Search : images des objets et des lieux introuvables dans les catalogues libres, deux mille recherches gratuites par mois' },
   { name: 'googleCalendar', label: 'Google Agenda', help: 'Adresse secrète au format iCal (Google Agenda › Paramètres de l’agenda › Intégrer l’agenda), affichée dans l’agenda des rapports' },
 ]
 
@@ -61,6 +64,8 @@ function tokenStatus(tokens: Record<string, boolean> | undefined): Record<Integr
     openai: tokens?.openai === true,
     cerebras: tokens?.cerebras === true,
     typesafe: tokens?.typesafe === true,
+    gemini: tokens?.gemini === true,
+    brave: tokens?.brave === true,
     googleCalendar: tokens?.googleCalendar === true,
   }
 }
@@ -81,6 +86,7 @@ export function AppSettingsView({ instance = null, quotas = EMPTY_QUOTAS }: {
   const [followUpDraft, setFollowUpDraft] = useState(
     DEFAULT_ACTION_FORMAT.followUpHeadings.join(', '),
   )
+  const [lengthDraft, setLengthDraft] = useState(String(DEFAULT_ACTION_FORMAT.lengthTargetWords))
   const [tokenSaving, setTokenSaving] = useState(false)
   const [tokenSaved, setTokenSaved] = useState(false)
   const [integrationTokens, setIntegrationTokens] = useState<Record<IntegrationTokenName, boolean>>(() => tokenStatus(undefined))
@@ -90,6 +96,8 @@ export function AppSettingsView({ instance = null, quotas = EMPTY_QUOTAS }: {
     openai: '',
     cerebras: '',
     typesafe: '',
+    gemini: '',
+    brave: '',
     googleCalendar: '',
   })
   const [promotionMission, setPromotionMission] = useState<PromotionMission | null>(null)
@@ -97,6 +105,7 @@ export function AppSettingsView({ instance = null, quotas = EMPTY_QUOTAS }: {
   const [longTaskThreshold, setLongTaskThreshold] = useState(120)
   const [activityReportHour, setActivityReportHour] = useState('18:00')
   const [nudgeInterval, setNudgeInterval] = useState(10)
+  const [droppedFilePaths, setDroppedFilePaths] = useState(false)
   const [visualFeedbackPaired, setVisualFeedbackPaired] = useState(false)
   const [quotaProviders, setQuotaProviders] = useState<Provider[]>(() => [...QUOTA_PROVIDERS])
   const [quotaOrder, setQuotaOrder] = useState<Provider[]>(() => [...QUOTA_PROVIDERS])
@@ -113,6 +122,7 @@ export function AppSettingsView({ instance = null, quotas = EMPTY_QUOTAS }: {
         setLongTaskThreshold(settings.longTaskThresholdSeconds ?? 120)
         setActivityReportHour(settings.activityReportHour ?? '18:00')
         setNudgeInterval(settings.nudgeIntervalMinutes ?? 10)
+        setDroppedFilePaths(settings.droppedFilePaths === true)
         setVisualFeedbackPaired(settings.visualFeedbackPaired === true)
         setQuotaProviders(visibleQuotaProviders(settings.quotaVisibleProviders))
         setQuotaOrder(quotaProviderOrder(settings.quotaProviderOrder))
@@ -123,6 +133,7 @@ export function AppSettingsView({ instance = null, quotas = EMPTY_QUOTAS }: {
         setFormat(stored)
         setTodoDraft(stored.todoHeadings.join(', '))
         setFollowUpDraft(stored.followUpHeadings.join(', '))
+        setLengthDraft(String(stored.lengthTargetWords))
         setIntegrationTokens(tokenStatus(settings.integrationTokens))
       })
       .catch((loadError: unknown) => {
@@ -202,6 +213,7 @@ export function AppSettingsView({ instance = null, quotas = EMPTY_QUOTAS }: {
       // champs sur ce qu'il a réellement retenu.
       setTodoDraft(stored.todoHeadings.join(', '))
       setFollowUpDraft(stored.followUpHeadings.join(', '))
+      setLengthDraft(String(stored.lengthTargetWords))
       setSaved(true)
     } catch (saveError: unknown) {
       setError(errorMessage(saveError))
@@ -275,6 +287,18 @@ export function AppSettingsView({ instance = null, quotas = EMPTY_QUOTAS }: {
     } catch (saveError: unknown) { setError(errorMessage(saveError)) } finally { setSaving(false) }
   }
 
+  async function handleDroppedFilePaths(next: boolean) {
+    setDroppedFilePaths(next)
+    setError(null)
+    try {
+      const settings = await updateSettings({ droppedFilePaths: next })
+      setDroppedFilePaths(settings.droppedFilePaths === true)
+    } catch (saveError: unknown) {
+      setDroppedFilePaths(!next)
+      setError(errorMessage(saveError))
+    }
+  }
+
   async function saveQuotaDisplay(order: Provider[], visible: Provider[]) {
     const previousOrder = quotaOrder
     const previousVisible = quotaProviders
@@ -341,10 +365,11 @@ export function AppSettingsView({ instance = null, quotas = EMPTY_QUOTAS }: {
       <div className="settings-card" id="settings-appearance">
         <div>
           <h2>Apparence</h2>
-          <p>Thème, taille du texte et largeur du fil, appliqués tout de suite sur cet ordinateur.</p>
+          <p>Thème, taille du texte, largeur du fil et photo de profil, appliqués tout de suite sur cet ordinateur.</p>
         </div>
         <ThemePicker />
         <ReadingSettings />
+        <AvatarSettings />
       </div>
 
       {instance?.instance === 'stable' ? (
@@ -391,6 +416,25 @@ export function AppSettingsView({ instance = null, quotas = EMPTY_QUOTAS }: {
           ) : null}
         </div>
       ) : null}
+
+      <div className="settings-card" id="settings-dropped-files">
+        <div>
+          <h2>Fichiers déposés</h2>
+          <p>
+            Un fichier glissé dans la fenêtre est joint au message avec son aperçu. L’agent reçoit alors une copie.
+            Avec son chemin dans le message, il sait aussi où se trouve l’original.
+          </p>
+        </div>
+        <label className="settings-checkbox-label">
+          <input
+            type="checkbox"
+            checked={droppedFilePaths}
+            disabled={loading}
+            onChange={(event) => void handleDroppedFilePaths(event.target.checked)}
+          />
+          Ajouter aussi le chemin du fichier dans le message
+        </label>
+      </div>
 
       <SidecarJournalCard />
 
@@ -600,21 +644,33 @@ export function AppSettingsView({ instance = null, quotas = EMPTY_QUOTAS }: {
           Séparés par des virgules. Le premier intitulé est celui demandé à l’agent, les
           suivants restent reconnus à l’affichage. Une liste vide rétablit les défauts.
         </p>
-        <label className="settings-select-label" htmlFor="app-commit-block">
-          Bloc de message de commit des tâches
-          <select
-            id="app-commit-block"
-            value={format.commitBlock}
+        <label className="settings-checkbox-label">
+          <input
+            type="checkbox"
+            checked={format.lengthReminder}
             disabled={loading || saving}
-            onChange={(event) => void handleFormatChange({ commitBlock: event.target.value as ActionFormat['commitBlock'] })}
-          >
-            <option value="styled">Carte « Message de commit » dans le fil</option>
-            <option value="hidden">Masqué dans le fil</option>
-          </select>
+            onChange={(event) => void handleFormatChange({ lengthReminder: event.target.checked })}
+          />
+          Rappeler une longueur cible à chaque message
+        </label>
+        <label className="settings-select-label" htmlFor="app-length-target">
+          Mots visés pour le corps de la réponse
+          <input
+            id="app-length-target"
+            type="number"
+            min={40}
+            max={600}
+            step={10}
+            value={lengthDraft}
+            disabled={loading || saving || !format.lengthReminder}
+            onChange={(event) => setLengthDraft(event.target.value)}
+            onBlur={() => void handleFormatChange({ lengthTargetWords: Number(lengthDraft) })}
+          />
         </label>
         <p className="settings-help">
-          Quand une tâche se termine par un commit, l’agent propose son message dans un
-          bloc <code>```commit</code> que la file reprend tel quel.
+          Ajoute à chaque message une consigne de longueur pour le corps de la réponse,
+          hors blocs d’actions, tableaux et code. L’agent ne la dépasse du double que si
+          on lui demande une explication ou un texte long.
         </p>
       </div>
 

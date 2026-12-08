@@ -314,7 +314,8 @@ function sanitizeVerdict(verdict: NudgeVerdict | undefined, candidate: NudgeCand
   return { conversationId: candidate.conversationId, kind, title, body: clip(verdict?.body, 240), actions };
 }
 
-export function nudgePrompt(candidates: NudgeCandidate[]): string {
+export function nudgePrompt(candidates: NudgeCandidate[], userName: string | null = null): string {
+  const who = userName ?? "l'utilisateur";
   const blocks = candidates.map((candidate) => [
     `<conversation id="${candidate.conversationId}">`,
     `Projet : ${candidate.projectName}`,
@@ -324,18 +325,18 @@ export function nudgePrompt(candidates: NudgeCandidate[]): string {
     candidate.lastAnswer,
     "</conversation>",
   ].join("\n"));
-  return `Tu veilles sur les conversations de Clément avec ses agents de code. Il travaille sur plusieurs conversations à la fois et rate les petites décisions qui bloquent un agent. Pour chaque conversation ci-dessous, décide si une notification vaut la peine de l'interrompre.
+  return `Tu veilles sur les conversations de ${who} avec ses agents de code. Il travaille sur plusieurs conversations à la fois et rate les petites décisions qui bloquent un agent. Pour chaque conversation ci-dessous, décide si une notification vaut la peine de l'interrompre.
 
 Types :
 - "choice" : l'agent attend une décision simple entre options (souvent une ligne « question : A OU B » dans un bloc TODO). Une action par option.
 - "validate" : l'agent propose une suite évidente qu'il suffit d'autoriser (committer, lancer, appliquer). Une action « oui », éventuellement une action alternative.
-- "blocked" : l'agent s'est arrêté parce qu'il lui manque quelque chose que seul Clément peut fournir (un accès, un fichier, une information, une confirmation), même sans bloc TODO. Le titre dit précisément ce qui manque. Chaque solution de repli que la réponse propose elle-même (« je peux sinon tester en local », « continuer sans », « prendre la valeur par défaut ») devient une action qui demande à l'agent de la suivre ; sans repli proposé, aucune action.
+- "blocked" : l'agent s'est arrêté parce qu'il lui manque quelque chose que seul ${who} peut fournir (un accès, un fichier, une information, une confirmation), même sans bloc TODO. Le titre dit précisément ce qui manque. Chaque solution de repli que la réponse propose elle-même (« je peux sinon tester en local », « continuer sans », « prendre la valeur par défaut ») devient une action qui demande à l'agent de la suivre ; sans repli proposé, aucune action.
 - "relaunch" : le tour s'est arrêté en erreur ou au milieu du travail ; une action relance.
 - "review" : rien à cliquer, mais une réponse importante attend depuis longtemps sans avoir été lue. Aucune action.
-- "none" : tout le reste, notamment une tâche terminée sans question, des TODO facultatifs que Clément fera hors de la conversation sans que l'agent l'attende, ou un choix qui demande de lire le détail.
+- "none" : tout le reste, notamment une tâche terminée sans question, des TODO facultatifs que ${who} fera hors de la conversation sans que l'agent l'attende, ou un choix qui demande de lire le détail.
 
-Chaque action contient "label" (2 à 5 mots, ce que Clément clique) et "message" (le texte exact envoyé à l'agent en son nom, à la première personne, court). Pour un choix, écris le message sous la forme « Réponse à « question » : option ». N'invente aucune option absente de la réponse.
-"title" résume en une phrase courte ce qui attend Clément ; "body" donne le contexte minimal pour décider sans ouvrir la conversation (une ou deux phrases). Rédige en français.
+Chaque action contient "label" (2 à 5 mots, ce que ${who} clique) et "message" (le texte exact envoyé à l'agent en son nom, à la première personne, court). Pour un choix, écris le message sous la forme « Réponse à « question » : option ». N'invente aucune option absente de la réponse.
+"title" résume en une phrase courte ce qui attend ${who} ; "body" donne le contexte minimal pour décider sans ouvrir la conversation (une ou deux phrases). Rédige en français.
 
 Réponds uniquement en JSON : {"nudges":[{"conversationId":"…","kind":"choice|validate|blocked|relaunch|review|none","title":"…","body":"…","actions":[{"label":"…","message":"…"}]}]}
 

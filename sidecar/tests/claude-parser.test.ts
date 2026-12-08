@@ -30,6 +30,7 @@ test("émet au moins un tool-start (le ls de la fixture) et l'usage final", () =
   expect(usage.outputTokens).toBeGreaterThan(0);
   expect(usage.contextTokens).toBe(33_295);
   expect(usage.contextWindowTokens).toBe(200_000);
+  expect(usage.costUsd).toBe(0.0381026);
   const status = evts.filter((e) => e.type === "status").at(-1) as any;
   expect(status.state).toBe("done");
 });
@@ -141,5 +142,40 @@ test("marque en échec un résultat d'outil signalé is_error", () => {
 
   expect(parseClaudeLine(line)).toEqual([
     { type: "tool-end", toolId: "bash-1", output: "Exit code 1", images: [], isError: true },
+  ]);
+});
+
+test("le retour d'un hook Stop marque la réponse précédente comme remplacée", () => {
+  const line = JSON.stringify({
+    type: "user",
+    message: { role: "user", content: [{ type: "text", text: "Stop hook feedback:\nRéponse trop longue." }] },
+  });
+  expect(parseClaudeLine(line)).toEqual([{ type: "reply-superseded", reason: "Réponse trop longue." }]);
+  const plain = JSON.stringify({ type: "user", message: { role: "user", content: "Stop hook feedback:\nRéécris." } });
+  expect(parseClaudeLine(plain)).toEqual([{ type: "reply-superseded", reason: "Réécris." }]);
+  const other = JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text: "bonjour" }] } });
+  expect(parseClaudeLine(other)).toEqual([]);
+});
+
+test("un message rejoué depuis stdin, sans origine, ne produit rien", () => {
+  const line = JSON.stringify({
+    type: "user",
+    message: { role: "user", content: [{ type: "text", text: "Stop hook feedback: déjà envoyé par Pupitre" }] },
+    uuid: "u-local",
+    isReplay: true,
+  });
+  expect(parseClaudeLine(line)).toEqual([]);
+});
+
+test("un message tapé sur claude.ai devient un message utilisateur distant", () => {
+  const line = JSON.stringify({
+    type: "user",
+    message: { role: "user", content: "Message depuis claude.ai" },
+    uuid: "u-tel",
+    isReplay: true,
+    origin: { kind: "human" },
+  });
+  expect(parseClaudeLine(line)).toEqual([
+    { type: "user-message", text: "Message depuis claude.ai", images: [], remote: true },
   ]);
 });

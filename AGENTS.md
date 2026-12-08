@@ -6,7 +6,7 @@ Pour une demande d’installation ou de configuration de Pupitre, lire [SETUP.md
 
 ## Documents de réflexion
 
-- Pour présenter un audit, un brainstorming, un plan, une roadmap ou une approche structurée qui deviendrait longue en Markdown, préfère un document HTML autonome et éphémère dans `/tmp`. Garde le Markdown pour les réponses courtes et les plans simples.
+- Pour présenter un audit, un brainstorming, un plan, une roadmap ou une approche structurée qui deviendrait longue dans la réponse, écris un Markdown dans `/tmp` et publie-le avec `publish_document` : Pupitre le rend nativement avec ses composants, et importe les captures et vidéos citées par chemin local. Réserve le document HTML autonome à une mise en page que le Markdown ne permet pas.
 - Regroupe le CSS, le JavaScript et les assets nécessaires dans un seul fichier portable, vérifie son rendu avant de le remettre, puis fournis un lien direct vers le document.
 - Ne versionne le document dans le dépôt que si l'utilisateur demande explicitement une version durable.
 

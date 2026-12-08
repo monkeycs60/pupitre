@@ -4,10 +4,10 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 12px;
   flex: none;
-  width: 48px;
-  padding: 4px 0 6px;
+  width: 56px;
+  padding: 4px 0 10px;
   background: color-mix(in srgb, var(--group-color) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--group-color) 28%, transparent);
   border-radius: 14px;
@@ -15,8 +15,8 @@
 
 .rail-group .rail-project { width: 100%; }
 
-/* Le trait du projet actif s'aligne sur le bord du rail, hors du cadre : 4 px de marge et 1 px de bordure. */
-.rail-group .rail-project-bar { left: -5px; }
+/* Le trait du projet actif s'aligne sur le bord du rail, hors du cadre : 6 px de marge et 1 px de bordure. */
+.rail-group .rail-project-bar { left: -7px; }
 
 .rail-group-head {
   position: relative;
@@ -100,8 +100,9 @@
 }
 
 .rail.is-label-expanded .rail-group .rail-avatar {
-  width: calc(100% - 10px);
-  margin: 0 5px;
+  width: 100%;
+  margin: 0;
+  padding: 0 7px;
 }
 
 .rail.is-label-expanded .rail-group .rail-project-bar { left: -7px; }

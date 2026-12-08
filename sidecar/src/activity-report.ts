@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { isProvider, type Provider, type StoredEvent } from "./events";
+import type { Provider, StoredEvent } from "./events";
 import type { DebriefGenerator } from "./debriefs";
 import type { ChangelogStore } from "./stores/changelog";
 import type { ConversationStore } from "./stores/conversations";
@@ -7,13 +7,10 @@ import type { PresetStore } from "./stores/presets";
 import type { ProblemStore } from "./stores/problems";
 import type { ProjectStore } from "./stores/projects";
 import type { TicketStore } from "./stores/tickets";
-import type { TodoItem, TodoStore } from "./stores/todos";
-import type { TodoService } from "./todos";
 import { localDay, type AgendaArchive, type AgendaRange, type DayTotals, type TimeTrackingService } from "./time-tracking";
 import { projectCwd } from "./workspace";
 import {
   ActivityStore,
-  type ActivityEvidenceKind,
   type ActivityMotif,
   type ActivityReport,
   type ActivityReportCommit,
@@ -24,7 +21,6 @@ import {
   type ActivityReportSummary,
   type ActivityReportTicket,
   type ActivityReportTicketReady,
-  type ActivityReportTodo,
   type ActivityReportTopic,
   type ActivityState,
 } from "./stores/activity";
@@ -114,7 +110,6 @@ export class ActivityJournal {
     private changelog: ChangelogStore,
     private time: TimeTrackingService,
     private tickets: TicketStore,
-    private todos: TodoStore,
   ) {}
 
   /** Journée sans présence, sans tour, sans commit : aucun rapport à produire. */
@@ -124,7 +119,7 @@ export class ActivityJournal {
 
   /**
    * Agrégation déterministe du jour, projet par projet. Un projet apparaît dès
-   * qu'il a une minute de présence, un tour, un commit ou une tâche terminée.
+   * qu'il a une minute de présence, un tour ou un commit.
    */
   build(day: string): JournalProject[] {
     const window = dayWindow(day);
@@ -135,13 +130,12 @@ export class ActivityJournal {
       const hours = totals.projects[project.id] ?? { userMs: 0, agentMs: 0 };
       const conversations = conversationsByProject.get(project.id) ?? [];
       const commits = this.commitsOfDay(project.id, window);
-      const todosDone = this.todosDoneOfDay(project.id, window);
       const mergeRequests = this.mergeRequestsOfDay(project.id, window);
       const ticketsReady = this.ticketsReadyOfDay(project.id, window);
       const personal = !this.db.query("SELECT 1 FROM project_integrations WHERE project_id=? AND type IN ('clickup','notion','gitlab','github')").get(project.id);
-      if (hours.userMs === 0 && hours.agentMs === 0 && conversations.length === 0 && commits.length === 0 && todosDone.length === 0
+      if (hours.userMs === 0 && hours.agentMs === 0 && conversations.length === 0 && commits.length === 0
         && mergeRequests.length === 0 && ticketsReady.length === 0) continue;
-      const tickets = this.ticketsTouched(project.id, conversations, commits, todosDone, mergeRequests, ticketsReady);
+      const tickets = this.ticketsTouched(project.id, conversations, commits, mergeRequests, ticketsReady);
       out.push({
         projectId: project.id,
         projectName: project.name,
@@ -156,7 +150,6 @@ export class ActivityJournal {
         tickets,
         mergeRequests,
         ticketsReady,
-        todosDone,
       });
     }
     return out.sort((left, right) => right.userMs - left.userMs || right.commits.length - left.commits.length);
@@ -244,16 +237,6 @@ export class ActivityJournal {
     }));
   }
 
-  private todosDoneOfDay(projectId: string, window: DayWindow): ActivityReportTodo[] {
-    return this.todos.list(projectId)
-      .filter((item) => item.status === "done")
-      .filter((item) => {
-        const at = Date.parse(item.updated_at);
-        return at >= window.startMs && at < window.endMs;
-      })
-      .map((item) => ({ id: item.id, title: item.title, ticketId: item.ticket_id }));
-  }
-
   /**
    * MR ouvertes ce jour par l'utilisateur GitLab de l'intégration. Une MR
    * n'est connue que si la relève l'a vue ouverte : celle créée et fusionnée
@@ -321,13 +304,11 @@ export class ActivityJournal {
     projectId: string,
     conversations: JournalConversation[],
     commits: ActivityReportCommit[],
-    todos: ActivityReportTodo[],
     mergeRequests: ActivityReportMergeRequest[],
     ready: ActivityReportTicketReady[],
   ): ActivityReportTicket[] {
     const ids = new Set<string>();
     for (const conversation of conversations) if (conversation.ticketId) ids.add(conversation.ticketId);
-    for (const todo of todos) if (todo.ticketId) ids.add(todo.ticketId);
     for (const item of ready) ids.add(item.ticketId);
     const known = this.tickets.listByProject(projectId);
     const branches = commits.map((commit) => commit.branch.toLowerCase());
@@ -582,7 +563,6 @@ export class ActivityReportService {
     private journal: ActivityJournal,
     private projects: ProjectStore,
     private problems: ProblemStore,
-    private todos: TodoService,
     private conversations: ConversationStore,
     private presets: PresetStore,
     private time: TimeTrackingService,
@@ -763,53 +743,6 @@ export class ActivityReportService {
     const now = this.now().toISOString();
     return this.store.updateMotif(motif.id, { status: "dismissed", dismissed_at: now, returned_at: null }, now);
   }
-
-  /**
-   * Crée une tâche en backlog dans le projet du motif, jamais en file : le
-   * constat et les preuves forment le message. La configuration vient de
-   * l'appelant (mémoire de lancement du projet), sinon du preset de tâches
-   * du projet, puis de sa dernière conversation, puis du défaut.
-   */
-  async createTask(id: string, config?: Partial<StrongModelConfig> | null): Promise<{ motif: ActivityMotif; todo: TodoItem }> {
-    const motif = this.motif(id);
-    if (motif.todo_id && this.todos.store.get(motif.todo_id)) {
-      return { motif, todo: this.todos.store.get(motif.todo_id)! };
-    }
-    const launch = this.launchConfig(motif.project_id, config);
-    const tickets = motif.evidence.filter((item) => item.kind === "ticket");
-    const todo = await this.todos.create(motif.project_id, {
-      status: "backlog",
-      title: motif.title,
-      message: motifTaskMessage(motif),
-      ticketId: tickets.length === 1 ? tickets[0]!.ref : null,
-      provider: launch.provider,
-      model: launch.model,
-      effort: launch.effort,
-      speed: launch.speed,
-    });
-    const now = this.now().toISOString();
-    const updated = this.store.updateMotif(motif.id, { status: "handled", todo_id: todo.id }, now);
-    return { motif: updated, todo };
-  }
-
-  private launchConfig(projectId: string, config?: Partial<StrongModelConfig> | null): StrongModelConfig {
-    if (config && isProvider(config.provider) && typeof config.model === "string" && config.model.trim()) {
-      return {
-        provider: config.provider,
-        model: config.model,
-        effort: typeof config.effort === "string" ? config.effort : "medium",
-        speed: config.speed === "fast" ? "fast" : "standard",
-      };
-    }
-    const project = this.projects.get(projectId);
-    const configured = project ? project.todo_launch_config ?? project.default_launch_config : null;
-    if (configured) return configured;
-    const latest = this.conversations.listByProject(projectId)[0];
-    if (latest) {
-      return { provider: latest.provider, model: latest.model, effort: latest.effort ?? "medium", speed: latest.speed ?? "standard" };
-    }
-    return DEFAULT_ACTIVITY_MODEL;
-  }
 }
 
 export interface AgendaProject {
@@ -821,21 +754,3 @@ export interface AgendaProject {
 
 export class ActivityBusyError extends Error {}
 export class ActivityNotFoundError extends Error {}
-
-const EVIDENCE_LABELS: Record<ActivityEvidenceKind, string> = {
-  conversation: "Conversation",
-  commit: "Commit",
-  ticket: "Ticket",
-  problem: "Problème",
-};
-
-export function motifTaskMessage(motif: ActivityMotif): string {
-  return [
-    motif.title,
-    "",
-    motif.statement,
-    "",
-    `Preuves relevées par le rapport d'activité (motif ${motif.id}) :`,
-    ...motif.evidence.map((item) => `- ${EVIDENCE_LABELS[item.kind]} ${item.kind === "commit" ? item.ref.slice(0, 7) : item.ref} · ${item.label} (${item.day})`),
-  ].join("\n");
-}

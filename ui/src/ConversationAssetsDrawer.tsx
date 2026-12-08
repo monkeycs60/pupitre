@@ -6,6 +6,7 @@ import { documentDownloadUrl, documentThumbnailUrl, htmlDocumentContentUrl, medi
 import { createHtmlDocumentViewToken } from './api'
 import { DownloadLink } from './externalLink'
 import { DelimitedTable } from './DelimitedTable'
+import { MarkdownDocument } from './MarkdownDocument'
 import { embeddedPreviewUrl, MediaLightbox, useDocumentMediaZoom } from './DocumentMediaZoom'
 
 function imageSource(reference: string): string {
@@ -260,10 +261,12 @@ export function ConversationAssetsDrawer({
                 <button type="button" onClick={() => setPreviewedDocument(null)} autoFocus>Fermer</button>
               </div>
             </header>
-            <div className="html-document-preview">
+            <div className={`html-document-preview${previewedDocument.documentKind === 'markdown' ? ' is-native' : ''}`}>
               {previewError ? <p role="alert">{previewError}</p> : null}
               {delimitedSource !== null ? (
                 <DelimitedTable content={delimitedSource} kind={previewedDocument.documentKind === 'tsv' ? 'tsv' : 'csv'} />
+              ) : documentPreviewUrl !== null && previewedDocument.documentKind === 'markdown' ? (
+                <MarkdownDocument url={documentPreviewUrl} scope={previewedDocument.documentId} />
               ) : documentPreviewUrl !== null && previewedDocument.documentKind !== 'csv' && previewedDocument.documentKind !== 'tsv' ? (
                 <iframe
                   ref={previewFrameRef}

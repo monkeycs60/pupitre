@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { dataDir } from "./db";
 import { discoverRepositories, listWorktreePaths, readHead, readRemoteRefs, repositoryOfWorktree, ticketKeyOf } from "./git-repositories";
+import { discardWorktreeFork, forkWorktree, type WorktreeFork } from "./git-fork";
 import type { ProjectStore } from "./stores/projects";
 
 const MAX_GIT_OUTPUT_BYTES = 2 * 1024 * 1024;
@@ -231,34 +232,23 @@ export class GitProjectService {
     }
   }
 
-  createDetachedWorktree(projectId: string, input: { name: string; startPoint: string; repositoryPath?: string }): GitWorktree {
-    const cwd = this.repositoryPath(projectId, input.repositoryPath);
-    const name = input.name.trim();
-    if (!name || !SAFE_BRANCH.test(name) || name.includes("..")) {
-      throw new GitProjectError(`nom de worktree invalide : ${input.name}`);
+  async forkWorktrees(projectId: string, sourcePaths: string[]): Promise<WorktreeFork[]> {
+    const forks: WorktreeFork[] = [];
+    try {
+      for (const sourcePath of sourcePaths) {
+        const fork = await forkWorktree({
+          worktreeRoot: this.worktreeRoot,
+          projectId,
+          projectPath: this.projectPath(projectId),
+          sourcePath,
+        });
+        if (fork) forks.push(fork);
+      }
+      return forks;
+    } catch (error) {
+      for (const fork of forks) await discardWorktreeFork(fork);
+      throw error;
     }
-    const repositoryDirectory = input.repositoryPath ? basename(cwd) : null;
-    const directory = join(
-      this.worktreeRoot,
-      projectId,
-      ...(repositoryDirectory ? [repositoryDirectory] : []),
-      `detached-${name.replaceAll("/", "-")}`,
-    );
-    mkdirSync(join(this.worktreeRoot, projectId), { recursive: true });
-    const existing = this.worktrees(cwd).find((item) => canonicalPath(item.path) === canonicalPath(directory));
-    if (existing) return existing;
-    if (existsSync(directory)) rmSync(directory, { recursive: true, force: true });
-    this.runGit(cwd, ["worktree", "add", "--detach", directory, input.startPoint]);
-    const created = this.worktrees(cwd).find((item) => canonicalPath(item.path) === canonicalPath(directory));
-    if (!created) throw new GitProjectError("worktree détaché créé mais introuvable");
-    return created;
-  }
-
-  preferredStartPoint(projectId: string, preferred: string, repositoryPath?: string): string {
-    const cwd = this.repositoryPath(projectId, repositoryPath);
-    if (this.tryResolve(cwd, preferred)) return preferred;
-    const remoteHead = this.optionalGit(cwd, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])?.trim();
-    return remoteHead && this.tryResolve(cwd, remoteHead) ? remoteHead : "HEAD";
   }
 
   /**
@@ -646,7 +636,9 @@ export class GitProjectService {
   private snapshotHeads(projectPath: string, conversationCwd: string | null): HeadSnapshot {
     const repositories = discoverRepositories(projectPath);
     const conversationRepository = conversationCwd ? repositoryOfWorktree(conversationCwd) : null;
-    if (conversationRepository && !repositories.includes(conversationRepository)) repositories.push(conversationRepository);
+    if (conversationRepository && !repositories.some((repository) => canonicalPath(repository) === canonicalPath(conversationRepository))) {
+      repositories.push(conversationRepository);
+    }
     const snapshot: HeadSnapshot = { heads: new Map(), repositoryOf: new Map(), remoteRefs: new Map() };
     for (const repository of repositories) {
       snapshot.remoteRefs.set(repository, readRemoteRefs(repository));
@@ -667,10 +659,11 @@ export class GitProjectService {
         VALUES (?, ?, ?, ?)
       `);
       const now = new Date().toISOString();
-      for (const sha of shas) insert.run(sha, projectId, conversationId, now);
+      return shas.filter((sha) => insert.run(sha, projectId, conversationId, now).changes > 0);
     });
-    record();
-    for (const listener of this.commitListeners) listener(projectId, shas);
+    const linked = record();
+    if (linked.length === 0) return;
+    for (const listener of this.commitListeners) listener(projectId, linked);
   }
 
   /** Un COUNT plutôt que des stats détaillées : l'ancienne version lançait

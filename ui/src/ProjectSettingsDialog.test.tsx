@@ -87,11 +87,8 @@ test('enregistre une intégration GitLab avec son motif de branche', async () =>
   expect(saved.branchPattern).toBe('^(issue|feature)/(TECH-\\d+)')
 })
 
-test('règle les modèles par défaut du projet avec le sélecteur de conversation', async () => {
-  const calls: Array<{ url: string; body: unknown }> = []
-  const sol = { provider: 'codex', model: 'gpt-6.1-sol', effort: 'high', speed: 'standard' } as const
-
-  globalThis.fetch = mock(async (input: string | URL | Request, init?: RequestInit) => {
+function launchConfigFetch(calls: Array<{ url: string; body: unknown }>) {
+  return mock(async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input)
     const method = init?.method ?? (input instanceof Request ? input.method : 'GET')
     if (url.endsWith('/api/projects/p1/mcp-servers')) return json({ servers: [], enabled: [], weights: {}, used: [] })
@@ -103,29 +100,51 @@ test('règle les modèles par défaut du projet avec le sélecteur de conversati
     }
     throw new Error(`route inattendue: ${method} ${url}`)
   }) as typeof fetch
+}
+
+const sol = { provider: 'codex', model: 'gpt-6.1-sol', effort: 'high', speed: 'standard' } as const
+
+test('règle le modèle par défaut du projet avec le sélecteur de conversation', async () => {
+  const calls: Array<{ url: string; body: unknown }> = []
+  globalThis.fetch = launchConfigFetch(calls)
 
   render(createElement(ProjectSettingsDialog, {
-    project: { ...project, default_launch_config: sol, scout_launch_config: sol },
+    project: { ...project, default_launch_config: sol },
     onClose: () => {},
     onUpdated: () => {},
   }))
 
-  const todo = within(screen.getByRole('group', { name: 'TODO lancées depuis le rapport d’activité' }))
-  expect(todo.getByRole('button', { name: 'Modèle' }).textContent).toContain('GPT-6.1 Sol')
-  expect(todo.getByText(/^Automatique/)).toBeTruthy()
-  fireEvent.click(todo.getByRole('button', { name: 'Modèle' }))
+  const slot = within(screen.getByRole('group', { name: 'Nouvelles conversations' }))
+  expect(slot.getByRole('button', { name: 'Modèle' }).textContent).toContain('GPT-6.1 Sol')
+  expect(slot.getByText(/^Personnalisé/)).toBeTruthy()
+  fireEvent.click(slot.getByRole('button', { name: 'Modèle' }))
   fireEvent.click(screen.getByRole('menuitemradio', { name: 'GPT-6 Luna' }))
-  expect(todo.getByText(/^Personnalisé/)).toBeTruthy()
-
-  const scout = within(screen.getByRole('group', { name: 'Scout et corrections Sentry' }))
-  fireEvent.click(scout.getByRole('button', { name: 'Revenir à l’automatique' }))
   fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
 
-  await waitFor(() => expect(calls.filter((call) => call.url.endsWith('/launch-config'))).toHaveLength(2))
-  expect(calls.filter((call) => call.url.endsWith('/launch-config')).map((call) => call.body)).toEqual([
-    { slot: 'scout', config: null },
-    { slot: 'todo', config: { provider: 'codex', model: 'gpt-6-luna', effort: 'high', speed: 'standard' } },
-  ])
+  await waitFor(() => expect(calls.filter((call) => call.url.endsWith('/launch-config'))).toHaveLength(1))
+  expect(calls.find((call) => call.url.endsWith('/launch-config'))?.body).toEqual({
+    slot: 'default',
+    config: { provider: 'codex', model: 'gpt-6-luna', effort: 'high', speed: 'standard' },
+  })
+})
+
+test('ramène le modèle par défaut du projet à l’automatique', async () => {
+  const calls: Array<{ url: string; body: unknown }> = []
+  globalThis.fetch = launchConfigFetch(calls)
+
+  render(createElement(ProjectSettingsDialog, {
+    project: { ...project, default_launch_config: sol },
+    onClose: () => {},
+    onUpdated: () => {},
+  }))
+
+  const slot = within(screen.getByRole('group', { name: 'Nouvelles conversations' }))
+  fireEvent.click(slot.getByRole('button', { name: 'Revenir à l’automatique' }))
+  expect(slot.getByText(/^Automatique/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+
+  await waitFor(() => expect(calls.filter((call) => call.url.endsWith('/launch-config'))).toHaveLength(1))
+  expect(calls.find((call) => call.url.endsWith('/launch-config'))?.body).toEqual({ slot: 'default', config: null })
 })
 
 test('le corps des paramètres projet défile sans masquer les actions', () => {

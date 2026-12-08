@@ -10,6 +10,7 @@ export interface TurnOptions {
   speed?: string;
   prompt: string;
   cliSessionId: string | null; // null = premier tour
+  forkFrom?: string;
   permissionMode: string;
   filesystemScope?: FilesystemScope;
   /**
@@ -45,6 +46,11 @@ export interface TurnOptions {
    */
   oneShot?: boolean;
   /**
+   * `false` (Claude) : session non écrite sur disque, outils conservés. Sans
+   * lui, une génération de fond s'ajoute à l'historique Claude du projet.
+   */
+  persistSession?: boolean;
+  /**
    * Appelé par un adaptateur capable d'accepter des précisions pendant le tour.
    * Le runner conserve cette fonction sans exposer au serveur HTTP les ids ou
    * le protocole propres au provider.
@@ -55,6 +61,27 @@ export interface TurnOptions {
    * l'utilisateur, par exemple pour réagir à la fin d'une tâche de fond.
    */
   openAutonomousTurn?: OpenAutonomousTurn;
+  /** Claude : conversation suivie depuis claude.ai et l'app mobile (Remote Control). */
+  remoteControl?: RemoteControlHooks;
+  /**
+   * Claude : nom donné à la session au lancement du process. claude.ai l'affiche ;
+   * sans lui, il titre la session avec le début du premier message, préambule compris.
+   */
+  sessionName?: string;
+}
+
+export interface SideExchange {
+  question: string;
+  response: string;
+}
+
+export type RemoteControlState =
+  | { state: "connected"; url: string }
+  | { state: "offline" }
+  | { state: "error"; error: string };
+
+export interface RemoteControlHooks {
+  onState: (state: RemoteControlState) => void;
 }
 
 export interface AutonomousTurnControls {

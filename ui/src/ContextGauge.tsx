@@ -1,8 +1,18 @@
-import { memo, useMemo, useState } from 'react'
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { getDiscussionDocument } from './api'
 import { copyText } from './clipboard'
 import { contextEstimate, contextSaturationPercent, formatContextWindow } from './contextEstimate'
+import { Icon } from './Icon'
 import type { AppEvent, Conversation } from './types'
+
+/**
+ * Emplacement du bandeau de contexte en haut de la carte du composer. Hors
+ * composer (valeur `undefined`), le bandeau se rend à côté de la jauge ; `null`
+ * signifie que le composer n'a pas encore monté son emplacement.
+ */
+export const ComposerBandSlot = createContext<HTMLElement | null | undefined>(undefined)
 
 function warningStorageKey(conversationId: string): string {
   return `pupitre:context-warning-dismissed:${conversationId}`
@@ -10,6 +20,14 @@ function warningStorageKey(conversationId: string): string {
 
 function readWarningDismissed(conversationId: string): boolean {
   try { return localStorage.getItem(warningStorageKey(conversationId)) === '1' } catch { return false }
+}
+
+function formatUsedTokens(tokens: number): string {
+  return tokens >= 1_000 ? `${Math.round(tokens / 1_000)} k` : String(tokens)
+}
+
+function pieStyle(percent: number): CSSProperties {
+  return { '--pct': `${percent}%` } as CSSProperties
 }
 
 // memo + useMemo : l'estimation parcourt tous les événements du fil, elle ne
@@ -27,9 +45,13 @@ export const ContextGauge = memo(function ContextGauge({
     () => contextEstimate(events, conversation.provider, conversation.model),
     [events, conversation.provider, conversation.model],
   )
+  const bandSlot = useContext(ComposerBandSlot)
   const [copied, setCopied] = useState(false)
   const [copying, setCopying] = useState(false)
   const [copyError, setCopyError] = useState<string | null>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const chipRef = useRef<HTMLButtonElement>(null)
   const [warning, setWarning] = useState(() => ({
     conversationId: conversation.id,
     dismissed: readWarningDismissed(conversation.id),
@@ -39,7 +61,29 @@ export const ContextGauge = memo(function ContextGauge({
   }
   const formattedWindow = formatContextWindow(estimate.windowTokens)
   const percent = Math.max(0, Math.min(100, estimate.percent))
-  const showWarning = estimate.nearSaturation && !warning.dismissed
+  const threshold = contextSaturationPercent(conversation.provider)
+  const near = estimate.nearSaturation
+  const showWarning = near && !warning.dismissed
+  const advice = `Au-delà de ${threshold} %, un fil neuf répond mieux.`
+
+  useEffect(() => {
+    if (!menuOpen) return
+    function closeOutside(event: PointerEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) setMenuOpen(false)
+    }
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      setMenuOpen(false)
+      chipRef.current?.focus()
+    }
+    document.addEventListener('pointerdown', closeOutside)
+    document.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside)
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [menuOpen])
 
   function dismissWarning() {
     try { localStorage.setItem(warningStorageKey(conversation.id), '1') } catch { /* stockage indisponible */ }
@@ -48,6 +92,11 @@ export const ContextGauge = memo(function ContextGauge({
 
   function continueFromWarning() {
     dismissWarning()
+    onContinueElsewhere()
+  }
+
+  function continueFromMenu() {
+    setMenuOpen(false)
     onContinueElsewhere()
   }
 
@@ -66,87 +115,94 @@ export const ContextGauge = memo(function ContextGauge({
     }
   }
 
+  const copyLabel = copied ? 'Discussion copiée' : copying ? 'Copie…' : 'Copier la discussion'
+
+  const band: ReactNode = showWarning ? (
+    <div className="context-band" role="status">
+      <span className="context-band-ring" style={pieStyle(percent)} aria-hidden="true">
+        <span>{estimate.percent}</span>
+      </span>
+      <p>
+        <strong>Contexte à {estimate.percent} %</strong>
+        {advice}
+      </p>
+      <span className="context-band-actions">
+        <button type="button" className="context-band-action" onClick={() => void copyDiscussion()} disabled={copying} title="Tout le fil en Markdown">
+          <Icon name="copy" size={15} />
+          {copyLabel}
+        </button>
+        <button type="button" className="context-band-action is-primary" onClick={continueFromWarning} title="Id et consigne dans une nouvelle conversation">
+          <Icon name="handoff" size={15} />
+          Continuer ailleurs
+        </button>
+      </span>
+      <button type="button" className="context-band-close" onClick={dismissWarning} aria-label="Masquer l’alerte de contexte" title="Masquer l’alerte de contexte">
+        <Icon name="close" size={14} />
+      </button>
+      {copyError !== null ? <p className="context-band-error" role="alert">{copyError}</p> : null}
+    </div>
+  ) : null
+
   return (
-    <div className={`context-gauge${estimate.nearSaturation ? ' is-near-limit' : ''}${showWarning ? ' has-warning' : ''}`}>
-      {showWarning ? (
-        <div className="context-gauge-warning" role="status">
-          <p>
-            <strong>Contexte à {estimate.percent} %</strong>
-            <span>Au-delà de {contextSaturationPercent(conversation.provider)} %, un fil neuf répond mieux.</span>
-          </p>
-          <button type="button" className="context-gauge-warning-action" onClick={continueFromWarning}>
-            Continuer ailleurs
-          </button>
-          <button type="button" className="context-gauge-warning-close" onClick={dismissWarning} aria-label="Masquer l’avertissement">
-            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-              <path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-            </svg>
-          </button>
+    <div ref={rootRef} className={`context-gauge${near ? ' is-near-limit' : ''}${showWarning ? ' has-warning' : ''}`}>
+      {bandSlot === undefined ? band : bandSlot !== null && band !== null ? createPortal(band, bandSlot) : null}
+      <button
+        ref={chipRef}
+        type="button"
+        className="context-gauge-chip"
+        aria-label={`Contexte ${estimate.percent} %, fenêtre ${formattedWindow} : options`}
+        aria-haspopup="dialog"
+        aria-expanded={menuOpen}
+        title={`Contexte ${estimate.percent} % · fenêtre ${formattedWindow}`}
+        onClick={() => setMenuOpen((open) => !open)}
+      >
+        <span className="context-gauge-pie" style={pieStyle(percent)} aria-hidden="true" />
+        {estimate.percent} %<span className="context-gauge-capacity"> · {formattedWindow}</span>
+      </button>
+      {menuOpen ? (
+        <div className="context-gauge-menu" role="dialog" aria-label="Contexte de la conversation">
+          <div className="context-gauge-menu-card">
+            <div className="context-gauge-menu-head">
+              <div className="context-gauge-menu-title">
+                <strong>Contexte à {estimate.percent} %</strong>
+                <span>{formatUsedTokens(estimate.usedTokens)} / {formattedWindow}</span>
+              </div>
+              <div
+                className="context-gauge-menu-bar"
+                role="progressbar"
+                aria-label={`Contexte ${estimate.percent} %, fenêtre ${formattedWindow}`}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={estimate.percent}
+              >
+                <span className="context-gauge-menu-fill" style={{ width: `${percent}%` }} />
+                <span className="context-gauge-menu-mark" style={{ left: `${threshold}%` }} />
+              </div>
+              <div className="context-gauge-menu-scale" aria-hidden="true">
+                <span>0</span>
+                <span style={{ left: `${threshold}%` }}>seuil {threshold} %</span>
+                <span>{formattedWindow}</span>
+              </div>
+              <p>{advice}</p>
+            </div>
+            <button type="button" className="context-gauge-menu-option" onClick={() => void copyDiscussion()} disabled={copying}>
+              <span className="context-gauge-menu-icon" aria-hidden="true">
+                <Icon name="copy" size={17} />
+              </span>
+              <span className="context-gauge-menu-label">{copyLabel}</span>
+              <span className="context-gauge-menu-detail">Tout le fil en Markdown</span>
+            </button>
+            <button type="button" className="context-gauge-menu-option is-continue" onClick={continueFromMenu}>
+              <span className="context-gauge-menu-icon" aria-hidden="true">
+                <Icon name="handoff" size={17} />
+              </span>
+              <span className="context-gauge-menu-label">Continuer ailleurs</span>
+              <span className="context-gauge-menu-detail">Id et consigne dans une nouvelle conversation</span>
+            </button>
+            {copyError !== null ? <p className="context-gauge-menu-error" role="alert">{copyError}</p> : null}
+          </div>
         </div>
       ) : null}
-      <div className="context-gauge-menu" role="group" aria-label="Passer la main">
-        <div className="context-gauge-menu-card">
-          <button type="button" onClick={() => void copyDiscussion()} disabled={copying}>
-            <span className="context-gauge-menu-icon" aria-hidden="true">
-              <svg width="14" height="14" viewBox="0 0 16 16">
-                <rect x="5.5" y="5.5" width="8" height="8" rx="1.8" fill="none" stroke="currentColor" strokeWidth="1.4" />
-                <path d="M10.5 3.2V3a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-              </svg>
-            </span>
-            <span className="context-gauge-menu-label">
-              {copied ? 'Discussion copiée' : copying ? 'Copie…' : 'Copier la discussion'}
-            </span>
-            <span className="context-gauge-menu-detail">Tout le fil en Markdown</span>
-          </button>
-          <button type="button" onClick={onContinueElsewhere}>
-            <span className="context-gauge-menu-icon" aria-hidden="true">
-              <svg width="14" height="14" viewBox="0 0 16 16">
-                <path d="M2.5 8h9M8 4l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                <path d="M14 3v10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
-            </span>
-            <span className="context-gauge-menu-label">Continuer ailleurs</span>
-            <span className="context-gauge-menu-detail">Id et consigne dans une nouvelle conversation</span>
-          </button>
-          {copyError !== null ? <p className="context-gauge-menu-error" role="alert">{copyError}</p> : null}
-        </div>
-      </div>
-      <div
-        className="context-gauge-summary"
-        role="progressbar"
-        aria-label={`Contexte ${estimate.percent} %, fenêtre ${formattedWindow}`}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={estimate.percent}
-        tabIndex={0}
-      >
-        <span className="context-gauge-junction" aria-hidden="true" />
-        <svg className="context-gauge-dial" width="26" height="15" viewBox="0 0 26 15" aria-hidden="true">
-          <path d="M2.5 13.5a10.5 10.5 0 0 1 21 0" fill="none" stroke="var(--border)" strokeWidth="2.6" strokeLinecap="round" />
-          <path
-            d="M2.5 13.5a10.5 10.5 0 0 1 21 0"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.6"
-            strokeLinecap="round"
-            pathLength={100}
-            strokeDasharray="100"
-            strokeDashoffset={100 - percent}
-          />
-          <line
-            x1="13"
-            y1="13.5"
-            x2="13"
-            y2="6"
-            stroke="var(--text-strong)"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            transform={`rotate(${(percent - 50) * 1.8} 13 13.5)`}
-          />
-        </svg>
-        <span>{estimate.percent} %</span>
-        <span className="context-gauge-capacity" aria-hidden="true">· {formattedWindow}</span>
-      </div>
     </div>
   )
 })

@@ -1,9 +1,8 @@
 import { ProjectLaunch, ProjectLiveLaunches } from './ProjectLaunch'
 import { track } from './analytics'
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from 'react'
 import {
   listProjectConversations,
-  searchConversationsWithAi,
   markConversationRead,
   renameConversation,
   setConversationArchived,
@@ -12,24 +11,29 @@ import {
   setConversationPinned,
   setConversationPermissionMode,
 } from './api'
-import type { Conversation, ConversationNudge, FleetItem, Project, Provider, QuotaSnapshot, WorkspaceView } from './types'
-import { QuotaStatus } from './QuotaBar'
-import { ConversationAiResults, type AiSearchState } from './ConversationAiResults'
+import type { Conversation, ConversationNudge, FleetItem, Project, WorkspaceView } from './types'
+import { ArchivedFilterResults } from './ArchivedFilterResults'
+import { ConversationTriageBar } from './ConversationTriage'
 import { ProjectSettingsDialog } from './ProjectSettingsDialog'
-import { ProviderMark } from './ProviderMark'
 import { shortenHomePath } from './projectInitials'
-import { ProjectAvatar } from './ProjectAvatar'
 import { useNow } from './useNow'
+import { useRowFlip } from './useRowFlip'
 import { branchOfWorktree } from './conversationBranch'
 import { Icon } from './Icon'
 import { applicationsForConversation, PortChip } from './PortChip'
+import type { RunningApplication } from './api'
 import { ProjectSectionSwitch } from './ProjectSectionSwitch'
 import type { ProjectSection } from './projectSections'
 import { useRunningApplications } from './runningApplicationsStore'
-import { pushToast } from './toasts'
+import { pushArchiveToast } from './archiveToast'
+import { reuseUnchanged } from './reuseUnchanged'
+import { applyConversationUpdate, subscribeConversationUpdates } from './conversationUpdates'
 import { toolPresentation } from './toolPresentation'
-import { SentryLinkIcon, TicketLinkIcons } from './TicketLinkIcons'
+import { TicketLinkIcons } from './TicketLinkIcons'
 import type { TicketLinks } from './ticketLinks'
+import { formatShortDuration } from './formatActiveDuration'
+import { PROVIDER_LABELS } from './modelOptions'
+import { ConversationListSkeleton } from './ConversationListSkeleton'
 
 declare global {
   interface Window {
@@ -38,21 +42,18 @@ declare global {
 }
 
 interface SidebarProps {
-  quotas?: QuotaSnapshot
-  quotaProviders?: Provider[]
   /** Questions et choix que des agents attendent ; leurs conversations passent dans « À toi ». */
   nudges?: ConversationNudge[]
   activeSection?: ProjectSection | null
   onSectionSelect?: (section: ProjectSection | null) => void
-  todoCount?: number
   selectedProject: Project | null
   selectedConversation: Conversation | null
   onProjectSelect: (project: Project) => void
   onConversationSelect: (conversation: Conversation) => void
   onConversationCreate: () => void
-  onConversationCreateFromContext?: (seed: { ticketId?: string | null; branch: string | null; ticketKey?: string | null; originType?: 'sentry' | 'problem' | null; originKey?: string | null }) => void
+  onConversationCreateFromContext?: (seed: { ticketId?: string | null; branch: string | null; ticketKey?: string | null; originType?: 'problem' | null; originKey?: string | null }) => void
   onConversationClosed?: () => void
-  onConversationRead?: () => void
+  onAskJarvis?: (question: string) => void
   /** Composer ouvert pour une conversation qui n'existe pas encore : rien ne
    *  doit alors être restauré à sa place. */
   isCreatingConversation?: boolean
@@ -64,8 +65,16 @@ interface SidebarProps {
   workspaceView: WorkspaceView
   /** Liens ClickUp / MR par clé de ticket, pour les groupes contextuels. */
   ticketLinks?: Map<string, TicketLinks>
-  /** Permalinks Sentry par shortId d'issue, pour les groupes scout. */
-  sentryLinks?: Map<string, string>
+}
+
+function normalizeFilterText(text: string): string {
+  return text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+}
+
+export function matchesConversationFilter(item: Conversation, terms: string[]): boolean {
+  if (terms.length === 0) return true
+  const haystack = normalizeFilterText([item.title, item.summary, item.ticket_key, item.ticket_title, item.created_on_branch, ...(item.worktree_paths ?? [])].filter(Boolean).join(' '))
+  return terms.every((term) => haystack.includes(term))
 }
 
 function pinnedFirst<T extends { pinned: boolean }>(items: T[]): T[] {
@@ -76,18 +85,20 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Une erreur est survenue.'
 }
 
+type ConversationRelation = { kind: 'continues' | 'handed-off'; text: string }
+
 function conversationRelation(
   conversation: Conversation,
   conversations: Conversation[],
-): string | null {
+): ConversationRelation | null {
   if (conversation.continued_from) {
     const source = conversations.find((item) => item.id === conversation.continued_from)
-    return `↳ suite de ${source?.title ?? 'la conversation précédente'}`
+    return { kind: 'continues', text: `suite de ${source?.title ?? 'la conversation précédente'}` }
   }
   const continuation = conversations.find(
     (item) => item.continued_from === conversation.id,
   )
-  return continuation ? `→ passation vers ${continuation.title}` : null
+  return continuation ? { kind: 'handed-off', text: `passation vers ${continuation.title}` } : null
 }
 
 type ConversationScope = 'active' | 'archived' | 'trash'
@@ -97,6 +108,10 @@ const CONVERSATION_SCOPES: Array<[ConversationScope, string]> = [
   ['active', 'Actives'],
   ['archived', 'Archives'],
   ['trash', 'Corbeille'],
+]
+const CONVERSATION_SORT_MODES: Array<[ConversationSortMode, string]> = [
+  ['recent', 'Par jour'],
+  ['context', 'Par ticket'],
 ]
 
 const SCOPE_PLACEHOLDERS: Record<ConversationScope, string> = {
@@ -108,9 +123,11 @@ const conversationListCache = new Map<string, Conversation[]>()
 const LAST_CONVERSATION_KEY = 'pupitre:last-conversation:'
 const CONVERSATION_SORT_KEY = 'pupitre:conversation-sort'
 
-function readConversationSortMode(): ConversationSortMode {
+function readConversationSortMode(projectId: string | null): ConversationSortMode {
   try {
-    return localStorage.getItem(CONVERSATION_SORT_KEY) === 'recent' ? 'recent' : 'context'
+    const stored = (projectId === null ? null : localStorage.getItem(`${CONVERSATION_SORT_KEY}:${projectId}`))
+      ?? localStorage.getItem(CONVERSATION_SORT_KEY)
+    return stored === 'recent' ? 'recent' : 'context'
   } catch {
     return 'context'
   }
@@ -132,12 +149,6 @@ function conversationRowState(
 ): ConversationRowState {
   if (activeConversationIds.has(conversation.id)) return 'live'
   return (conversation.answered_turn ?? 0) > (conversation.last_read_turn ?? 0) ? 'unread' : 'read'
-}
-
-function elapsedConversationTime(startedAt: string | undefined, now: number): string {
-  if (!startedAt) return '0 min 00'
-  const elapsedSeconds = Math.max(0, Math.floor((now - Date.parse(startedAt)) / 1_000))
-  return `${Math.floor(elapsedSeconds / 60)} min ${String(elapsedSeconds % 60).padStart(2, '0')}`
 }
 
 /** « TECH-25064 » → « 25064 » : à côté du titre du ticket, le préfixe du projet n'apprend rien. */
@@ -170,7 +181,7 @@ function shortConversationTime(value: string): string {
   return DAY_MONTH_FORMAT.format(new Date(value))
 }
 
-type ConversationGroupKind = 'waiting' | 'live' | 'pinned' | 'context' | 'plain'
+type ConversationGroupKind = 'live' | 'asking' | 'unread' | 'pinned' | 'context' | 'plain' | 'day'
 
 type ConversationGroup = {
   kind?: ConversationGroupKind
@@ -180,75 +191,31 @@ type ConversationGroup = {
   latestUpdatedAt?: number
   /** Clé du ticket pour les groupes contextuels : porte les liens externes. */
   ticketKey?: string | null
-  /** ShortId de l'issue pour les groupes Sentry : porte le permalink. */
-  sentryKey?: string | null
-}
-
-/** Regroupe les conversations par récence (épinglées d'abord), comme la
- *  maquette : Épinglées / Aujourd'hui / Cette semaine / Plus ancien. */
-function groupConversationsByRecency(items: Conversation[]): ConversationGroup[] {
-  const startOfToday = new Date()
-  startOfToday.setHours(0, 0, 0, 0)
-  const todayMs = startOfToday.getTime()
-  const weekMs = 7 * 86_400_000
-  const groups: ConversationGroup[] = [
-    { key: 'pinned', label: 'Épinglées', items: [] },
-    { key: 'today', label: "Aujourd'hui", items: [] },
-    { key: 'week', label: 'Cette semaine', items: [] },
-    { key: 'older', label: 'Plus ancien', items: [] },
-  ]
-  for (const conversation of items) {
-    if (conversation.pinned) {
-      groups[0]!.items.push(conversation)
-      continue
-    }
-    const updated = Date.parse(conversation.updated_at)
-    if (updated >= todayMs) groups[1]!.items.push(conversation)
-    else if (Date.now() - updated < weekMs) groups[2]!.items.push(conversation)
-    else groups[3]!.items.push(conversation)
-  }
-  return groups.filter((group) => group.items.length > 0)
 }
 
 function groupConversations(items: Conversation[]): ConversationGroup[] {
   const conversationsByTicket = new Map<string, Conversation[]>()
-  const conversationsBySentryIssue = new Map<string, Conversation[]>()
-  const withoutTicket: Conversation[] = []
   for (const conversation of items) {
-    if (conversation.origin_type === 'sentry' && conversation.origin_key) {
-      const grouped = conversationsBySentryIssue.get(conversation.origin_key) ?? []
-      grouped.push(conversation)
-      conversationsBySentryIssue.set(conversation.origin_key, grouped)
-      continue
-    }
     if (conversation.ticket_key) {
       const grouped = conversationsByTicket.get(conversation.ticket_key) ?? []
       grouped.push(conversation)
       conversationsByTicket.set(conversation.ticket_key, grouped)
-      continue
     }
-    withoutTicket.push(conversation)
   }
-  const contextualGroups = [
-    ...[...conversationsByTicket.entries()].map(([key, grouped]) => ({ type: 'ticket', key, grouped })),
-    ...[...conversationsBySentryIssue.entries()].map(([key, grouped]) => ({ type: 'sentry', key, grouped })),
-  ]
-    .map((context) => ({
-      key: `${context.type}-${context.key}`,
-      label: context.type === 'sentry' ? `Sentry · ${context.key}` : context.key,
-      ticketKey: context.type === 'ticket' ? context.key : null,
-      sentryKey: context.type === 'sentry' ? context.key : null,
-      items: context.grouped,
-      latestUpdatedAt: Math.max(...context.grouped.map((conversation) => Date.parse(conversation.updated_at))),
+  return [...conversationsByTicket.entries()]
+    .map(([key, grouped]) => ({
+      key: `ticket-${key}`,
+      label: key,
+      ticketKey: key,
+      items: grouped,
+      latestUpdatedAt: Math.max(...grouped.map((conversation) => Date.parse(conversation.updated_at))),
     }))
-  const recencyGroups = groupConversationsByRecency(withoutTicket).map((group) => ({
-    ...group,
-    latestUpdatedAt: Math.max(...group.items.map((conversation) => Date.parse(conversation.updated_at))),
-  }))
-  return [...contextualGroups, ...recencyGroups]
-    .sort((left, right) => left.key === 'pinned' ? -1 : right.key === 'pinned' ? 1 : (right.latestUpdatedAt ?? 0) - (left.latestUpdatedAt ?? 0))
+    .sort((left, right) => right.latestUpdatedAt - left.latestUpdatedAt)
 }
 
+function hasContextGroup(conversation: Conversation): boolean {
+  return Boolean(conversation.ticket_key)
+}
 
 const TRUNK_BRANCHES = ['main', 'master', 'develop', 'dev', 'staging', 'preprod', 'production']
 
@@ -287,6 +254,19 @@ export function compactGroupItems(items: Conversation[], alwaysVisible: Set<stri
   return items.filter((conversation) => visible.has(conversation.id) || alwaysVisible.has(conversation.id))
 }
 
+export const GROUP_REVEAL_STEP = 4
+
+export function revealedGroupItems(items: Conversation[], compact: Conversation[], revealed: number): Conversation[] {
+  const compactIds = new Set(compact.map((conversation) => conversation.id))
+  let remaining = revealed
+  return items.filter((conversation) => {
+    if (compactIds.has(conversation.id)) return true
+    if (remaining <= 0) return false
+    remaining -= 1
+    return true
+  })
+}
+
 const WAITING_UNREAD_LIMIT = 5
 
 export function compactWaitingItems(items: Conversation[], asking: ReadonlySet<string>, selectedId: string | null): Conversation[] {
@@ -298,47 +278,95 @@ export function compactWaitingItems(items: Conversation[], asking: ReadonlySet<s
   return items.filter((conversation) => asking.has(conversation.id) || recentUnread.has(conversation.id) || conversation.id === selectedId)
 }
 
-const PLAIN_GROUP_LIMIT = 8
-const PLAIN_GROUP_WINDOW_MS = 7 * 86_400_000
-export const TIDY_AFTER_MS = 7 * 86_400_000
+const PLAIN_COMPACT_WINDOW_MS = 3 * 86_400_000
 
-/** « Sans ticket » montre la semaine en cours, huit au plus, plus les lignes à ne jamais masquer. */
 export function compactPlainItems(items: Conversation[], alwaysVisible: Set<string>, now = Date.now()): Conversation[] {
-  const recent = new Set(items
-    .filter((conversation) => now - Date.parse(conversation.updated_at) < PLAIN_GROUP_WINDOW_MS)
-    .slice(0, PLAIN_GROUP_LIMIT)
-    .map((conversation) => conversation.id))
-  if (recent.size === 0 && items[0]) recent.add(items[0].id)
-  return items.filter((conversation) => recent.has(conversation.id) || alwaysVisible.has(conversation.id))
+  return items.filter((conversation, index) => index === 0
+    || alwaysVisible.has(conversation.id)
+    || now - Date.parse(conversation.updated_at) < PLAIN_COMPACT_WINDOW_MS)
 }
 
-/** Statut d'abord : ce qui attend l'utilisateur, ce qui tourne, puis le reste par ticket.
- *  Les deux tables donnent le début de l'attente ou du tour, en millisecondes. */
+/** Les deux tables donnent le début de l'attente ou du tour, en millisecondes. */
 export function groupConversationsByStatus(
   items: Conversation[],
   waitingSince: Map<string, number>,
   liveSince: Map<string, number>,
   asking: ReadonlySet<string> = new Set(),
 ): ConversationGroup[] {
-  const waiting = items.filter((conversation) => !liveSince.has(conversation.id) && waitingSince.has(conversation.id))
-    .sort((left, right) => Number(asking.has(right.id)) - Number(asking.has(left.id))
-      || waitingSince.get(left.id)! - waitingSince.get(right.id)!)
   const live = items.filter((conversation) => liveSince.has(conversation.id))
     .sort((left, right) => liveSince.get(left.id)! - liveSince.get(right.id)!)
+  const waiting = items.filter((conversation) => !liveSince.has(conversation.id) && waitingSince.has(conversation.id))
+    .sort((left, right) => waitingSince.get(left.id)! - waitingSince.get(right.id)!)
   const rest = items.filter((conversation) => !liveSince.has(conversation.id) && !waitingSince.has(conversation.id))
   const groups: ConversationGroup[] = []
-  if (waiting.length > 0) groups.push({ kind: 'waiting', key: 'waiting', label: 'À toi', items: waiting })
   if (live.length > 0) groups.push({ kind: 'live', key: 'live', label: 'En cours', items: live })
+  const toAnswer = waiting.filter((conversation) => asking.has(conversation.id))
+  if (toAnswer.length > 0) groups.push({ kind: 'asking', key: 'asking', label: 'À toi', items: toAnswer })
+  const toRead = waiting.filter((conversation) => !asking.has(conversation.id))
+  if (toRead.length > 0) groups.push({ kind: 'unread', key: 'unread', label: 'À lire', items: toRead })
   const pinned = rest.filter((conversation) => conversation.pinned)
   if (pinned.length > 0) groups.push({ kind: 'pinned', key: 'pinned', label: 'Épinglées', items: pinned })
   const others = rest.filter((conversation) => !conversation.pinned)
-  const contextual = groupConversations(others).filter((group) => group.ticketKey || group.sentryKey)
+  const contextual = groupConversations(others)
   const plain = others
-    .filter((conversation) => !contextual.some((group) => group.items.includes(conversation)))
+    .filter((conversation) => !hasContextGroup(conversation))
     .sort((left, right) => Date.parse(right.updated_at) - Date.parse(left.updated_at))
-  groups.push(...contextual.map((group) => ({ ...group, kind: 'context' as const })))
   if (plain.length > 0) groups.push({ kind: 'plain', key: 'plain', label: 'Sans ticket', items: plain })
+  groups.push(...contextual.map((group) => ({ ...group, kind: 'context' as const })))
   return groups
+}
+
+const DAY_NAME_FORMAT = new Intl.DateTimeFormat('fr-FR', { weekday: 'long' })
+const DAY_DATE_FORMAT = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' })
+const MONTH_FORMAT = new Intl.DateTimeFormat('fr-FR', { month: 'long' })
+const MONTH_YEAR_FORMAT = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric' })
+
+function capitalized(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+export function groupConversationsByDay(items: Conversation[], now = Date.now()): ConversationGroup[] {
+  const startOfToday = new Date(now)
+  startOfToday.setHours(0, 0, 0, 0)
+  const groups = new Map<string, ConversationGroup>()
+  const sorted = [...items].sort((left, right) => Date.parse(right.updated_at) - Date.parse(left.updated_at))
+  for (const conversation of sorted) {
+    const updated = new Date(conversation.updated_at)
+    const day = new Date(updated)
+    day.setHours(0, 0, 0, 0)
+    const daysAgo = Math.round((startOfToday.getTime() - day.getTime()) / 86_400_000)
+    const [key, label] = daysAgo <= 0 ? ['day:today', 'Aujourd’hui']
+      : daysAgo === 1 ? ['day:yesterday', 'Hier']
+      : daysAgo < 7 ? [`day:${daysAgo}`, capitalized(DAY_NAME_FORMAT.format(updated))]
+      : [`month:${updated.getFullYear()}-${updated.getMonth()}`, capitalized(
+        (updated.getFullYear() === startOfToday.getFullYear() ? MONTH_FORMAT : MONTH_YEAR_FORMAT).format(updated),
+      )]
+    const group = groups.get(key) ?? { kind: 'day' as const, key, label, items: [] }
+    group.items.push(conversation)
+    groups.set(key, group)
+  }
+  return [...groups.values()]
+}
+
+export function dayCardDate(group: ConversationGroup): string | null {
+  const first = group.items[0]
+  if (!group.key.startsWith('day:') || !first) return null
+  return DAY_DATE_FORMAT.format(new Date(first.updated_at))
+}
+
+export function conversationSections(
+  items: Conversation[],
+  waitingSince: Map<string, number>,
+  liveSince: Map<string, number>,
+  asking: ReadonlySet<string>,
+  layout: 'tickets' | 'days',
+  now = Date.now(),
+): ConversationGroup[] {
+  const groups = groupConversationsByStatus(items, waitingSince, liveSince, asking)
+  if (layout === 'tickets') return groups
+  const statusGroups = groups.filter((group) => group.kind !== 'plain' && group.kind !== 'context')
+  const rest = groups.filter((group) => group.kind === 'plain' || group.kind === 'context').flatMap((group) => group.items)
+  return [...statusGroups, ...groupConversationsByDay(rest, now)]
 }
 
 function activityLabel(item: FleetItem | undefined): string {
@@ -347,61 +375,315 @@ function activityLabel(item: FleetItem | undefined): string {
   return tool.detail ? `${tool.label} · ${tool.detail}` : tool.label
 }
 
-function groupConversationsByLatest(items: Conversation[]): ConversationGroup[] {
-  if (items.length === 0) return []
-  return [{
-    key: 'recent',
-    label: 'Récentes',
-    items: [...items].sort((left, right) => Date.parse(right.updated_at) - Date.parse(left.updated_at)),
-  }]
+function providerBadge(conversation: Conversation): ReactNode {
+  if (conversation.provider === 'claude') return null
+  return (
+    <span className={`conv-row-provider is-${conversation.provider}`} title={PROVIDER_LABELS[conversation.provider]}>
+      {PROVIDER_LABELS[conversation.provider].replace(/ \(.*\)$/, '')}
+    </span>
+  )
 }
+
+function ticketStateBadge(links: TicketLinks | undefined): ReactNode {
+  if (links?.status === 'code review') {
+    return (
+      <span className="conv-ticket-state is-review" title="Revue demandée">
+        {links.mergeRequestOpen ? 'MR en revue' : 'En revue'}
+      </span>
+    )
+  }
+  if (links?.mergeRequestOpen) return <span className="conv-ticket-state is-open" title="MR ouverte" />
+  return null
+}
+
+const PROJECT_ENTER_MS = 700
+const FIRST_PAINT_ROW_LIMIT = 30
+const ENTER_STAGGER_LIMIT = 12
+
+interface RowActions {
+  select: (conversation: Conversation) => void
+  pin: (conversation: Conversation) => void
+  archive: (conversation: Conversation, from: 'row' | 'menu') => void
+  toggleMenu: (conversationId: string) => void
+  openMenu: (conversationId: string) => void
+  startRename: (conversation: Conversation) => void
+  yolo: (conversation: Conversation) => void
+  trash: (conversation: Conversation) => void
+  submitRename: (conversation: Conversation) => void
+  setRenameDraft: (value: string) => void
+  closeMenu: () => void
+}
+
+function forwardRowActions(latest: MutableRefObject<RowActions | null>): RowActions {
+  return {
+    select: (conversation) => latest.current?.select(conversation),
+    pin: (conversation) => latest.current?.pin(conversation),
+    archive: (conversation, from) => latest.current?.archive(conversation, from),
+    toggleMenu: (conversationId) => latest.current?.toggleMenu(conversationId),
+    openMenu: (conversationId) => latest.current?.openMenu(conversationId),
+    startRename: (conversation) => latest.current?.startRename(conversation),
+    yolo: (conversation) => latest.current?.yolo(conversation),
+    trash: (conversation) => latest.current?.trash(conversation),
+    submitRename: (conversation) => latest.current?.submitRename(conversation),
+    setRenameDraft: (value) => latest.current?.setRenameDraft(value),
+    closeMenu: () => latest.current?.closeMenu(),
+  }
+}
+
+interface ConversationRowProps {
+  conversation: Conversation
+  kind: 'flat' | 'ticket' | 'live' | 'asking'
+  isSelected: boolean
+  state: ConversationRowState
+  isLanded: boolean
+  time: string
+  activity: string
+  nudge: { title: string; body: string } | null
+  relation: ConversationRelation | null
+  branch: { label: string; title: string } | null
+  ports: RunningApplication[]
+  projectName: string
+  menuOpen: boolean
+  /** Texte en cours de saisie quand cette ligne est renommée, null sinon. */
+  renameDraft: string | null
+  inTrash: boolean
+  enterRank: number | null
+  actions: RowActions
+}
+
+const STRUCTURAL_ROW_PROPS = new Set<keyof ConversationRowProps>(['nudge', 'relation', 'branch', 'ports'])
+
+function sameRowProps(previous: ConversationRowProps, next: ConversationRowProps): boolean {
+  for (const key of Object.keys(next) as Array<keyof ConversationRowProps>) {
+    if (STRUCTURAL_ROW_PROPS.has(key)) {
+      if (previous[key] !== next[key] && JSON.stringify(previous[key]) !== JSON.stringify(next[key])) return false
+    } else if (!Object.is(previous[key], next[key])) {
+      return false
+    }
+  }
+  return true
+}
+
+const ConversationRow = memo(function ConversationRow({
+  conversation, kind, isSelected, state, isLanded, time, activity, nudge, relation, branch, ports,
+  projectName, menuOpen, renameDraft, inTrash, enterRank, actions,
+}: ConversationRowProps) {
+  const portChips = ports.map((application) => (
+    <PortChip key={application.port} application={application} projectName={projectName} inert />
+  ))
+  const relationTitle = relation === null ? undefined : capitalized(relation.text)
+  let className: string
+  let body: ReactNode
+  if (kind === 'live') {
+    className = `conv-card-row conv-row-state-live${isSelected ? ' is-selected' : ''}`
+    body = (
+      <div className="comet no-glow conv-live-comet">
+        <button
+          type="button"
+          className="navigation-main conv-card"
+          aria-current={isSelected || undefined}
+          onClick={() => actions.select(conversation)}
+        >
+          <span className="conv-row-line1">
+            <span className="conv-row-title">{conversation.title}</span>
+            {providerBadge(conversation)}
+            <span className="conv-row-time">{time}</span>
+          </span>
+          <span className="conv-card-step">
+            <span className="shimmer-text is-soft conv-row-activity-label">{activity}</span>
+          </span>
+          {portChips.length > 0 ? <span className="conv-row-line2">{portChips}</span> : null}
+        </button>
+      </div>
+    )
+  } else if (kind === 'asking') {
+    className = `conv-card-row is-waiting conv-row-state-${state}${isSelected ? ' is-selected' : ''}`
+    body = (
+      <button
+        type="button"
+        className="navigation-main conv-card"
+        aria-current={isSelected || undefined}
+        onClick={() => actions.select(conversation)}
+      >
+        <span className="conv-row-line1">
+          <span className="conv-row-title">{conversation.title}</span>
+          {providerBadge(conversation)}
+          <span className="conv-row-time">{time}</span>
+        </span>
+        {nudge ? (
+          <span className="conv-card-todo" title={nudge.body || nudge.title}>
+            <span className="conv-card-box" aria-hidden="true" />
+            <span className="conv-card-todo-text">{nudge.title}</span>
+          </span>
+        ) : null}
+      </button>
+    )
+  } else {
+    const shownTicketKey = kind === 'flat' ? conversation.ticket_key ?? null : null
+    className = `conv-row is-${kind} conv-row-state-${state}${isLanded ? ' is-landed' : ''}${isSelected ? ' is-selected' : ''}`
+    body = (
+      <>
+        {isSelected && kind === 'flat' ? <span className="conv-row-selbg" aria-hidden="true" /> : null}
+        <button
+          type="button"
+          className="navigation-main"
+          aria-current={isSelected || undefined}
+          title={relation?.kind === 'handed-off' ? relationTitle : undefined}
+          onClick={() => actions.select(conversation)}
+        >
+          <span className="conv-row-line1">
+            {conversation.pinned ? <span className="conv-row-pin" title="Épinglée"><Icon name="pin" size={12} /></span> : null}
+            <span className="conv-row-title">{conversation.title}</span>
+            {providerBadge(conversation)}
+            {kind === 'flat' && relation?.kind === 'continues' ? (
+              <span className="conv-row-relation" title={relationTitle}><Icon name="corner-down-right" size={13} /></span>
+            ) : null}
+            {state === 'unread' ? <span className="conv-row-dot" title="Réponse à lire" /> : null}
+            <span className="conv-row-time">{time}</span>
+          </span>
+          {shownTicketKey || branch || portChips.length > 0 ? (
+            <span className="conv-row-line2">
+              {shownTicketKey ? (
+                <span className="conv-row-ticket" title={`${shownTicketKey} · ${conversation.ticket_title ?? ''}`}>{shownTicketKey}</span>
+              ) : null}
+              {branch ? (
+                <span className="conv-row-branch" title={branch.title}>
+                  <Icon name="branch" size={12} /><span>{branch.label}</span>
+                </span>
+              ) : null}
+              {portChips}
+            </span>
+          ) : null}
+          {kind === 'ticket' && relation?.kind === 'continues' ? (
+            <span className="conversation-link"><Icon name="corner-down-right" size={12} /><span>{relation.text}</span></span>
+          ) : null}
+        </button>
+      </>
+    )
+  }
+  return (
+    <div
+      className={`navigation-row ${className}${conversation.pinned ? ' is-pinned' : ''}`}
+      data-conversation-id={conversation.id}
+      style={enterRank === null ? undefined : { '--enter-rank': enterRank } as CSSProperties}
+      onContextMenu={(event) => {
+        // Les actions de la ligne n'apparaissent qu'au survol : au
+        // tactile, l'appui long ouvre leur menu.
+        if (!window.matchMedia?.('(hover: none)').matches) return
+        event.preventDefault()
+        actions.openMenu(conversation.id)
+      }}
+    >
+      {body}
+      <div className="conversation-row-actions">
+        <button
+          type="button"
+          className={`pin-button ${conversation.pinned ? 'is-pinned' : ''}`}
+          onClick={() => actions.pin(conversation)}
+          aria-label={conversation.pinned ? `Désépingler ${conversation.title}` : `Épingler ${conversation.title}`}
+          aria-pressed={conversation.pinned}
+          title={conversation.pinned ? 'Désépingler' : 'Épingler'}
+        >
+          <Icon name="pin" size={14} />
+        </button>
+        {inTrash ? null : (
+          <button
+            type="button"
+            className="pin-button row-archive-button"
+            onClick={() => actions.archive(conversation, 'row')}
+            aria-label={conversation.archived ? `Désarchiver ${conversation.title}` : `Archiver ${conversation.title}`}
+            title={conversation.archived ? 'Désarchiver' : 'Archiver'}
+          >
+            <Icon name={conversation.archived ? 'unarchive' : 'archive'} size={14} />
+          </button>
+        )}
+        <button
+          type="button"
+          className="conversation-more-button"
+          aria-label={`Actions pour ${conversation.title}`}
+          aria-expanded={menuOpen}
+          onClick={() => actions.toggleMenu(conversation.id)}
+        >
+          <Icon name="more" size={15} />
+        </button>
+        {menuOpen ? (
+          <div className="conversation-actions-menu" role="menu">
+            <button type="button" role="menuitem" onClick={() => actions.startRename(conversation)}>Renommer</button>
+            <button type="button" role="menuitem" onClick={() => actions.yolo(conversation)}>
+              {conversation.permission_mode === 'bypassPermissions'
+                ? 'Désactiver YOLO'
+                : 'Activer YOLO'}
+            </button>
+            <button type="button" role="menuitem" onClick={() => actions.archive(conversation, 'menu')}>
+              {conversation.archived ? 'Désarchiver' : 'Archiver'}
+            </button>
+            {inTrash ? (
+              <button type="button" role="menuitem" onClick={() => actions.trash(conversation)}>Restaurer</button>
+            ) : (
+              <button type="button" role="menuitem" className="is-danger" onClick={() => actions.trash(conversation)}>Mettre à la corbeille</button>
+            )}
+          </div>
+        ) : null}
+      </div>
+      {renameDraft === null ? null : (
+        <form className="conversation-rename-form" onSubmit={(event) => { event.preventDefault(); actions.submitRename(conversation) }}>
+          <input
+            value={renameDraft}
+            onChange={(event) => actions.setRenameDraft(event.target.value)}
+            aria-label={`Nouveau titre pour ${conversation.title}`}
+            autoFocus
+            onKeyDown={(event) => { if (event.key === 'Escape') actions.closeMenu() }}
+          />
+          <button type="submit">OK</button>
+        </form>
+      )}
+    </div>
+  )
+}, sameRowProps)
 
 export const Sidebar = memo(function Sidebar({
   selectedProject,
-  quotas,
-  quotaProviders,
   nudges = [],
   activeSection = null,
   onSectionSelect,
-  todoCount = 0,
   selectedConversation,
   onProjectSelect,
   onConversationSelect,
   onConversationCreate,
   onConversationCreateFromContext,
+  onAskJarvis,
   onConversationClosed,
   isCreatingConversation = false,
-  onConversationRead,
   conversationListVersion,
   runningSubtasks,
   activeFleet = [],
   workspaceView,
   ticketLinks,
-  sentryLinks,
 }: SidebarProps) {
   const [conversations, setConversations] = useState<Conversation[]>([])
+  const conversationsRef = useRef(conversations)
+  conversationsRef.current = conversations
   const [error, setError] = useState<string | null>(null)
   const [conversationScope, setConversationScope] = useState<ConversationScope>('active')
-  const [conversationSortMode, setConversationSortMode] = useState<ConversationSortMode>(readConversationSortMode)
+  const projectId = selectedProject?.id ?? null
+  const [sortModeVersion, setSortModeVersion] = useState(0)
+  const conversationSortMode = useMemo(() => readConversationSortMode(projectId), [projectId, sortModeVersion])
   const [scopeMenuOpen, setScopeMenuOpen] = useState(false)
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
-  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
+  const [revealedByGroup, setRevealedByGroup] = useState<Map<string, number>>(new Map())
   const [filterText, setFilterText] = useState('')
-  const [aiMode, setAiMode] = useState(false)
-  const [aiSearch, setAiSearch] = useState<AiSearchState>({ status: 'idle' })
-  const aiSearchControllerRef = useRef<AbortController | null>(null)
+  const [filterOpen, setFilterOpen] = useState(false)
+  const filterInputRef = useRef<HTMLInputElement>(null)
   const [openConversationMenu, setOpenConversationMenu] = useState<string | null>(null)
   const [renameConversationId, setRenameConversationId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
   const [projectSettingsProject, setProjectSettingsProject] = useState<Project | null>(null)
-  const [tidying, setTidying] = useState(false)
+  const [localListVersion, setLocalListVersion] = useState(0)
   const applications = useRunningApplications(15_000).items
   const selectedConversationRef = useRef(selectedConversation)
   selectedConversationRef.current = selectedConversation
   const workspaceViewRef = useRef(workspaceView)
   workspaceViewRef.current = workspaceView
-  const onConversationReadRef = useRef(onConversationRead)
-  onConversationReadRef.current = onConversationRead
   const isCreatingConversationRef = useRef(isCreatingConversation)
   isCreatingConversationRef.current = isCreatingConversation
   /** Armé au changement de projet, consommé au premier chargement de liste
@@ -410,6 +692,23 @@ export const Sidebar = memo(function Sidebar({
   // La seconde n'alimente que le chrono des conversations live ; au repos, ce
   // tick re-rendait toute la sidebar (groupes, tris, previews) chaque seconde.
   const now = useNow(activeFleet.length > 0 || runningSubtasks > 0 ? 1_000 : 30_000)
+  const navigationListRef = useRef<HTMLDivElement>(null)
+  useRowFlip(navigationListRef)
+  const [answeredSnapshot, setAnsweredSnapshot] = useState(conversations)
+  const [landedAt, setLandedAt] = useState<ReadonlyMap<string, number>>(() => new Map())
+  if (answeredSnapshot !== conversations) {
+    const previous = new Map(answeredSnapshot.map((conversation) => [conversation.id, conversation.answered_turn ?? 0]))
+    const landed = answeredSnapshot.length === 0 ? [] : conversations.filter((conversation) => {
+      const before = previous.get(conversation.id)
+      return before !== undefined && (conversation.answered_turn ?? 0) > before
+        && (conversation.answered_turn ?? 0) > (conversation.last_read_turn ?? 0)
+    })
+    setAnsweredSnapshot(conversations)
+    if (landed.length > 0) {
+      const at = Date.now()
+      setLandedAt((current) => new Map([...current, ...landed.map((conversation) => [conversation.id, at] as const)]))
+    }
+  }
   const activeByConversation = useMemo(() => {
     const byConversation = new Map<string, FleetItem>()
     for (const item of activeFleet) {
@@ -463,6 +762,13 @@ export const Sidebar = memo(function Sidebar({
     }
     return since
   }, [displayedActiveConversationIds, activeByConversation])
+  useEffect(() => subscribeConversationUpdates((update) => {
+    for (const [key, list] of conversationListCache) {
+      const next = applyConversationUpdate(list, update)
+      if (next !== list) conversationListCache.set(key, next)
+    }
+    setConversations((current) => applyConversationUpdate(current, update))
+  }), [])
   useEffect(() => {
     let ignore = false
     if (selectedProject === null) return
@@ -485,14 +791,15 @@ export const Sidebar = memo(function Sidebar({
               ? { ...item, last_read_turn: selectedLoadedConversation.answered_turn ?? 0 }
               : item)
             : scopedItems
-          const ordered = pinnedFirst(nextItems)
+          const ordered = reuseUnchanged(conversationsRef.current, pinnedFirst(nextItems))
           conversationListCache.set(listKey, ordered)
           setConversations(ordered)
+          setListPending(false)
           if (shouldMarkSelectedRead) {
             void markConversationRead(
               selectedLoadedConversation.id,
               selectedLoadedConversation.answered_turn ?? 0,
-            ).then(() => onConversationReadRef.current?.()).catch(() => {})
+            ).catch(() => {})
           }
           if (
             restoreProjectIdRef.current === selectedProject.id
@@ -510,7 +817,9 @@ export const Sidebar = memo(function Sidebar({
         }
       })
       .catch((loadError: unknown) => {
-        if (!ignore) setError(errorMessage(loadError))
+        if (ignore) return
+        setError(errorMessage(loadError))
+        setListPending(false)
       })
     void load()
     const timer = setInterval(() => { void load() }, 60_000)
@@ -518,11 +827,12 @@ export const Sidebar = memo(function Sidebar({
       ignore = true
       clearInterval(timer)
     }
-  }, [selectedProject, conversationListVersion, conversationScope, fleetMembership])
+  }, [selectedProject, conversationListVersion, localListVersion, conversationScope, fleetMembership])
 
   useEffect(() => {
     restoreProjectIdRef.current = selectedProject?.id ?? null
     setFilterText('')
+    setFilterOpen(false)
     setScopeMenuOpen(false)
     try {
       const stored = localStorage.getItem(`pupitre:sidebar-collapsed:${selectedProject?.id ?? ''}`)
@@ -555,11 +865,14 @@ export const Sidebar = memo(function Sidebar({
     }
   }, [selectedProject?.id, selectedConversation?.id])
 
-  function toggleGroupExpanded(groupKey: string) {
-    setExpandedGroups((current) => {
-      const next = new Set(current)
-      if (next.has(groupKey)) next.delete(groupKey)
-      else next.add(groupKey)
+  function revealGroupItems(groupKey: string, count: number) {
+    setRevealedByGroup((current) => new Map(current).set(groupKey, (current.get(groupKey) ?? 0) + count))
+  }
+
+  function resetGroupItems(groupKey: string) {
+    setRevealedByGroup((current) => {
+      const next = new Map(current)
+      next.delete(groupKey)
       return next
     })
   }
@@ -592,9 +905,7 @@ export const Sidebar = memo(function Sidebar({
     const updated = { ...conversation, last_read_turn: lastReadTurn }
     setConversations((current) => current.map((item) => item.id === conversation.id ? updated : item))
     onConversationSelect(updated)
-    void markConversationRead(conversation.id, lastReadTurn)
-      .then(() => onConversationRead?.())
-      .catch(() => {})
+    void markConversationRead(conversation.id, lastReadTurn).catch(() => {})
   }
 
   async function handleConversationPin(conversation: Conversation) {
@@ -660,8 +971,8 @@ export const Sidebar = memo(function Sidebar({
     }
   }
 
-  async function handleArchiveToggle(conversation: Conversation) {
-    track('conversation.archive', { archived: !conversation.archived }, conversation.project_id)
+  async function handleArchiveToggle(conversation: Conversation, from: 'row' | 'menu') {
+    track('conversation.archive', { archived: !conversation.archived, from }, conversation.project_id)
     setError(null)
     try {
       const updated = await setConversationArchived(conversation.id, !conversation.archived)
@@ -670,10 +981,23 @@ export const Sidebar = memo(function Sidebar({
         : conversationScope === 'archived' && !updated.archived
           ? current.filter((item) => item.id !== updated.id)
           : current.map((item) => item.id === updated.id ? updated : item))
-      if (updated.archived && selectedConversation?.id === updated.id) onConversationClosed?.()
+      const wasOpen = selectedConversation?.id === updated.id
+      if (updated.archived && wasOpen) onConversationClosed?.()
       closeConversationMenu()
+      pushArchiveToast(updated, () => void undoArchiveToggle(updated, wasOpen))
     } catch (archiveError: unknown) {
       setError(errorMessage(archiveError))
+    }
+  }
+
+  async function undoArchiveToggle(conversation: Conversation, wasOpen: boolean) {
+    track('conversation.archive', { archived: !conversation.archived, from: 'undo' }, conversation.project_id)
+    try {
+      const restored = await setConversationArchived(conversation.id, !conversation.archived)
+      setLocalListVersion((version) => version + 1)
+      if (wasOpen && !restored.archived) onConversationSelect(restored)
+    } catch (undoError: unknown) {
+      setError(errorMessage(undoError))
     }
   }
 
@@ -708,95 +1032,101 @@ export const Sidebar = memo(function Sidebar({
     }
   }
 
-  function leaveAiMode() {
-    aiSearchControllerRef.current?.abort()
-    setAiMode(false)
-    setAiSearch({ status: 'idle' })
+  const filterExpanded = filterOpen || filterText.trim() !== '' || conversationScope !== 'active' || scopeMenuOpen
+
+  function closeFilter() {
     setFilterText('')
+    setFilterOpen(false)
+    filterInputRef.current?.blur()
   }
 
-  function runAiSearch() {
-    const query = filterText.trim()
-    if (selectedProject === null || query === '') return
-    aiSearchControllerRef.current?.abort()
-    const controller = new AbortController()
-    aiSearchControllerRef.current = controller
-    track('list.ai-search', {}, selectedProject.id)
-    setAiSearch({ status: 'loading', query })
-    searchConversationsWithAi(selectedProject.id, query, controller.signal)
-      .then((response) => {
-        if (!controller.signal.aborted) setAiSearch({ status: 'done', query, response })
-      })
-      .catch((searchError: unknown) => {
-        if (!controller.signal.aborted) setAiSearch({ status: 'error', query, message: errorMessage(searchError) })
-      })
+  function collapseFilterOnLeave(event: FocusEvent<HTMLDivElement>) {
+    if (event.currentTarget.contains(event.relatedTarget as Node | null) || filterText.trim() !== '') return
+    setFilterText('')
+    setFilterOpen(false)
   }
 
-  useEffect(() => () => aiSearchControllerRef.current?.abort(), [])
-  useEffect(() => {
-    aiSearchControllerRef.current?.abort()
-    setAiSearch({ status: 'idle' })
-  }, [selectedProject?.id])
+  function handleFilterKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'Enter' && filterText.trim() !== '' && onAskJarvis) {
+      event.preventDefault()
+      track('list.ask-jarvis', {}, selectedProject?.id ?? null)
+      onAskJarvis(filterText.trim())
+      closeFilter()
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      closeFilter()
+    }
+  }
 
+  function filterFromList(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.ctrlKey || event.metaKey || event.altKey || !/^[\p{L}\p{N}]$/u.test(event.key)) return
+    if ((event.target as HTMLElement).closest('input, textarea, [contenteditable="true"]')) return
+    setFilterOpen(true)
+    filterInputRef.current?.focus()
+  }
+
+  const filterTerms = useMemo(
+    () => normalizeFilterText(filterText).trim().split(/\s+/).filter(Boolean),
+    [filterText],
+  )
+  const projectHasContexts = useMemo(() => conversations.some(hasContextGroup), [conversations])
+  const listLayout: 'tickets' | 'days' = projectHasContexts && conversationSortMode === 'context' ? 'tickets' : 'days'
   const conversationGroups = useMemo(() => {
-    const normalize = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-    const terms = aiMode ? [] : normalize(filterText).trim().split(/\s+/).filter(Boolean)
-    const filtered = conversations.filter((item) => (
-      terms.every((term) => normalize([item.title, item.summary, item.ticket_key, item.ticket_title, item.created_on_branch, ...(item.worktree_paths ?? [])].filter(Boolean).join(' ')).includes(term))
-    ))
-    return conversationSortMode === 'recent'
-      ? groupConversationsByLatest(filtered)
-      : groupConversationsByStatus(filtered, waitingSince, liveSince, askingConversationIds)
-  }, [conversations, filterText, conversationSortMode, aiMode, waitingSince, liveSince, askingConversationIds])
+    const filtered = conversations.filter((item) => matchesConversationFilter(item, filterTerms))
+    return conversationSections(filtered, waitingSince, liveSince, askingConversationIds, listLayout)
+  }, [conversations, filterTerms, listLayout, waitingSince, liveSince, askingConversationIds])
 
-  const tidyCandidates = useMemo(() => {
-    if (conversationScope !== 'active' || filterText.trim() !== '' || aiMode) return []
-    const limit = Date.now() - TIDY_AFTER_MS
-    return conversations.filter((conversation) => !conversation.pinned
-      && !conversation.archived
-      && !liveSince.has(conversation.id)
-      && !waitingSince.has(conversation.id)
-      && conversation.id !== selectedConversation?.id
-      && Date.parse(conversation.updated_at) < limit)
-  }, [conversations, conversationScope, filterText, aiMode, liveSince, waitingSince, selectedConversation?.id])
-
-  async function handleTidy() {
-    if (tidying || tidyCandidates.length === 0) return
-    track('list.tidy', { count: tidyCandidates.length }, selectedProject?.id ?? null)
-    setTidying(true)
-    setError(null)
-    const ids = new Set<string>()
-    for (const conversation of tidyCandidates) {
-      try {
-        await setConversationArchived(conversation.id, true)
-        ids.add(conversation.id)
-      } catch (tidyError: unknown) {
-        setError(errorMessage(tidyError))
-        break
-      }
-    }
-    setConversations((current) => current.filter((item) => !ids.has(item.id)))
-    setTidying(false)
-    if (ids.size > 0) {
-      pushToast({
-        tone: 'ok',
-        title: `${ids.size} conversation${ids.size > 1 ? 's' : ''} rangée${ids.size > 1 ? 's' : ''}`,
-        detail: 'Elles restent cherchables dans le périmètre Archives.',
-      })
-    }
-  }
+  const archiveLookupKey = selectedProject !== null && conversationScope === 'active' && filterTerms.length > 0 && conversationGroups.length === 0
+    ? `${selectedProject.id}:${conversationListVersion}:${localListVersion}`
+    : null
+  const [archivedForFilter, setArchivedForFilter] = useState<{ key: string; items: Conversation[] } | null>(null)
+  useEffect(() => {
+    if (archiveLookupKey === null || projectId === null) return
+    let ignore = false
+    listProjectConversations(projectId, 'archived')
+      .then((items) => { if (!ignore) setArchivedForFilter({ key: archiveLookupKey, items }) })
+      .catch(() => { if (!ignore) setArchivedForFilter({ key: archiveLookupKey, items: [] }) })
+    return () => { ignore = true }
+  }, [archiveLookupKey, projectId])
+  const archivedMatches = useMemo(
+    () => archiveLookupKey !== null && archivedForFilter?.key === archiveLookupKey
+      ? archivedForFilter.items.filter((item) => matchesConversationFilter(item, filterTerms))
+      : null,
+    [archiveLookupKey, archivedForFilter, filterTerms],
+  )
 
   function selectConversationSortMode(mode: ConversationSortMode) {
-    setConversationSortMode(mode)
+    if (projectId === null) return
     try {
-      localStorage.setItem(CONVERSATION_SORT_KEY, mode)
+      localStorage.setItem(`${CONVERSATION_SORT_KEY}:${projectId}`, mode)
     } catch {}
+    setSortModeVersion((version) => version + 1)
   }
 
   // Ouvrir une conversation depuis ailleurs (rapport, motif, ticket) doit la
   // montrer dans la liste : on déplie son groupe puis on l'amène dans la vue,
   // une seule fois par sélection pour ne pas voler le défilement ensuite.
   const conversationListRef = useRef<HTMLElement>(null)
+  // Changement de projet : la liste arrive en cascade (lignes qui glissent en
+  // place l'une après l'autre), le temps que la nouvelle liste se charge.
+  const shownProjectId = selectedProject?.id ?? null
+  const [listProjectId, setListProjectId] = useState(shownProjectId)
+  const [enteringProjectId, setEnteringProjectId] = useState<string | null>(null)
+  const [rowLimit, setRowLimit] = useState<number | null>(null)
+  const [listPending, setListPending] = useState(true)
+  if (listProjectId !== shownProjectId) {
+    setListProjectId(shownProjectId)
+    setEnteringProjectId(shownProjectId)
+    setRowLimit(FIRST_PAINT_ROW_LIMIT)
+    const cachedList = shownProjectId === null ? undefined : conversationListCache.get(`${shownProjectId}:${conversationScope}`)
+    setConversations(cachedList ?? [])
+    setListPending(cachedList === undefined)
+  }
+  useEffect(() => {
+    if (enteringProjectId === null) return
+    const timer = window.setTimeout(() => setEnteringProjectId(null), PROJECT_ENTER_MS)
+    return () => window.clearTimeout(timer)
+  }, [enteringProjectId])
   const revealedConversationIdRef = useRef<string | null>(null)
   useEffect(() => {
     const id = selectedConversation?.id ?? null
@@ -812,21 +1142,263 @@ export const Sidebar = memo(function Sidebar({
     if (!row) return
     revealedConversationIdRef.current = id
     row.scrollIntoView?.({ block: 'nearest' })
-  }, [selectedConversation?.id, conversationGroups, collapsedGroups, workspaceView])
+  }, [selectedConversation?.id, conversationGroups, collapsedGroups, workspaceView, rowLimit])
+  // Un projet de cent conversations bloque l'affichage le temps de monter
+  // toutes ses lignes : la première image n'en porte que le haut de la liste,
+  // la suite arrive à l'image d'après.
+  useEffect(() => {
+    if (rowLimit === null) return
+    let timer: number | undefined
+    const frame = requestAnimationFrame(() => {
+      timer = window.setTimeout(() => setRowLimit(null), 0)
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
+  }, [rowLimit])
+
+  const isConversationOpen = workspaceView === 'conversations' || workspaceView === 'git'
+  const selectedId = isConversationOpen ? selectedConversation?.id ?? null : null
+
+  let enterCount = 0
+  let rowBudget = rowLimit ?? Infinity
+  function nextEnterRank(): number {
+    return Math.min(enterCount++, ENTER_STAGGER_LIMIT)
+  }
+  function enterStyle(): CSSProperties {
+    return { '--enter-rank': nextEnterRank() } as CSSProperties
+  }
+
+  const rowHandlers: RowActions = {
+    select: handleConversationSelect,
+    pin: (conversation) => void handleConversationPin(conversation),
+    archive: (conversation, from) => void handleArchiveToggle(conversation, from),
+    toggleMenu: (conversationId) => setOpenConversationMenu((current) => current === conversationId ? null : conversationId),
+    openMenu: setOpenConversationMenu,
+    startRename,
+    yolo: (conversation) => void handleConversationYolo(conversation),
+    trash: (conversation) => void handleTrashToggle(conversation),
+    submitRename: (conversation) => void handleRenameSubmit(conversation),
+    setRenameDraft,
+    closeMenu: closeConversationMenu,
+  }
+  const rowHandlersRef = useRef<RowActions | null>(null)
+  useLayoutEffect(() => {
+    rowHandlersRef.current = rowHandlers
+  })
+  const rowActions = useMemo(() => forwardRowActions(rowHandlersRef), [])
+
+  function rowElement(conversation: Conversation, kind: ConversationRowProps['kind'], enterRank: number | null) {
+    const state = kind === 'live' ? 'live' : conversationRowState(conversation, displayedActiveConversationIds)
+    const nudge = kind === 'asking' ? nudgeByConversation.get(conversation.id) : undefined
+    return (
+      <ConversationRow
+        key={conversation.id}
+        conversation={conversation}
+        kind={kind}
+        isSelected={selectedId === conversation.id}
+        state={state}
+        isLanded={kind !== 'live' && kind !== 'asking' && state === 'unread' && now - (landedAt.get(conversation.id) ?? -Infinity) < 3_000}
+        time={kind === 'live'
+          ? formatShortDuration(now - (liveSince.get(conversation.id) ?? now))
+          : shortConversationTime(conversation.updated_at)}
+        activity={kind === 'live' ? activityLabel(activeByConversation.get(conversation.id)) : ''}
+        nudge={nudge ? { title: nudge.title, body: nudge.body } : null}
+        relation={kind === 'flat' || kind === 'ticket' ? conversationRelation(conversation, conversations) : null}
+        branch={kind === 'flat' || kind === 'ticket'
+          ? workBranchLabel(conversation, branchOfWorktree(conversation.worktree_path), selectedProject?.detected_trunk)
+          : null}
+        ports={kind === 'asking' ? [] : applicationsForConversation(applications, conversation).slice(0, 2)}
+        projectName={selectedProject?.name ?? ''}
+        menuOpen={openConversationMenu === conversation.id}
+        renameDraft={renameConversationId === conversation.id ? renameDraft : null}
+        inTrash={conversationScope === 'trash'}
+        enterRank={enterRank}
+        actions={rowActions}
+      />
+    )
+  }
+
+  function renderMoreRow(group: ConversationGroup, hiddenCount: number, nextCount: number, isExpanded: boolean) {
+    if (hiddenCount === 0 && !isExpanded) return null
+    const plural = nextCount > 1 ? 's' : ''
+    const moreLabel = group.kind === 'unread' ? `${nextCount} autre${plural} non lue${plural}`
+      : hiddenCount > nextCount ? `${nextCount} autres sur ${hiddenCount}`
+      : `${nextCount} autre${plural}`
+    return (
+      <div className="conv-group-more-row" data-flip-key={`more:${group.key}`}>
+        {hiddenCount > 0 ? (
+          <button
+            type="button"
+            className="conv-group-more"
+            onClick={() => revealGroupItems(group.key, nextCount)}
+          >
+            + {moreLabel}
+          </button>
+        ) : null}
+        {isExpanded ? (
+          <button
+            type="button"
+            className="conv-group-more"
+            aria-expanded
+            onClick={() => resetGroupItems(group.key)}
+          >
+            Réduire
+          </button>
+        ) : null}
+      </div>
+    )
+  }
+
+  function renderSection(group: ConversationGroup) {
+    const isCollapsed = group.kind !== 'day' && collapsedGroups.has(group.key)
+    const isFiltering = filterText.trim() !== ''
+    const revealed = revealedByGroup.get(group.key) ?? 0
+    const isExpanded = revealed > 0
+    const compactItems = !isFiltering && group.kind === 'unread'
+      ? compactWaitingItems(group.items, askingConversationIds, selectedConversation?.id ?? null)
+      : group.items
+    const shownItems = isExpanded ? group.items : compactItems
+    const hiddenCount = group.items.length - shownItems.length
+    rowBudget -= isCollapsed ? 1 : shownItems.length
+    const counted = group.kind === 'asking' || group.kind === 'unread'
+    const isDay = group.kind === 'day'
+    const dayDate = isDay ? dayCardDate(group) : null
+    return (
+      <div
+        className={`conv-section is-${group.kind}${isDay ? ' conv-day-card' : ''}${group.key === 'day:today' ? ' is-today' : ''}`}
+        key={group.key}
+        data-group-key={group.key}
+        style={isDay ? enterStyle() : undefined}
+      >
+        <div className="conv-section-label" data-flip-key={`head:${group.key}`} style={enterStyle()}>
+          {isDay ? (
+            <>
+              <span className="conv-group-key conv-day-chip">{group.label}</span>
+              {dayDate ? <span className="conv-day-date">{dayDate}</span> : null}
+              <span className="conv-day-count" aria-label={`${group.items.length} conversation${group.items.length > 1 ? 's' : ''}`}>{group.items.length}</span>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="conv-group-toggle"
+              aria-expanded={!isCollapsed}
+              aria-label={`${isCollapsed ? 'Déplier' : 'Replier'} ${group.label}`}
+              onClick={() => toggleGroupCollapsed(group.key)}
+            >
+              {group.kind === 'live' ? <span className="live-dot" aria-hidden="true" /> : null}
+              <span className="conv-group-key">{group.label}</span>
+              {counted ? <span className="conv-group-count is-waiting">{group.items.length}</span> : null}
+              {isCollapsed ? <Icon name="chevron-right" size={12} /> : null}
+            </button>
+          )}
+        </div>
+        {isCollapsed ? null : shownItems.map((conversation) => rowElement(
+          conversation,
+          group.kind === 'live' ? 'live' : group.kind === 'asking' ? 'asking' : 'flat',
+          nextEnterRank(),
+        ))}
+        {isCollapsed ? null : renderMoreRow(group, hiddenCount, hiddenCount, isExpanded)}
+      </div>
+    )
+  }
+
+  function renderScopeMenuItem(label: string, checked: boolean, onSelect: () => void) {
+    return (
+      <button
+        type="button"
+        key={label}
+        role="menuitemradio"
+        aria-checked={checked}
+        className={checked ? 'is-selected' : ''}
+        onClick={onSelect}
+      >
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          {checked ? (
+            <path d="M2.5 8.5 6 12l7.5-8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          ) : null}
+        </svg>
+        {label}
+      </button>
+    )
+  }
+
+  function renderTicketCard(group: ConversationGroup) {
+    const isCollapsed = collapsedGroups.has(group.key)
+    const isContextual = group.kind === 'context'
+    const groupLinks = group.ticketKey ? ticketLinks?.get(group.ticketKey) : undefined
+    const rawTicketTitle = groupLinks?.title ?? group.items.find((conversation) => conversation.ticket_title)?.ticket_title ?? null
+    const ticketTitle = group.ticketKey && rawTicketTitle ? ticketTitleWithoutKey(rawTicketTitle, group.ticketKey) : null
+    const revealed = revealedByGroup.get(group.key) ?? 0
+    const isExpanded = revealed > 0
+    const compactItems = filterText.trim() !== '' ? group.items
+      : isContextual ? compactGroupItems(group.items, alwaysVisibleConversationIds)
+      : compactPlainItems(group.items, alwaysVisibleConversationIds)
+    const shownItems = revealedGroupItems(group.items, compactItems, revealed)
+    const hiddenCount = group.items.length - shownItems.length
+    rowBudget -= isCollapsed ? 1 : shownItems.length
+    const nextCount = Math.min(GROUP_REVEAL_STEP, hiddenCount)
+    const isActive = selectedId !== null && group.items.some((conversation) => conversation.id === selectedId)
+    return (
+      <div
+        className={`conv-group conv-ticket-card is-${group.kind}${isActive ? ' is-active' : ''}${isCollapsed ? ' is-collapsed' : ''}`}
+        key={group.key}
+        data-group-key={group.key}
+        style={enterStyle()}
+      >
+        <div className="conv-group-header" data-flip-key={`head:${group.key}`}>
+          <button
+            type="button"
+            className="conv-group-toggle"
+            aria-expanded={!isCollapsed}
+            aria-label={`${isCollapsed ? 'Déplier' : 'Replier'} ${group.label}`}
+            onClick={() => toggleGroupCollapsed(group.key)}
+          >
+            <span className="conv-group-key">{group.label}</span>
+            {isCollapsed ? <Icon name="chevron-right" size={11} /> : null}
+          </button>
+          {ticketTitle ? <span className="conv-group-ticket-title" title={ticketTitle}>{ticketTitle}</span> : null}
+          {groupLinks ? <TicketLinkIcons links={groupLinks} ticketKey={group.ticketKey!} /> : null}
+          {ticketStateBadge(groupLinks)}
+          {isContextual && onConversationCreateFromContext ? (
+            <button
+              type="button"
+              className="conv-group-create"
+              aria-label={`Nouvelle conversation dans ${group.label}`}
+              title={`Nouvelle conversation dans ${group.label}`}
+              onClick={() => {
+                const context = group.items[0]!
+                onConversationCreateFromContext({
+                  ticketId: context.ticket_id,
+                  ticketKey: context.ticket_key,
+                  branch: groupLinks?.branch ?? context.ticket_branch ?? null,
+                  originType: context.origin_type === 'problem' ? context.origin_type : null,
+                  originKey: context.origin_key,
+                })
+              }}
+            ><Icon name="plus" size={13} /></button>
+          ) : null}
+          <span className="conv-group-count">{group.items.length}</span>
+        </div>
+        {isCollapsed ? null : shownItems.map((conversation) => rowElement(conversation, 'ticket', null))}
+        {isCollapsed ? null : renderMoreRow(group, hiddenCount, nextCount, isExpanded)}
+      </div>
+    )
+  }
 
 
   return (
-    <aside className="sidebar">
-      <div className="conv-sidebar-header">
-        {selectedProject ? (
-          <ProjectAvatar project={selectedProject} className="conv-sidebar-avatar" />
-        ) : (
-          <span className="conv-sidebar-avatar" aria-hidden="true">··</span>
-        )}
-        <div className="conv-sidebar-project" title={selectedProject ? shortenHomePath(selectedProject.path) : undefined}>
-          <div className="conv-sidebar-name">
-            {selectedProject ? selectedProject.name : 'Aucun projet'}
-          </div>
+    <aside className={`sidebar${enteringProjectId !== null ? ' is-entering' : ''}`}>
+      <div className={`conv-sidebar-header${filterExpanded ? ' is-filtering' : ''}`}>
+        <div className="conv-sidebar-project">
+          <h2
+            className="conv-sidebar-name"
+            title={selectedProject ? shortenHomePath(selectedProject.path) : undefined}
+            style={{ '--name-chars': (selectedProject?.name ?? 'Aucun projet').length } as CSSProperties}
+          >
+            <span key={selectedProject?.id ?? 'none'}>{selectedProject ? selectedProject.name : 'Aucun projet'}</span>
+          </h2>
           {selectedProject ? null : <div className="conv-sidebar-path">Choisis un projet dans le rail</div>}
         </div>
 
@@ -834,20 +1406,96 @@ export const Sidebar = memo(function Sidebar({
         {selectedProject ? (
           <button
             type="button"
-            className="conv-sidebar-gear"
+            className="conv-sidebar-icon"
             onClick={() => handleProjectSettings(selectedProject)}
             aria-label={`Paramètres de ${selectedProject.name}`}
             title="Paramètres du projet"
           >
-            <Icon name="settings" />
+            <Icon name="sliders" size={18} />
+          </button>
+        ) : null}
+        {selectedProject ? (
+          <div className="conv-sidebar-filter">
+            <div className={`conversation-filter-input${filterExpanded ? ' is-open' : ''}`} onBlur={collapseFilterOnLeave}>
+              <button
+                type="button"
+                className="conversation-filter-open"
+                tabIndex={filterExpanded ? -1 : 0}
+                aria-label="Filtrer les conversations"
+                aria-expanded={filterExpanded}
+                title="Filtrer les conversations · tape une lettre dans la liste"
+                onClick={() => filterInputRef.current?.focus()}
+              >
+                <Icon name="search" size={17} />
+              </button>
+              <input
+                ref={filterInputRef}
+                type="text"
+                value={filterText}
+                tabIndex={filterExpanded ? 0 : -1}
+                onFocus={() => setFilterOpen(true)}
+                onChange={(event) => {
+                  if (filterText === '' && event.target.value !== '') track('list.filter', {}, selectedProject.id)
+                  setFilterText(event.target.value)
+                }}
+                onKeyDown={handleFilterKeyDown}
+                placeholder={SCOPE_PLACEHOLDERS[conversationScope]}
+                aria-label={onAskJarvis ? 'Filtrer les conversations, Entrée pour demander à Jarvis' : 'Filtrer les conversations'}
+              />
+              {onAskJarvis && filterText.trim() !== '' ? (
+                <span className="conversation-filter-hint" title="Entrée pose la question à Jarvis">↵ Jarvis</span>
+              ) : null}
+              <button
+                type="button"
+                className={`conversation-scope-toggle${conversationScope !== 'active' ? ' is-active' : ''}`}
+                aria-label="Affichage : périmètre et rangement"
+                aria-haspopup="menu"
+                aria-expanded={scopeMenuOpen}
+                title="Affichage"
+                onClick={() => setScopeMenuOpen((open) => !open)}
+              >
+                <Icon name="filter" size={14} />
+              </button>
+            </div>
+          </div>
+        ) : null}
+        {selectedProject ? (
+          <button
+            type="button"
+            className="conversation-new-button"
+            onClick={onConversationCreate}
+            title="Nouvelle conversation dans ce projet"
+            aria-label="Nouvelle conversation"
+          >
+            <Icon name="plus" size={18} />
           </button>
         ) : null}
       </div>
+      {scopeMenuOpen ? (
+        <div className="conversation-scope-anchor">
+          <div className="conversation-scope-menu" role="menu" aria-label="Affichage des conversations">
+            <span className="conversation-scope-menu-label">Afficher</span>
+            {CONVERSATION_SCOPES.map(([scope, label]) => renderScopeMenuItem(label, conversationScope === scope, () => {
+              closeConversationMenu()
+              setConversationScope(scope)
+              setScopeMenuOpen(false)
+            }))}
+            {projectHasContexts ? (
+              <>
+                <span className="conversation-scope-menu-label">Ranger</span>
+                {CONVERSATION_SORT_MODES.map(([mode, label]) => renderScopeMenuItem(label, conversationSortMode === mode, () => {
+                  selectConversationSortMode(mode)
+                  setScopeMenuOpen(false)
+                }))}
+              </>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
       {selectedProject ? (
         <ProjectSectionSwitch
           projectId={selectedProject.id}
           activeSection={activeSection}
-          todoCount={todoCount}
           onSelect={(section) => onSectionSelect?.(section)}
         />
       ) : null}
@@ -861,361 +1509,44 @@ export const Sidebar = memo(function Sidebar({
       )}
 
       <section className="sidebar-section conversations" aria-label="Conversations du projet" ref={conversationListRef}>
-          <div id="sidebar-conversations-panel">
-        <div className="conversation-search-row">
-          <div className={`conversation-filter-input${conversationScope !== 'active' ? ' has-scope' : ''}${aiMode ? ' is-ai' : ''}`}>
-            <Icon name={aiMode ? 'spark' : 'search'} size={14} />
-            <input
-              type="text"
-              value={filterText}
-              onChange={(event) => {
-                if (filterText === '' && event.target.value !== '') track('list.filter', {}, selectedProject?.id ?? null)
-                setFilterText(event.target.value)
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && filterText.trim() !== '' && selectedProject !== null) {
-                  event.preventDefault()
-                  if (!aiMode) setAiMode(true)
-                  runAiSearch()
-                } else if (event.key === 'Escape') {
-                  event.preventDefault()
-                  if (aiMode) leaveAiMode()
-                  else setFilterText('')
-                }
-              }}
-              placeholder={aiMode ? 'Décris la conversation, puis Entrée…' : SCOPE_PLACEHOLDERS[conversationScope]}
-              aria-label={aiMode ? 'Rechercher une conversation avec l’IA' : 'Filtrer les conversations, Entrée pour chercher avec l’IA'}
-            />
-            {aiMode ? (
-              <button type="button" className="conversation-ai-exit" onClick={leaveAiMode} aria-label="Revenir au filtre" title="Revenir au filtre (Échap)">
-                <Icon name="close" size={13} />
-              </button>
-            ) : filterText.trim() !== '' ? (
-              <span className="conversation-filter-hint" title="Entrée lance la recherche IA dans les conversations">↵ IA</span>
-            ) : null}
-            <button
-              type="button"
-              className={`conversation-scope-toggle${conversationScope !== 'active' || conversationSortMode === 'recent' ? ' is-active' : ''}`}
-              aria-label="Périmètre et tri : actives, archives, corbeille"
-              aria-haspopup="menu"
-              aria-expanded={scopeMenuOpen}
-              title="Périmètre et tri"
-              onClick={() => setScopeMenuOpen((open) => !open)}
-            >
-              <Icon name="filter" size={14} />
+        <div id="sidebar-conversations-panel" className="conversation-panel">
+          {conversationScope === 'trash' && conversations.length > 0 ? (
+            <button type="button" className="trash-purge-button" onClick={() => void handleTrashPurge()}>
+              Vider la corbeille ({conversations.length})
             </button>
-          </div>
-          <button
-            type="button"
-            className="conversation-new-button"
-            onClick={onConversationCreate}
-            disabled={selectedProject === null}
-            title="Nouvelle conversation dans ce projet"
-            aria-label="Nouvelle conversation"
-          >
-            <Icon name="plus" />
-          </button>
-        </div>
+          ) : null}
 
-        {scopeMenuOpen ? (
-          <div className="conversation-scope-anchor">
-          <div className="conversation-scope-menu" role="menu" aria-label="Périmètre et tri des conversations">
-            <span className="conversation-scope-menu-label">Afficher</span>
-            {CONVERSATION_SCOPES.map(([scope, label]) => (
-              <button
-                type="button"
-                key={scope}
-                role="menuitemradio"
-                aria-checked={conversationScope === scope}
-                className={conversationScope === scope ? 'is-selected' : ''}
-                onClick={() => {
-                  closeConversationMenu()
-                  setConversationScope(scope)
-                  setScopeMenuOpen(false)
-                }}
-              >
-                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  {conversationScope === scope ? (
-                    <path d="M2.5 8.5 6 12l7.5-8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                  ) : null}
-                </svg>
-                {label}
-              </button>
-            ))}
-            <span className="conversation-scope-menu-label">Trier</span>
-            {([['context', 'Par statut et par ticket'], ['recent', 'Par activité récente']] as const).map(([mode, label]) => (
-              <button
-                type="button"
-                key={mode}
-                role="menuitemradio"
-                aria-checked={conversationSortMode === mode}
-                className={conversationSortMode === mode ? 'is-selected' : ''}
-                onClick={() => {
-                  selectConversationSortMode(mode)
-                  setScopeMenuOpen(false)
-                }}
-              >
-                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  {conversationSortMode === mode ? (
-                    <path d="M2.5 8.5 6 12l7.5-8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                  ) : null}
-                </svg>
-                {label}
-              </button>
-            ))}
-          </div>
-          </div>
-        ) : null}
-
-        {conversationScope === 'trash' && conversations.length > 0 ? (
-          <button type="button" className="trash-purge-button" onClick={() => void handleTrashPurge()}>
-            Vider la corbeille ({conversations.length})
-          </button>
-        ) : null}
-
-        <div className="navigation-list">
-          {aiMode && selectedProject !== null ? (
-            <ConversationAiResults
-              state={aiSearch}
-              selectedConversationId={selectedConversation?.id ?? null}
-              onSelect={handleConversationSelect}
-            />
-          ) : selectedProject === null ? (
-            <p className="list-empty">Sélectionnez un projet</p>
-          ) : conversations.length === 0 ? (
-            <p className="list-empty">Aucune conversation</p>
-          ) : conversationGroups.length === 0 ? (
-            <p className="list-empty">Aucune conversation ne correspond</p>
-          ) : (
-            <>
-            {conversationGroups.map((group) => {
-              const isCollapsed = collapsedGroups.has(group.key)
-              const groupLinks = group.ticketKey ? ticketLinks?.get(group.ticketKey) : undefined
-              const backlogCount = group.items[0]?.ticket_backlog_count ?? 0
-              const ticketTitle = group.ticketKey && groupLinks?.title
-                ? ticketTitleWithoutKey(groupLinks.title, group.ticketKey)
-                : null
-              const groupSentryUrl = group.sentryKey ? sentryLinks?.get(group.sentryKey) : undefined
-              const isContextual = group.kind === 'context'
-              const isExpanded = expandedGroups.has(group.key)
-              const compactItems = filterText.trim() !== '' ? group.items
-                : isContextual ? compactGroupItems(group.items, alwaysVisibleConversationIds)
-                : group.kind === 'plain' ? compactPlainItems(group.items, alwaysVisibleConversationIds)
-                : group.kind === 'waiting' ? compactWaitingItems(group.items, askingConversationIds, selectedConversation?.id ?? null)
-                : group.items
-              const hiddenCount = group.items.length - compactItems.length
-              const plural = hiddenCount > 1 ? 's' : ''
-              const moreLabel = group.kind === 'plain' ? `plus ancienne${plural}`
-                : group.kind === 'waiting' ? `autre${plural} non lue${plural}`
-                : `autre${plural}`
-              const shownItems = isExpanded ? group.items : compactItems
-              const repeatsTicket = group.ticketKey != null
-              return (
-              <div className={`conv-group is-${group.kind ?? 'plain'}`} key={group.key}>
-                <div className="conv-group-header">
-                  <button
-                    type="button"
-                    className="conv-group-toggle"
-                    aria-expanded={!isCollapsed}
-                    aria-label={`${isCollapsed ? 'Déplier' : 'Replier'} ${group.label}`}
-                    onClick={() => toggleGroupCollapsed(group.key)}
-                  >
-                    {isContextual ? <Icon name={isCollapsed ? 'chevron-right' : 'chevron-down'} size={12} /> : null}
-                    <span className="conv-group-key" title={isContextual && backlogCount ? `${group.label} · ${backlogCount} à faire` : undefined}>{group.label}</span>
-                  </button>
-                  {ticketTitle ? (
-                    <span className="conv-group-ticket-title" title={ticketTitle}>{ticketTitle}</span>
-                  ) : <span className="conv-group-rule" aria-hidden="true" />}
-                  {groupLinks ? <TicketLinkIcons links={groupLinks} ticketKey={group.ticketKey!} /> : null}
-                  {groupSentryUrl !== undefined ? <SentryLinkIcon url={groupSentryUrl} issueKey={group.sentryKey!} /> : null}
-                  {isContextual && onConversationCreateFromContext ? (
-                    <button
-                      type="button"
-                      className="conv-group-create"
-                      aria-label={`Nouvelle conversation dans ${group.label}`}
-                      title={`Nouvelle conversation dans ${group.label}`}
-                      onClick={() => {
-                        const context = group.items[0]!
-                        onConversationCreateFromContext({
-                          ticketId: context.ticket_id,
-                          ticketKey: context.ticket_key,
-                          branch: context.origin_type === 'sentry' ? null : groupLinks?.branch ?? null,
-                          originType: context.origin_type === 'sentry' || context.origin_type === 'problem' ? context.origin_type : null,
-                          originKey: context.origin_key,
-                        })
-                      }}
-                    ><Icon name="plus" size={13} /></button>
-                  ) : null}
-                  <span className={`conv-group-count${group.kind === 'waiting' ? ' is-waiting' : group.kind === 'live' ? ' is-live' : ''}`}>{group.items.length}</span>
-                </div>
-                {isCollapsed ? null : shownItems.map((conversation) => {
-                const isSelected = (workspaceView === 'conversations' || workspaceView === 'git')
-                  && selectedConversation?.id === conversation.id
-                const activeItem = activeByConversation.get(conversation.id)
-                const state = conversationRowState(conversation, displayedActiveConversationIds)
-                const nudge = nudgeByConversation.get(conversation.id)
-                const branch = branchOfWorktree(conversation.worktree_path)
-                const shownTicketKey = !repeatsTicket ? conversation.ticket_key ?? null : null
-                const shownBranch = state === 'live' ? null : workBranchLabel(conversation, branch, selectedProject?.detected_trunk)
-                const ports = applicationsForConversation(applications, conversation).slice(0, 2)
-                const portChips = ports.map((application) => (
-                  <PortChip key={application.port} application={application} projectName={selectedProject?.name ?? ''} inert />
-                ))
-                let secondLine: ReactNode = null
-                if (state === 'live') {
-                  secondLine = (
-                    <span className="conv-row-line2 is-live">
-                      <span className="conv-row-dots" aria-hidden="true"><i /><i /><i /></span>
-                      <span className="conv-row-activity-label">{activityLabel(activeItem)}</span>
-                      {portChips}
-                    </span>
-                  )
-                } else if (nudge) {
-                  secondLine = <span className="conv-row-line2 is-waiting" title={nudge.body || nudge.title}>{nudge.title}</span>
-                } else if (state === 'unread') {
-                  secondLine = (
-                    <span className="conv-row-line2 is-unread">
-                      Réponse à lire
-                      {shownTicketKey ? <span className="conv-row-ticket">{shownTicketKey}</span> : null}
-                    </span>
-                  )
-                } else if (shownTicketKey || shownBranch || ports.length > 0) {
-                  secondLine = (
-                    <span className="conv-row-line2">
-                      {shownTicketKey ? (
-                        <span className="conv-row-ticket" title={`${shownTicketKey} · ${conversation.ticket_title ?? ''}`}>{shownTicketKey}</span>
-                      ) : null}
-                      {shownBranch ? (
-                        <span className="conv-row-branch" title={shownBranch.title}>
-                          <Icon name="branch" size={12} />{shownBranch.label}
-                        </span>
-                      ) : null}
-                      {portChips}
-                    </span>
-                  )
-                }
-                return (
-              <div
-                className={`navigation-row conv-row-state-${state}${nudge ? ' is-waiting' : ''}${conversation.origin_type === 'sentry' ? ' conv-row-sentry' : ''}${conversation.pinned ? ' is-pinned' : ''} ${isSelected ? 'is-selected' : ''}`}
-                key={conversation.id}
-                data-conversation-id={conversation.id}
-                onContextMenu={(event) => {
-                  // Les actions de la ligne n'apparaissent qu'au survol : au
-                  // tactile, l'appui long ouvre leur menu.
-                  if (!window.matchMedia?.('(hover: none)').matches) return
-                  event.preventDefault()
-                  setOpenConversationMenu(conversation.id)
-                }}
-              >
-                <span className={`conv-row-edge ${state === 'unread' || nudge ? 'is-visible' : ''}`} aria-hidden="true" />
-                <span className={`conv-row-land ${state === 'unread' ? 'is-visible' : ''}`} aria-hidden="true" />
-                <button
-                  type="button"
-                  className="navigation-main"
-                  onClick={() => handleConversationSelect(conversation)}
-                >
-                  <span className="conv-row-line1">
-                    {conversation.origin_type === 'sentry' ? (
-                      <ProviderMark provider="sentry" className="conv-row-mark" />
-                    ) : <ProviderMark provider={conversation.provider} className="conv-row-mark" />}
-                    {conversation.pinned ? <span className="conv-row-pin" title="Épinglée"><Icon name="pin" size={12} /></span> : null}
-                    <span className="conv-row-title">{conversation.title}</span>
-                    <span className="conv-row-time">
-                      {state === 'live'
-                        ? elapsedConversationTime(activeItem?.startedAt, now)
-                        : shortConversationTime(conversation.updated_at)}
-                    </span>
-                  </span>
-                  {secondLine}
-                  {conversationRelation(conversation, conversations) ? (
-                    <span className="conversation-link">
-                      {conversationRelation(conversation, conversations)}
-                    </span>
-                  ) : null}
-                </button>
-                <div className="conversation-row-actions">
-                  <button
-                    type="button"
-                    className={`pin-button ${conversation.pinned ? 'is-pinned' : ''}`}
-                    onClick={() => void handleConversationPin(conversation)}
-                    aria-label={conversation.pinned ? `Désépingler ${conversation.title}` : `Épingler ${conversation.title}`}
-                    aria-pressed={conversation.pinned}
-                    title={conversation.pinned ? 'Désépingler' : 'Épingler'}
-                  >
-                    <Icon name="pin" size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="conversation-more-button"
-                    aria-label={`Actions pour ${conversation.title}`}
-                    aria-expanded={openConversationMenu === conversation.id}
-                    onClick={() => {
-                      setOpenConversationMenu((current) => current === conversation.id ? null : conversation.id)
-                    }}
-                  >
-                    <Icon name="more" size={15} />
-                  </button>
-                  {openConversationMenu === conversation.id ? (
-                    <div className="conversation-actions-menu" role="menu">
-                      <button type="button" role="menuitem" onClick={() => startRename(conversation)}>Renommer</button>
-                      <button type="button" role="menuitem" onClick={() => void handleConversationYolo(conversation)}>
-                        {conversation.permission_mode === 'bypassPermissions'
-                          ? 'Désactiver YOLO'
-                          : 'Activer YOLO'}
-                      </button>
-                      <button type="button" role="menuitem" onClick={() => void handleArchiveToggle(conversation)}>
-                        {conversation.archived ? 'Désarchiver' : 'Archiver'}
-                      </button>
-                      {conversationScope === 'trash' ? (
-                        <button type="button" role="menuitem" onClick={() => void handleTrashToggle(conversation)}>Restaurer</button>
-                      ) : (
-                        <button type="button" role="menuitem" className="is-danger" onClick={() => void handleTrashToggle(conversation)}>Mettre à la corbeille</button>
-                      )}
-                    </div>
-                  ) : null}
-                </div>
-                {renameConversationId === conversation.id ? (
-                  <form className="conversation-rename-form" onSubmit={(event) => { event.preventDefault(); void handleRenameSubmit(conversation) }}>
-                    <input
-                      value={renameDraft}
-                      onChange={(event) => setRenameDraft(event.target.value)}
-                      aria-label={`Nouveau titre pour ${conversation.title}`}
-                      autoFocus
-                      onKeyDown={(event) => { if (event.key === 'Escape') closeConversationMenu() }}
-                    />
-                    <button type="submit">OK</button>
-                  </form>
+          <div className={`navigation-list is-${listLayout}`} ref={navigationListRef} onKeyDown={filterFromList}>
+            {selectedProject === null ? (
+              <p className="list-empty">Sélectionnez un projet</p>
+            ) : archiveLookupKey !== null ? (
+              <ArchivedFilterResults
+                items={archivedMatches}
+                selectedConversationId={selectedConversation?.id ?? null}
+                onSelect={handleConversationSelect}
+              />
+            ) : conversations.length === 0 ? (
+              listPending ? <ConversationListSkeleton /> : <p className="list-empty">Aucune conversation</p>
+            ) : conversationGroups.length === 0 ? (
+              <p className="list-empty">Aucune conversation ne correspond</p>
+            ) : (
+              <>
+                {conversationGroups.map((group) => (
+                  rowBudget <= 0 ? null
+                    : group.kind === 'plain' || group.kind === 'context' ? renderTicketCard(group)
+                    : renderSection(group)
+                ))}
+                {conversationScope === 'active' && selectedProject !== null ? (
+                  <ConversationTriageBar
+                    projectId={selectedProject.id}
+                    version={conversationListVersion + localListVersion}
+                    onChanged={() => setLocalListVersion((version) => version + 1)}
+                  />
                 ) : null}
-              </div>
-                )
-                })}
-                {!isCollapsed && (hiddenCount > 0 || isExpanded) ? (
-                  <button
-                    type="button"
-                    className="conv-group-more"
-                    aria-expanded={isExpanded}
-                    onClick={() => toggleGroupExpanded(group.key)}
-                  >
-                    <Icon name={isExpanded ? 'chevron-up' : 'chevron-down'} size={13} />
-                    {isExpanded ? 'Réduire' : `${hiddenCount} ${moreLabel}`}
-                  </button>
-                ) : null}
-              </div>
-              )
-            })}
-            {tidyCandidates.length > 0 && conversationSortMode === 'context' ? (
-              <div className="conversation-tidy">
-                <Icon name="archive" size={14} />
-                <span><strong>{tidyCandidates.length}</strong> sans activité depuis 7 jours</span>
-                <button type="button" onClick={() => void handleTidy()} disabled={tidying}>
-                  {tidying ? 'Rangement…' : 'Ranger'}
-                </button>
-              </div>
-            ) : null}
-            </>
-          )}
-        </div>
+              </>
+            )}
           </div>
+        </div>
       </section>
 
       {error && (
@@ -1233,13 +1564,6 @@ export const Sidebar = memo(function Sidebar({
         />
       ) : null}
 
-      {quotas && quotaProviders?.length !== 0 ? (
-        <div className="sidebar-footer sidebar-footer--compact">
-          <div className="sidebar-quotas">
-            <QuotaStatus snapshot={quotas} providers={quotaProviders} />
-          </div>
-        </div>
-      ) : null}
     </aside>
   )
 })

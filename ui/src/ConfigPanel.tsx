@@ -43,12 +43,10 @@ interface ConfigPanelProps {
   /**
    * Mémorise la configuration sous cette clé et la repropose à l'ouverture
    * suivante. Le composer y met l'identifiant du projet ; la bascule de modèle
-   * et les TODO s'en passent, leur choix vaut pour leur seul objet.
+   * s'en passe, son choix vaut pour son seul objet.
    */
   memoryKey?: string | null
   placement?: 'top' | 'bottom'
-  /** Les tâches restent ancrées au dépôt racine ; les conversations savent choisir un dépôt applicatif. */
-  includeNestedRepositories?: boolean
   /** Branche du worktree hérité de la conversation source, montrée tant qu'aucune n'est choisie. */
   inheritedBranch?: string | null
 }
@@ -65,8 +63,8 @@ function keepBranch(next: ConversationConfig, current: ConversationConfig): Conv
 
 /**
  * Réglette de lancement : provider, modèle, effort et branche. La
- * configuration d'ouverture vient de la mémoire du projet, à défaut du preset
- * par défaut que les TODO continuent d'utiliser.
+ * configuration d'ouverture vient de la mémoire du projet, à défaut du réglage
+ * par défaut du projet.
  */
 export function ConfigPanel({
   project,
@@ -78,7 +76,6 @@ export function ConfigPanel({
   showConversationSettings = true,
   memoryKey = null,
   placement = 'top',
-  includeNestedRepositories = true,
   inheritedBranch = null,
 }: ConfigPanelProps) {
   const [branches, setBranches] = useState<GitBranchOption[]>([])
@@ -94,19 +91,12 @@ export function ConfigPanel({
     void getProjectGit(project.id, null, controller.signal)
       .then((snapshot) => {
         if (controller.signal.aborted) return
-        const options = includeNestedRepositories
-          ? snapshot.branchOptions ?? []
-          : snapshot.branches.map((branch) => ({
-              ...branch,
-              repositoryPath: project.path,
-              repositoryLabel: project.name,
-            }))
-        setBranches(branchSuggestions(options))
+        setBranches(branchSuggestions(snapshot.branchOptions ?? []))
         setCurrentBranch(snapshot.currentBranch)
       })
       .catch(() => {})
     return () => controller.abort()
-  }, [includeNestedRepositories, project.id, project.name, project.path])
+  }, [project.id])
 
   useEffect(() => {
     if (applyProjectDefault) {

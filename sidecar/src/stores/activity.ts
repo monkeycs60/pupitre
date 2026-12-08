@@ -116,12 +116,6 @@ export interface ActivityCalendarDay {
   projects: Array<{ projectId: string; projectName: string; commits: number; linesAdded: number; linesRemoved: number; mergeRequests: number }>;
 }
 
-export interface ActivityReportTodo {
-  id: string;
-  title: string;
-  ticketId: string | null;
-}
-
 export interface ActivityReportProject {
   personal?: boolean;
   projectId: string;
@@ -138,7 +132,6 @@ export interface ActivityReportProject {
   tickets: ActivityReportTicket[];
   mergeRequests: ActivityReportMergeRequest[];
   ticketsReady: ActivityReportTicketReady[];
-  todosDone: ActivityReportTodo[];
 }
 
 export interface ActivityReportRetro {

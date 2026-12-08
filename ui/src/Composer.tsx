@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { openVoiceSetup } from './voiceCall'
+import { Icon } from './Icon'
+import { useEffect, useRef, useState } from 'react'
 import { track } from './analytics'
 import type {
   ChangeEvent,
@@ -12,47 +14,48 @@ import {
   ApiError,
   cancelConversation,
   createConversation,
-  createSidequest,
+  continueInNewConversation,
+  forkConversation,
+  getSettings,
   importMediaPath,
+  listProjectSentMessages,
   sendMessage,
   uploadMedia,
 } from './api'
 import { withSlowNotice } from './slowNotice'
 import { restartApp, sidecarResponds } from './appRestart'
 import { buildCreateConversationInput } from './conversationDraft'
-import { buildTodoInput } from './todoDraft'
-import { createTodo, updateTodo, type TodoFinish, type TodoItem } from './todos'
-import { QuickTodo } from './QuickTodo'
-import { TodoFinishMenu } from './TodoFinishMenu'
 import { ConfigPanel, type ConversationConfig } from './ConfigPanel'
 import { ProviderMark } from './ProviderMark'
-import { ComposerPalette, conversationMention, paletteTrigger, useComposerPaletteItems } from './ComposerPalette'
-import type { ComposerAction, ComposerPaletteTrigger, ComposerToolItem } from './ComposerPalette'
+import { COMPOSER_TOOLS, ComposerPalette, conversationMention, paletteTrigger, useComposerPaletteItems } from './ComposerPalette'
+import { ComposerField, type ComposerFieldHandle } from './ComposerField'
+import { ComposerBandSlot } from './ContextGauge'
+import { useKnownSkillInvocations } from './useKnownSkillInvocations'
+import type { ComposerAction, ComposerPaletteTrigger, ComposerSlashItem, ComposerToolItem } from './ComposerPalette'
 import type { Attachment, Conversation, ConversationContinuation, ConversationReference, Project, Provider, QuotaSnapshot, SkillSummary } from './types'
 import { PROVIDER_DEFAULTS, requiresLaunchConfirmation } from './modelOptions'
 import { LaunchConfirmModal } from './LaunchConfirmModal'
 import { mediaUrl } from './transport'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
-import { parseSidequestDirective } from './sidequestDirective'
+import { parseContinueDirective } from './continueDirective'
+import { insertPaths } from './droppedPaths'
+import { askSideQuestion } from './sideQuestions'
+import { parseSlashDirective, SLASH_DIRECTIVE_KINDS } from './slashDirective'
+import { canBrowseOlder, sentMessages, stepHistory, type HistoryBrowse, type HistoryEntry } from './composerHistory'
 
 interface ComposerProps {
-  /** Mode tâche d'une nouvelle conversation : le même formulaire alimente la
-   *  pile du projet au lieu d'ouvrir un fil. */
-  todoMode?: boolean
-  onTodoModeChange?: (todoMode: boolean) => void
-  onTodoCreated?: (todo: TodoItem) => void
-  /** Tâche rechargée dans le composer : l'envoi la remplace au lieu d'en empiler une. */
-  editingTodoId?: string | null
-  initialFinish?: TodoFinish
   conversationId: string | null
   project: Project
   quotas: QuotaSnapshot
   isRunning: boolean
   onConversationCreated: (conversation: Conversation) => void
+  onMessageSent?: () => void
   message: string
   onMessageChange: (message: string) => void
   focusRequest: number
+  /** Incrémenté par le panneau d'actions d'une réponse : envoie le message tel qu'il est. */
+  sendRequest?: number
   /** Libellé provider · modèle · effort de la conversation ouverte (en-tête du
    *  composer, comme la maquette). Null pour une nouvelle conversation : dérivé
    *  de la config choisie. */
@@ -62,7 +65,7 @@ interface ComposerProps {
   initialAttachments?: Attachment[]
   ticketId?: string | null
   continuation?: ConversationContinuation | null
-  originType?: 'sentry' | 'problem' | null
+  originType?: 'problem' | null
   originKey?: string | null
   problemPlanIndex?: number | null
   problemIds?: string[]
@@ -73,6 +76,10 @@ interface ComposerProps {
   onAction?: (action: ComposerAction) => void | Promise<void>
   onImageOpen?: (src: string, alt: string) => void
   contextGauge?: ReactNode
+  /** Messages déjà envoyés dans la conversation, du plus ancien au plus récent :
+   *  les flèches haut et bas les rappellent dans le champ. Une nouvelle
+   *  conversation rappelle ceux du projet. */
+  history?: readonly HistoryEntry[]
 }
 
 interface UploadedAttachment {
@@ -81,14 +88,8 @@ interface UploadedAttachment {
 }
 
 const IMAGE_EXTENSIONS = new Set(['.gif', '.jpeg', '.jpg', '.png', '.svg', '.webp'])
-const COMPOSER_MIN_HEIGHT = 56
-const COMPOSER_MAX_HEIGHT = 200
 
-function resizeComposerTextarea(area: HTMLTextAreaElement) {
-  area.style.height = 'auto'
-  area.style.height = `${Math.max(COMPOSER_MIN_HEIGHT, Math.min(area.scrollHeight, COMPOSER_MAX_HEIGHT))}px`
-  area.style.overflowY = area.scrollHeight > COMPOSER_MAX_HEIGHT ? 'auto' : 'hidden'
-}
+const COMPOSER_TOOL_LABELS = COMPOSER_TOOLS.map((tool) => tool.label)
 
 function imageMimeFromName(name: string): string | null {
   const extension = name.slice(name.lastIndexOf('.')).toLowerCase()
@@ -225,14 +226,11 @@ export function Composer({
   quotas,
   isRunning,
   onConversationCreated,
-  todoMode = false,
-  onTodoModeChange,
-  onTodoCreated,
-  editingTodoId = null,
-  initialFinish = 'none',
+  onMessageSent,
   message,
   onMessageChange,
   focusRequest,
+  sendRequest = 0,
   providerLabel = null,
   provider = null,
   initialConfig,
@@ -248,6 +246,7 @@ export function Composer({
   onAction,
   onImageOpen,
   contextGauge,
+  history = [],
 }: ComposerProps) {
   const isNewConversation = conversationId === null
   const [config, setConfig] = useState<ConversationConfig>({
@@ -268,38 +267,46 @@ export function Composer({
   const [isCancelling, setIsCancelling] = useState(false)
   const [confirmingLaunch, setConfirmingLaunch] = useState(false)
   const [configReady, setConfigReady] = useState(!isNewConversation)
-  const [finish, setFinish] = useState<TodoFinish>(initialFinish)
-  const isTodoMode = isNewConversation && todoMode && onTodoModeChange !== undefined
   const [toast, setToast] = useState<string | null>(null)
+  const [queuedContinueFor, setQueuedContinueFor] = useState<string | null>(null)
+  if (queuedContinueFor !== null && (!isRunning || queuedContinueFor !== conversationId)) setQueuedContinueFor(null)
   const [sidecarStalled, setSidecarStalled] = useState<'stalled' | 'restarting' | null>(null)
   const restartingSidecarRef = useRef(false)
   const [trigger, setTrigger] = useState<ComposerPaletteTrigger | null>(null)
   const [paletteIndex, setPaletteIndex] = useState(0)
   /** Échap sur un token : le popover reste fermé tant que ce `$`/`/` vit. */
   const dismissedAnchorRef = useRef<number | null>(null)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const fieldRef = useRef<ComposerFieldHandle>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const importPathsRef = useRef<(paths: string[]) => void>(() => {})
+  const messageRef = useRef(message)
+  messageRef.current = message
+  const historyBrowseRef = useRef<{ scope: string; browse: HistoryBrowse; entries: readonly HistoryEntry[] } | null>(null)
   const canSteer = conversationId !== null && isRunning && providerCanSteer(provider)
+  const continuesElsewhere = parseContinueDirective(message) !== null
+  const slash = parseSlashDirective(message)
   const canSubmit =
     (message.trim().length > 0 || attachments.length > 0) &&
     pendingUploads === 0 &&
     !isSubmitting &&
     (!isRunning || canSteer) &&
     configReady
-  const paletteItems = useComposerPaletteItems(trigger, project.id, conversationId)
-
-  useLayoutEffect(() => {
-    const area = textareaRef.current
-    if (area !== null) resizeComposerTextarea(area)
-  }, [message])
+  const paletteItems = useComposerPaletteItems(trigger, project.id, conversationId, provider)
+  const knownSkills = useKnownSkillInvocations(project.id, message.includes('$'))
+  const fieldTokens = {
+    skills: knownSkills,
+    tools: COMPOSER_TOOL_LABELS,
+    directives: SLASH_DIRECTIVE_KINDS,
+    actionPending: trigger?.mode === 'actions',
+  }
 
   useEffect(() => {
-    const area = textareaRef.current
-    if (area === null || document.activeElement !== area) return
-    area.setSelectionRange(area.value.length, area.value.length)
-    area.scrollTop = area.scrollHeight
+    if (focusRequest > 0) fieldRef.current?.focus()
   }, [focusRequest])
+
+  useEffect(() => {
+    if (sendRequest > 0) void handleSubmit()
+  }, [sendRequest])
 
   function syncPaletteTrigger(value: string, cursor: number) {
     const next = paletteTrigger(value, cursor)
@@ -318,58 +325,39 @@ export function Composer({
     setTrigger(next)
   }
 
-  function handleCaretSync() {
-    const area = textareaRef.current
-    if (area !== null) syncPaletteTrigger(message, area.selectionStart)
+  function handleFieldChange(value: string, caret: number) {
+    historyBrowseRef.current = null
+    onMessageChange(value)
+    syncPaletteTrigger(value, caret)
+  }
+
+  function replaceTriggerToken(inserted: string) {
+    if (trigger === null) return
+    const cursor = fieldRef.current?.selection()?.[1] ?? message.length
+    fieldRef.current?.replace(trigger.anchor, cursor, inserted)
+    setTrigger(null)
+    dismissedAnchorRef.current = null
   }
 
   function handleSkillPick(skill: SkillSummary) {
-    if (trigger === null) return
-    const cursor = textareaRef.current?.selectionStart ?? message.length
-    const inserted = `$${skill.invocation} `
-    onMessageChange(`${message.slice(0, trigger.anchor)}${inserted}${message.slice(cursor)}`)
-    setTrigger(null)
-    dismissedAnchorRef.current = null
-    const caret = trigger.anchor + inserted.length
-    requestAnimationFrame(() => {
-      const area = textareaRef.current
-      if (area !== null) {
-        area.focus()
-        area.setSelectionRange(caret, caret)
-      }
-    })
+    replaceTriggerToken(`$${skill.invocation} `)
   }
 
   function handleToolPick(tool: ComposerToolItem) {
-    insertMention(`@${tool.label} `)
+    replaceTriggerToken(`@${tool.label} `)
   }
 
   function handleConversationPick(conversation: ConversationReference) {
-    insertMention(`${conversationMention(conversation.title)} `)
+    replaceTriggerToken(`${conversationMention(conversation.title)} `)
   }
 
-  function insertMention(inserted: string) {
+  function handlePaletteAction(action: ComposerSlashItem) {
     if (trigger === null) return
-    const cursor = textareaRef.current?.selectionStart ?? message.length
-    onMessageChange(`${message.slice(0, trigger.anchor)}${inserted}${message.slice(cursor)}`)
-    setTrigger(null)
-    dismissedAnchorRef.current = null
-    const caret = trigger.anchor + inserted.length
-    requestAnimationFrame(() => {
-      const area = textareaRef.current
-      if (area !== null) {
-        area.focus()
-        area.setSelectionRange(caret, caret)
-      }
-    })
-  }
-
-  function handlePaletteAction(action: ComposerAction) {
-    if (trigger === null) return
-    const cursor = textareaRef.current?.selectionStart ?? message.length
-    onMessageChange(`${message.slice(0, trigger.anchor)}${message.slice(cursor)}`)
-    setTrigger(null)
-    dismissedAnchorRef.current = null
+    if (action === 'btw' || action === 'fork') {
+      replaceTriggerToken(`/${action} `)
+      return
+    }
+    replaceTriggerToken('')
     void onAction?.(action)
   }
 
@@ -397,9 +385,20 @@ export function Composer({
     setPendingUploads((current) => current - files.length)
   }
 
+  async function addDroppedPaths(paths: string[]) {
+    const settings = await getSettings().catch(() => null)
+    if (settings?.droppedFilePaths !== true) return
+    const current = messageRef.current
+    const caret = fieldRef.current?.selection()?.[1] ?? current.length
+    const next = insertPaths(current, caret, paths)
+    if (fieldRef.current === null) onMessageChange(next.message)
+    else fieldRef.current.replace(caret, caret, next.message.slice(caret, next.caret))
+  }
+
   async function importPaths(paths: string[]) {
     if (paths.length === 0 || (isRunning && !canSteer)) return
 
+    void addDroppedPaths(paths)
     setToast(null)
     setPendingUploads((current) => current + paths.length)
     const results = await Promise.allSettled(paths.map(importMediaPath))
@@ -421,16 +420,10 @@ export function Composer({
     setPendingUploads((current) => current - paths.length)
   }
 
-  async function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
-    const hasImageItem = Array.from(event.clipboardData.items)
-      .some((item) => item.type.startsWith('image/'))
+  async function handlePaste(event: ClipboardEvent<HTMLDivElement>) {
     const imageFiles = imageFilesFromTransfer(event.clipboardData)
-    if (hasImageItem) event.preventDefault()
     const clipboardImages = imageFiles.length > 0 ? imageFiles : await readClipboardImages()
-    if (clipboardImages.length === 0) return
-
-    event.preventDefault()
-    await importFiles(clipboardImages)
+    if (clipboardImages.length > 0) await importFiles(clipboardImages)
   }
 
   function handleDragEnter(event: DragEvent<HTMLFormElement>) {
@@ -507,10 +500,49 @@ export function Composer({
     })).finally(() => { settled = true })
   }
 
+  async function launchFork(sourceId: string, instruction: string) {
+    track('composer.fork')
+    setIsSubmitting(true)
+    setToast(null)
+    const attachmentInputs = attachments.map((item) => item.attachment)
+    try {
+      await forkConversation(sourceId, {
+        message: instruction,
+        images: attachmentInputs.filter(isImageAttachment).map((attachment) => attachment.name),
+        attachments: attachmentInputs,
+      })
+      onMessageChange('')
+      setAttachments([])
+    } catch (error: unknown) {
+      setToast(errorMessage(error))
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  const [launchTick, setLaunchTick] = useState(0)
+
   async function handleSubmit(event?: FormEvent<HTMLFormElement>, launchConfirmed = false) {
     event?.preventDefault()
     const trimmedMessage = message.trim()
     if ((!trimmedMessage && attachments.length === 0) || !canSubmit) return
+    historyBrowseRef.current = null
+    setLaunchTick((tick) => tick + 1)
+    if (slash !== null) {
+      if (conversationId === null || provider !== 'claude') {
+        setToast(`/${slash.kind} demande une conversation Claude déjà commencée.`)
+      } else if (slash.text === '') {
+        setToast(slash.kind === 'btw' ? 'Ajoute ta question après /btw.' : 'Ajoute ta consigne après /fork.')
+      } else if (slash.kind === 'btw') {
+        track('composer.btw')
+        setToast(null)
+        onMessageChange('')
+        void askSideQuestion(conversationId, slash.text, isRunning)
+      } else {
+        await launchFork(conversationId, slash.text)
+      }
+      return
+    }
     track('composer.send', { nouvelle: isNewConversation })
     if (isNewConversation && !launchConfirmed && requiresLaunchConfirmation(config.model)) {
       setConfirmingLaunch(true)
@@ -525,16 +557,7 @@ export function Composer({
       .map((attachment) => attachment.name)
 
     try {
-      if (isTodoMode) {
-        const input = buildTodoInput(config, { message: trimmedMessage, ticketId, finish, attachments: attachmentInputs })
-        const todo = editingTodoId
-          ? await updateTodo(editingTodoId, { ...input, title: input.message.split('\n').map((line) => line.trim()).find(Boolean)?.slice(0, 80) })
-          : await createTodo(project.id, { ...input, status: 'backlog' })
-        onMessageChange('')
-        setAttachments([])
-        setToast(null)
-        onTodoCreated?.(todo)
-      } else if (conversationId === null) {
+      if (conversationId === null) {
         const conversation = await watchSidecar(createConversation(buildCreateConversationInput({
           projectId: project.id,
           ...config,
@@ -554,12 +577,16 @@ export function Composer({
         setSidecarStalled(null)
         onConversationCreated(conversation)
       } else {
-        const sidequest = parseSidequestDirective(trimmedMessage)
-        if (sidequest) {
-          const created = await createSidequest(conversationId, sidequest)
+        const continuation = parseContinueDirective(trimmedMessage)
+        if (continuation) {
+          const { delivery } = await continueInNewConversation(conversationId, {
+            instruction: continuation.instruction,
+            images: imageNames,
+            attachments: attachmentInputs,
+          })
+          setQueuedContinueFor(delivery === 'queued' ? conversationId : null)
           onMessageChange('')
           setAttachments([])
-          onConversationCreated(created.conversation)
           return
         }
         await watchSidecar(sendMessage(conversationId, {
@@ -571,6 +598,7 @@ export function Composer({
         setSidecarStalled(null)
         onMessageChange('')
         setAttachments([])
+        onMessageSent?.()
       }
     } catch (error: unknown) {
       if (restartingSidecarRef.current) return
@@ -585,7 +613,7 @@ export function Composer({
     }
   }
 
-  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     // WebKitGTK ouvre son sélecteur d'emoji natif sur Ctrl+; et Ctrl+. — ce
     // raccourci est réservé à la dictée vocale, on le neutralise ici.
     if (event.ctrlKey && (event.key === ';' || event.key === '.' || event.key === ':')) {
@@ -610,7 +638,7 @@ export function Composer({
         setTrigger(null)
         return
       }
-      if (event.key === 'Enter' && !event.shiftKey && paletteItems.count > 0) {
+      if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && paletteItems.count > 0) {
         event.preventDefault()
         const index = Math.min(paletteIndex, paletteItems.count - 1)
         if (trigger.mode === 'skills') handleSkillPick(paletteItems.skills[index]!)
@@ -622,12 +650,54 @@ export function Composer({
         return
       }
     }
-    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) {
+    if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && recallHistory(event)) return
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) {
       return
     }
 
     event.preventDefault()
     void handleSubmit()
+  }
+
+  function recallHistory(event: KeyboardEvent<HTMLDivElement>): boolean {
+    if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return false
+    const selection = fieldRef.current?.selection() ?? null
+    if (selection === null || selection[0] !== selection[1]) return false
+    const caret = selection[0]
+    const older = event.key === 'ArrowUp'
+    const scope = conversationId ?? `project:${project.id}`
+    const session = historyBrowseRef.current?.scope === scope ? historyBrowseRef.current : null
+    const current: HistoryEntry = { text: message, attachments: attachments.map((item) => item.attachment) }
+    if (session === null && conversationId === null) {
+      if (!older || !canBrowseOlder(null, current.text, caret)) return false
+      event.preventDefault()
+      void listProjectSentMessages(project.id).then((events) => {
+        if (historyBrowseRef.current !== null || messageRef.current !== current.text) return
+        applyHistoryStep(scope, sentMessages(events), null, current, true, caret)
+      }).catch(() => undefined)
+      return true
+    }
+    if (!applyHistoryStep(scope, session?.entries ?? history, session?.browse ?? null, current, older, caret)) return false
+    event.preventDefault()
+    return true
+  }
+
+  function applyHistoryStep(
+    scope: string,
+    entries: readonly HistoryEntry[],
+    browse: HistoryBrowse | null,
+    current: HistoryEntry,
+    older: boolean,
+    caret: number,
+  ): boolean {
+    const step = stepHistory(entries, browse, older ? 'older' : 'newer', current, caret)
+    if (step === null) return false
+    historyBrowseRef.current = step.browse === null ? null : { scope, browse: step.browse, entries }
+    onMessageChange(step.entry.text)
+    setAttachments(step.entry.attachments.map((attachment) => ({ id: crypto.randomUUID(), attachment })))
+    const recalledCaret = older ? 0 : step.entry.text.length
+    requestAnimationFrame(() => fieldRef.current?.focus(recalledCaret))
+    return true
   }
 
   async function handleCancel() {
@@ -645,6 +715,22 @@ export function Composer({
   }
 
   const composerModel = isNewConversation ? null : providerLabel
+  const [bandSlot, setBandSlot] = useState<HTMLDivElement | null>(null)
+  const inputLocked = isRunning && !canSteer
+  const showHints = message === '' && conversationId !== null && !inputLocked
+  const placeholder = inputLocked ? 'tour en cours…'
+    : canSteer ? 'L’agent travaille. Oriente-le sans l’arrêter : ta consigne lui arrive à sa prochaine étape.'
+    : isNewConversation ? 'Décris la tâche, ou tape $ pour un skill, @ pour un outil…'
+    : 'Réponds, ou lance la suite…'
+  const sendLabel = isSubmitting
+    ? isNewConversation ? 'Création…' : 'Envoi…'
+    : slash !== null ? (slash.kind === 'btw' ? 'Demander à part avec /btw' : 'Copier la conversation avec /fork')
+    : canSteer ? (continuesElsewhere ? 'Mettre en file' : 'Orienter')
+    : 'Envoyer'
+  const sendText = isSubmitting ? null
+    : slash !== null ? `/${slash.kind}`
+    : canSteer ? sendLabel
+    : null
 
   async function handleSidecarRestart() {
     setSidecarStalled('restarting')
@@ -675,6 +761,11 @@ export function Composer({
           </button>
         </div>
       ) : null}
+      {queuedContinueFor !== null && toast === null ? (
+        <div className="composer-toast is-info" role="status">
+          <span>@continue en file : à la fin du tour, l’agent rédige le brief puis ouvre la suite.</span>
+        </div>
+      ) : null}
       {toast !== null ? (
         <div className="composer-toast" role="alert">
           <span>{toast}</span>
@@ -689,200 +780,207 @@ export function Composer({
       ) : null}
 
       <form
-        className={`composer${isDragActive ? ' is-drag-active' : ''}${isTodoMode ? ' is-todo' : ''}`}
+        className={`composer${isDragActive ? ' is-drag-active' : ''}`}
         onSubmit={(event) => void handleSubmit(event)}
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={(event) => void handleDrop(event)}
       >
-        {contextGauge}
-        {isNewConversation && onTodoModeChange ? (
-          <div className="composer-topbar">
-            {isTodoMode ? <TodoFinishMenu value={finish} onChange={setFinish} /> : null}
-            {isNewConversation && onTodoModeChange ? (
-              <div className="composer-mode" role="group" aria-label="Destination du message">
-                <button type="button" className={!todoMode ? 'is-active' : ''} aria-pressed={!todoMode} onClick={() => onTodoModeChange(false)}>
-                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>
-                  Conversation
-                </button>
-                <button type="button" className={todoMode ? 'is-active' : ''} aria-pressed={todoMode} onClick={() => onTodoModeChange(true)}>
-                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m2.5 4 1.2 1.2L6 2.9M8 4h5.5M2.5 8.3l1.2 1.2L6 7.2M8 8.3h5.5M2.5 12.6l1.2 1.2L6 11.5M8 12.6h5.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                  Tâche
-                </button>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-        {attachments.length > 0 || pendingUploads > 0 ? (
-          <div className="composer-attachments" aria-label="Pièces jointes">
-            {attachments.map(({ id, attachment }) => (
-              isImageAttachment(attachment) ? (
-                <div className="composer-image" key={id}>
-                  <button
-                    type="button"
-                    className="composer-image-preview"
-                    onClick={() => onImageOpen?.(mediaUrl(attachment.name), attachment.originalName)}
-                    aria-label={`Agrandir ${attachment.originalName}`}
-                  >
-                    <img src={mediaUrl(attachment.name)} alt="" />
-                  </button>
-                  <button
-                    type="button"
-                    className="composer-image-remove"
-                    onClick={() => setAttachments((current) => current.filter((item) => item.id !== id))}
-                    aria-label={`Retirer ${attachment.originalName}`}
-                    title="Retirer la pièce jointe"
-                  >
-                    ×
-                  </button>
-                </div>
-              ) : (
-                <div className="composer-file" key={id}>
-                  <span className="composer-file-kind" aria-hidden="true">
-                    {attachment.originalName.split('.').pop()?.toUpperCase() ?? 'FICHIER'}
-                  </span>
-                  <span className="composer-file-name" title={attachment.originalName}>
-                    {attachment.originalName}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setAttachments((current) => current.filter((item) => item.id !== id))}
-                    aria-label={`Retirer ${attachment.originalName}`}
-                    title="Retirer la pièce jointe"
-                  >
-                    ×
-                  </button>
-                </div>
-              )
-            ))}
-            {pendingUploads > 0 ? (
-              <span className="composer-uploading">Import en cours…</span>
-            ) : null}
-          </div>
-        ) : null}
-
-        <div className="composer-input-wrap">
-          {trigger !== null ? (
-            <ComposerPalette
-              trigger={trigger}
-              items={paletteItems}
-              selectedIndex={Math.min(paletteIndex, Math.max(0, paletteItems.count - 1))}
-              onSelectedIndexChange={setPaletteIndex}
-              onSkillPick={handleSkillPick}
-              onToolPick={handleToolPick}
-              onConversationPick={handleConversationPick}
-              onAction={handlePaletteAction}
-              hasConversation={conversationId !== null}
-            />
-          ) : null}
-          <textarea
-            key={`composer-message-${focusRequest}`}
-            ref={textareaRef}
-            value={message}
-            onChange={(event) => {
-              onMessageChange(event.target.value)
-              syncPaletteTrigger(event.target.value, event.target.selectionStart)
-            }}
-            onKeyDown={handleKeyDown}
-            onKeyUp={(event) => {
-              if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) handleCaretSync()
-            }}
-            onClick={handleCaretSync}
-            onBlur={() => setTrigger(null)}
-            onPaste={(event) => void handlePaste(event)}
-            placeholder={isRunning && !canSteer ? 'tour en cours…' : ''}
-            aria-label="Message"
-            rows={2}
-            disabled={isRunning && !canSteer}
-            autoFocus={isNewConversation || focusRequest > 0}
+        {launchTick > 0 ? <span className="composer-launch" key={launchTick} aria-hidden="true" /> : null}
+        <div ref={setBandSlot} className="composer-band-slot" />
+        {trigger !== null ? (
+          <ComposerPalette
+            trigger={trigger}
+            items={paletteItems}
+            selectedIndex={Math.min(paletteIndex, Math.max(0, paletteItems.count - 1))}
+            onSelectedIndexChange={setPaletteIndex}
+            onSkillPick={handleSkillPick}
+            onToolPick={handleToolPick}
+            onConversationPick={handleConversationPick}
+            onAction={handlePaletteAction}
+            hasConversation={conversationId !== null}
           />
-          {message === '' && canSteer ? (
-            <div className="composer-placeholder" aria-hidden="true">
-              L’agent travaille. <span className="composer-ph-key">Oriente-le</span> sans l’arrêter : ta consigne lui arrive à sa prochaine étape.
-            </div>
-          ) : null}
-          {message === '' && !isRunning ? (
-            <div className="composer-placeholder" aria-hidden="true">
-              {isTodoMode ? <>{editingTodoId ? 'Modifie la tâche : la première ligne sert de titre' : 'Décris la tâche à empiler : la première ligne sert de titre'}</> : <>
-                Écris ton message, ou <span className="composer-ph-key">/</span> pour une action,{' '}
-                <span className="composer-ph-key">$</span> pour un skill,{' '}
-                <span className="composer-ph-key">@</span> pour un outil
-              </>}
-            </div>
-          ) : null}
-        </div>
-
-        {isDragActive ? (
-          <div className="composer-drop-hint" aria-live="polite">
-            Déposez vos fichiers ici
-          </div>
         ) : null}
+        <div className="composer-body">
+          {attachments.length > 0 || pendingUploads > 0 ? (
+            <div className="composer-attachments" aria-label="Pièces jointes">
+              {attachments.map(({ id, attachment }) => (
+                isImageAttachment(attachment) ? (
+                  <div className="composer-image" key={id}>
+                    <button
+                      type="button"
+                      className="composer-image-preview"
+                      onClick={() => onImageOpen?.(mediaUrl(attachment.name), attachment.originalName)}
+                      aria-label={`Agrandir ${attachment.originalName}`}
+                    >
+                      <img src={mediaUrl(attachment.name)} alt="" />
+                    </button>
+                    <button
+                      type="button"
+                      className="composer-image-remove"
+                      onClick={() => setAttachments((current) => current.filter((item) => item.id !== id))}
+                      aria-label={`Retirer ${attachment.originalName}`}
+                      title="Retirer la pièce jointe"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ) : (
+                  <div className="composer-file" key={id}>
+                    <span className="composer-file-kind" aria-hidden="true">
+                      {attachment.originalName.split('.').pop()?.toUpperCase() ?? 'FICHIER'}
+                    </span>
+                    <span className="composer-file-name" title={attachment.originalName}>
+                      {attachment.originalName}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setAttachments((current) => current.filter((item) => item.id !== id))}
+                      aria-label={`Retirer ${attachment.originalName}`}
+                      title="Retirer la pièce jointe"
+                    >
+                      ×
+                    </button>
+                  </div>
+                )
+              ))}
+              {pendingUploads > 0 ? (
+                <span className="composer-uploading">Import en cours…</span>
+              ) : null}
+            </div>
+          ) : null}
 
-        <div className="composer-actions">
-          <div className="composer-tools">
-            {isNewConversation ? (
-              <ConfigPanel
-                project={project}
-                quotas={quotas}
-                config={config}
-                memoryKey={project.id}
-                applyProjectDefault={initialConfig?.provider === undefined}
-                includeNestedRepositories={!isTodoMode}
-                onConfigChange={setConfig}
-                onReady={setConfigReady}
-                inheritedBranch={continuation?.branchLabel ?? null}
-              />
-            ) : null}
-            <input
-              ref={fileInputRef}
-              className="composer-file-input"
-              type="file"
-              accept="image/*,.csv,.doc,.docx,.json,.md,.pdf,.txt,.xls,.xlsx,.xml,.zip"
-              multiple
-              onChange={(event) => void handleFileInputChange(event)}
-              tabIndex={-1}
+          <div className="composer-input-wrap">
+            <ComposerField
+              ref={fieldRef}
+              value={message}
+              tokens={fieldTokens}
+              disabled={inputLocked}
+              autoFocus={isNewConversation || focusRequest > 0}
+              placeholder={placeholder}
+              onChange={handleFieldChange}
+              onCaretChange={(caret) => syncPaletteTrigger(messageRef.current, caret)}
+              onKeyDown={handleKeyDown}
+              onPaste={(event) => void handlePaste(event)}
+              onBlur={() => setTrigger(null)}
             />
-            <button
-              type="button"
-              className="composer-icon-button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={(isRunning && !canSteer) || pendingUploads > 0 || isSubmitting}
-              title="Joindre une ou plusieurs pièces jointes"
-              aria-label="Joindre"
-            >
-              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M9.5 4 5 8.5a2.1 2.1 0 0 0 3 3l4.5-4.5a3.5 3.5 0 0 0-5-5L3 6.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </button>
-            {conversationId !== null ? <QuickTodo conversationId={conversationId} /> : null}
-            {composerModel && provider ? (
-              <>
-                <span className="composer-tools-divider" aria-hidden="true" />
-                <span className={`composer-model is-${provider}`} title={`${provider} · ${composerModel}`}>
-                  <ProviderMark provider={provider} />
-                  {composerModel}
-                </span>
-              </>
+            {message === '' ? (
+              <div className={`composer-placeholder${inputLocked ? ' is-locked' : ''}`} aria-hidden="true">{placeholder}</div>
             ) : null}
           </div>
-          <div className="composer-send-group">
-            {isRunning && conversationId !== null ? (
+
+          {isDragActive ? (
+            <div className="composer-drop-hint" aria-live="polite">
+              Déposez vos fichiers ici
+            </div>
+          ) : null}
+
+          <div className="composer-actions">
+            <div className="composer-tools">
+              {isNewConversation ? (
+                <ConfigPanel
+                  project={project}
+                  quotas={quotas}
+                  config={config}
+                  memoryKey={project.id}
+                  applyProjectDefault={initialConfig?.provider === undefined}
+                  onConfigChange={setConfig}
+                  onReady={setConfigReady}
+                  inheritedBranch={continuation?.branchLabel ?? null}
+                />
+              ) : null}
+              <input
+                ref={fileInputRef}
+                className="composer-file-input"
+                type="file"
+                accept="image/*,.csv,.doc,.docx,.json,.md,.pdf,.txt,.xls,.xlsx,.xml,.zip"
+                multiple
+                onChange={(event) => void handleFileInputChange(event)}
+                tabIndex={-1}
+              />
               <button
                 type="button"
-                className="cancel-button"
-                onClick={() => void handleCancel()}
-                disabled={isCancelling}
+                className="composer-icon-button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={inputLocked || pendingUploads > 0 || isSubmitting}
+                title="Joindre une ou plusieurs pièces jointes"
+                aria-label="Joindre"
               >
-                {isCancelling ? 'Annulation…' : 'Annuler le tour'}
+                <Icon name="attachment" size={17} />
               </button>
+              <button
+                type="button"
+                className="composer-icon-button"
+                onClick={openVoiceSetup}
+                title="Conversation vocale avec l’agent de la Maison"
+                aria-label="Conversation vocale"
+              >
+                <Icon name="mic" size={17} />
+              </button>
+              {conversationId !== null && onAction ? (
+                <button
+                  type="button"
+                  className="composer-icon-button"
+                  onClick={() => void onAction('handoff')}
+                  title="Passer la main : id et consigne dans une nouvelle conversation"
+                  aria-label="Passer la main"
+                >
+                  <Icon name="swap" size={17} />
+                </button>
+              ) : null}
+              {composerModel && provider ? (
+                onAction ? (
+                  <button
+                    type="button"
+                    className={`composer-model is-${provider}`}
+                    onClick={() => void onAction('switch-model')}
+                    title="Changer de provider, de modèle ou d’effort"
+                  >
+                    <ProviderMark provider={provider} />
+                    {composerModel}
+                  </button>
+                ) : (
+                  <span className={`composer-model is-${provider}`} title={composerModel}>
+                    <ProviderMark provider={provider} />
+                    {composerModel}
+                  </span>
+                )
+              ) : null}
+            </div>
+            {showHints ? (
+              <div className="composer-hints" aria-hidden="true">
+                <span className="token">/ action</span>
+                <span className="token is-skill">$ skill</span>
+                <span className="token is-tool">@ outil</span>
+              </div>
             ) : null}
-            <button type="submit" className={`send-button${isRunning ? ' is-running' : ''}${isTodoMode ? ' is-todo' : ''}`} disabled={!canSubmit}>
-              {isSubmitting
-                ? isTodoMode ? (editingTodoId ? 'Enregistrement…' : 'Ajout…') : isNewConversation ? 'Création…' : 'Envoi…'
-                : isTodoMode ? (editingTodoId ? 'Enregistrer' : 'Empiler') : canSteer ? 'Orienter' : 'Envoyer'}
-              {!isSubmitting ? <kbd aria-hidden="true">⏎</kbd> : null}
-            </button>
+            <div className="composer-send-group">
+              <ComposerBandSlot value={bandSlot}>{contextGauge}</ComposerBandSlot>
+              {isRunning && conversationId !== null ? (
+                <button
+                  type="button"
+                  className="composer-icon-button cancel-button"
+                  onClick={() => void handleCancel()}
+                  disabled={isCancelling}
+                  title="Annuler le tour"
+                  aria-label={isCancelling ? 'Annulation…' : 'Annuler le tour'}
+                >
+                  <Icon name="stop" size={15} />
+                </button>
+              ) : null}
+              <button
+                type="submit"
+                className={`send-button${sendText !== null ? ' has-label' : ''}${isRunning ? ' is-running' : ''}`}
+                disabled={!canSubmit}
+                aria-label={sendLabel}
+                title={`${sendLabel} · Entrée`}
+              >
+                {sendText}
+                <Icon name="arrow-up" size={sendText !== null ? 16 : 18} />
+                {launchTick > 0 ? <span className="send-ripple" key={launchTick} aria-hidden="true" /> : null}
+              </button>
+            </div>
           </div>
         </div>
       </form>
@@ -891,10 +989,9 @@ export function Composer({
           provider={config.provider}
           model={config.model}
           quota={quotas[config.provider] ?? null}
-          isTodo={isTodoMode}
           onCancel={() => {
             setConfirmingLaunch(false)
-            textareaRef.current?.focus()
+            fieldRef.current?.focus()
           }}
           onConfirm={() => {
             setConfirmingLaunch(false)

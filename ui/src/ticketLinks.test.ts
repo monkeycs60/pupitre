@@ -43,3 +43,10 @@ test('l’index sert le même lien par clé et par id', () => {
   expect(index.get('TECH-24128')).toEqual(index.get('t1')!)
   expect(index.get('t1')!.mergeRequestUrl).toContain('/dashboard/merge_requests/search?')
 })
+
+test('porte le statut ClickUp et signale une MR encore ouverte', () => {
+  const inReview = { ...ticket, status: 'code review', refs: [{ ...ticket.refs[1]!, payload: { url: 'https://x/mr/1', state: 'opened' } }] } as TicketRow
+  expect(ticketLinksOf(inReview)).toMatchObject({ status: 'code review', mergeRequestOpen: true })
+  const merged = { ...inReview, status: '', refs: [{ ...ticket.refs[1]!, payload: { url: 'https://x/mr/1', state: 'merged' } }] } as TicketRow
+  expect(ticketLinksOf(merged)).toMatchObject({ status: null, mergeRequestOpen: false })
+})

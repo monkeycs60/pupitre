@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
-import { getProjectDashboard, getSentryInbox } from './api'
+import { useEffect, useRef, useState } from 'react'
+import { getProjectDashboard } from './api'
 import { reconnectDelayMs } from './backoff'
 import { webSocketUrl } from './transport'
-import type { DashboardPayload, SentryInboxPayload, TicketRow } from './types'
+import type { DashboardPayload, TicketRow } from './types'
 
 /**
  * Liens externes d'un ticket : la fiche ClickUp et les MR GitLab quand le
@@ -15,6 +15,9 @@ export interface TicketLinks {
   externalUrl: string | null
   mergeRequestUrl: string | null
   branch: string | null
+  /** Statut ClickUp tel qu'écrit par ClickUp (« code review », « in progress »…). */
+  status?: string | null
+  mergeRequestOpen?: boolean
 }
 
 /** Ce qu'il faut du tableau de bord pour viser le tableau GitLab plutôt qu'un
@@ -65,6 +68,8 @@ export function ticketLinksOf(ticket: TicketRow, gitlab?: GitLabContext): Ticket
       ? mergeRequestUrl
       : mergeRequestSearchUrl(ticket.key, gitlab) ?? mergeRequestUrl,
     branch: branch?.ref ?? null,
+    status: textValue(ticket.status),
+    mergeRequestOpen: ticket.refs.some((ref) => ref.kind === 'mr' && ref.payload.state === 'opened'),
   }
 }
 
@@ -82,47 +87,24 @@ export function ticketLinksIndex(
   return index
 }
 
-/** Permalink Sentry par shortId d'issue — le `origin_key` des conversations. */
-export function sentryLinksIndex(payload: Pick<SentryInboxPayload, 'issues'>): Map<string, string> {
-  const index = new Map<string, string>()
-  for (const issue of payload.issues) {
-    const shortId = textValue(issue.payload.shortId) ?? issue.sentry_issue_id
-    const permalink = textValue(issue.payload.permalink)
-    if (permalink !== null) index.set(shortId, permalink)
-  }
-  return index
-}
-
 const EMPTY_INDEX = new Map<string, TicketLinks>()
-const EMPTY_SENTRY_INDEX = new Map<string, string>()
 
-/** L'inbox Sentry se lit aussi en base : un chargement par projet. */
-export function useSentryLinks(projectId: string | undefined): Map<string, string> {
-  const [index, setIndex] = useState<Map<string, string>>(EMPTY_SENTRY_INDEX)
-
-  useEffect(() => {
-    setIndex(EMPTY_SENTRY_INDEX)
-    if (projectId === undefined) return
-    let ignore = false
-    const controller = new AbortController()
-    void getSentryInbox(projectId, controller.signal)
-      .then((payload) => { if (!ignore) setIndex(sentryLinksIndex(payload)) })
-      .catch(() => {
-        // Sans intégration Sentry, pas de liens d'issues.
-      })
-    return () => {
-      ignore = true
-      controller.abort()
-    }
-  }, [projectId])
-
-  return index
+export function sameTicketLinks(left: Map<string, TicketLinks>, right: Map<string, TicketLinks>): boolean {
+  if (left.size !== right.size) return false
+  for (const [key, links] of right) {
+    const other = left.get(key)
+    if (other === undefined || JSON.stringify(other) !== JSON.stringify(links)) return false
+  }
+  return true
 }
 
 /** Le tableau de bord se lit en base côté sidecar : l'appel est bon marché,
- *  un chargement par projet suffit. */
-export function useTicketLinks(projectId: string | undefined): Map<string, TicketLinks> {
+ *  un chargement par projet suffit. `onChange` ne part que pour un changement
+ *  survenu après le premier chargement du projet. */
+export function useTicketLinks(projectId: string | undefined, onChange?: () => void): Map<string, TicketLinks> {
   const [index, setIndex] = useState<Map<string, TicketLinks>>(EMPTY_INDEX)
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
 
   useEffect(() => {
     setIndex(EMPTY_INDEX)
@@ -131,9 +113,15 @@ export function useTicketLinks(projectId: string | undefined): Map<string, Ticke
     let socket: WebSocket | null = null
     let retryTimer: ReturnType<typeof setTimeout> | undefined
     let failedAttempts = 0
+    let applied: Map<string, TicketLinks> | null = null
     const controller = new AbortController()
     const apply = (payload: DashboardPayload) => {
-      if (!ignore) setIndex(ticketLinksIndex(payload))
+      if (ignore) return
+      const next = ticketLinksIndex(payload)
+      const changed = applied !== null && !sameTicketLinks(applied, next)
+      applied = next
+      setIndex((current) => (sameTicketLinks(current, next) ? current : next))
+      if (changed) onChangeRef.current?.()
     }
     const connect = () => {
       if (ignore) return

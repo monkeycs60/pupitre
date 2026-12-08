@@ -55,11 +55,24 @@ export function parseClaudeLine(line: string, provider: Provider = "claude"): Ap
       break;
     }
     case "user": {
+      if (obj.isReplay === true) {
+        const remote = remoteUserMessage(obj);
+        if (remote) out.push(remote);
+        break;
+      }
       const content = (obj.message as any)?.content ?? [];
+      if (typeof content === "string") {
+        const superseded = stopHookFeedback(content);
+        if (superseded) out.push(superseded);
+        break;
+      }
       if (!Array.isArray(content)) break;
       for (const block of content) {
         if (!block || typeof block !== "object") continue;
-        if (block.type === "tool_result") {
+        if (block.type === "text" && typeof block.text === "string") {
+          const superseded = stopHookFeedback(block.text);
+          if (superseded) out.push(superseded);
+        } else if (block.type === "tool_result") {
           const blocks = Array.isArray(block.content) ? block.content : [];
           const inlineImages = blocks.flatMap((item: any) => {
             const source = item?.type === "image" ? item.source : null;
@@ -126,6 +139,7 @@ export function parseClaudeLine(line: string, provider: Provider = "claude"): Ap
           outputTokens: numberOrZero(usage.output_tokens),
           ...(contextTokens > 0 ? { contextTokens } : {}),
           ...(contextWindowTokens > 0 ? { contextWindowTokens } : {}),
+          ...(typeof obj.total_cost_usd === "number" && Number.isFinite(obj.total_cost_usd) ? { costUsd: obj.total_cost_usd } : {}),
         });
       }
       out.push(
@@ -166,6 +180,34 @@ export function createClaudeLineParser(
     if (obj?.type === "result" && queued.size > 0) return [];
     return parseClaudeLine(line, provider);
   };
+}
+
+/**
+ * `--replay-user-messages` renvoie aussi les messages écrits par Pupitre sur
+ * stdin, sans `origin`. Seuls ceux marqués `origin.kind === "human"` viennent
+ * de claude.ai ou de l'app mobile.
+ */
+function remoteUserMessage(obj: Record<string, unknown>): AppEvent | null {
+  const origin = obj.origin as { kind?: unknown } | undefined;
+  if (origin?.kind !== "human") return null;
+  const content = (obj.message as any)?.content;
+  const text = typeof content === "string"
+    ? content
+    : Array.isArray(content)
+      ? content
+          .filter((block: any) => block?.type === "text" && typeof block.text === "string")
+          .map((block: any) => block.text as string)
+          .join("\n\n")
+      : "";
+  if (!text.trim()) return null;
+  return { type: "user-message", text, images: [], remote: true };
+}
+
+const STOP_HOOK_FEEDBACK = "Stop hook feedback:";
+
+function stopHookFeedback(text: string): AppEvent | null {
+  if (!text.startsWith(STOP_HOOK_FEEDBACK)) return null;
+  return { type: "reply-superseded", reason: text.slice(STOP_HOOK_FEEDBACK.length).trim() };
 }
 
 function numberOrZero(value: unknown): number {

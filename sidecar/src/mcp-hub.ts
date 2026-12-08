@@ -16,6 +16,8 @@ const HUB_PROTOCOL_VERSION = "2025-06-18";
 /** Serveurs qui tiennent un navigateur ou une session : un par agent. */
 const STATEFUL_SERVER = /playwright|puppeteer|browsermcp|chrome-devtools|selenium|browser/i;
 
+const VOICE_LOADED_SERVER = "vrac";
+
 type JsonRpcId = string | number;
 type JsonRpcMessage = {
   jsonrpc?: string;
@@ -362,13 +364,15 @@ export class McpHub {
   private readonly token = randomUUID();
   private readonly upstreams = new Map<string, Upstream>();
   private port: (() => number) | null = null;
+  private isVoiceCall: (conversationId: string) => boolean = () => false;
 
   constructor(
     private readonly options: { idleMs?: number; home?: string } = {},
   ) {}
 
-  attach(port: () => number): void {
+  attach(port: () => number, isVoiceCall: (conversationId: string) => boolean = () => false): void {
     this.port = port;
+    this.isVoiceCall = isVoiceCall;
   }
 
   private get enabled(): boolean {
@@ -381,18 +385,28 @@ export class McpHub {
    * sélection, seulement les remplacements : le CLI garde le reste de sa
    * configuration, connecteurs claude.ai et plugins compris.
    */
-  claudeServers(cwd: string, selected: Record<string, unknown> | null): Record<string, unknown> {
+  claudeServers(cwd: string, selected: Record<string, unknown> | null, conversationId?: string): Record<string, unknown> {
     if (!this.enabled) return selected ?? {};
+    const voiceCall = conversationId !== undefined && this.isVoiceCall(conversationId);
     const servers = selected ?? claudeLoadedServers(cwd, this.home);
     const userServers = readJson(join(this.home, ".claude.json"))?.mcpServers ?? {};
     const shared: Record<string, unknown> = {};
     for (const [name, definition] of Object.entries(servers)) {
       const stdio = stdioDefinition(definition);
-      if (stdio === null || !isShareable(stdio)) continue;
-      const fromUser = sameDefinition(userServers[name], definition);
-      shared[name] = { type: "http", url: this.register(name, { ...stdio, cwd: fromUser ? this.home : cwd }) };
+      if (stdio !== null && isShareable(stdio)) {
+        const fromUser = sameDefinition(userServers[name], definition);
+        shared[name] = { type: "http", url: this.register(name, { ...stdio, cwd: fromUser ? this.home : cwd }) };
+      }
+      if (voiceCall && name === VOICE_LOADED_SERVER) {
+        shared[name] = { ...(shared[name] ?? definition) as object, alwaysLoad: true };
+      }
     }
     return selected === null ? shared : { ...selected, ...shared };
+  }
+
+  claudeEnv(conversationId?: string): Record<string, string> {
+    const voiceCall = conversationId !== undefined && this.isVoiceCall(conversationId);
+    return voiceCall ? { CLAUDE_CODE_MCP_STARTUP_WAIT_MS: "0" } : {};
   }
 
   /**
@@ -442,7 +456,7 @@ export class McpHub {
   }
 
   private async handlePupitre(request: Request, conversationId: string, port: number): Promise<Response> {
-    const server = createPupitreServer({ conversationId, port });
+    const server = createPupitreServer({ conversationId, port, voiceCall: this.isVoiceCall(conversationId) });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     try {

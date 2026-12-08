@@ -14,11 +14,13 @@ import {
   parseModelJson,
   sanitizeDraft,
 } from "../src/jarvis-answer";
-import { jevRouter, type JarvisRouter, type RouterVerdict, type SearchChoice } from "../src/jarvis-router";
-import { JarvisContextBuilder, MAX_SEARCH_OPTIONS, searchTerms, type JarvisContext, type JarvisSearchOption } from "../src/jarvis-context";
+import { jevRouter, type JarvisRouter } from "../src/jarvis-router";
+import { JarvisContextBuilder, searchTerms, type JarvisContext } from "../src/jarvis-context";
 import {
+  cerebrasJarvisGenerator,
   claudeJarvisGenerator,
   JarvisService,
+  type JarvisCost,
   type JarvisDeps,
   type JarvisGenerationInput,
   type JarvisGenerator,
@@ -205,41 +207,8 @@ function recording(answer: (input: JarvisGenerationInput) => unknown) {
   return { calls, generate };
 }
 
-type FakeVerdict = Pick<RouterVerdict, "plan" | "probability"> & Partial<RouterVerdict>;
-
-function fakeRouter(
-  decide: (input: Parameters<JarvisRouter["decide"]>[0]) => Promise<FakeVerdict>,
-  ready = true,
-  choose: JarvisRouter["choose"] = async () => { throw new Error("Jev ne devait pas choisir"); },
-): JarvisRouter {
-  return {
-    ready: () => ready,
-    decide: async (input) => ({ search: false, searchProbability: 0, overview: null, overviewProbability: 0, ...await decide(input) }),
-    choose,
-  };
-}
-
-/** Jev reconnaît une recherche et répond avec le classement donné, en recevant les options du service. */
-function searchingRouter(pick: (options: JarvisSearchOption[]) => SearchChoice) {
-  const seen: JarvisSearchOption[][] = [];
-  const router = fakeRouter(
-    async () => ({ plan: false, probability: 0.04, search: true, searchProbability: 0.93 }),
-    true,
-    async ({ options }) => {
-      seen.push(options);
-      return pick(options);
-    },
-  );
-  return { router, seen };
-}
-
-function ranked(options: JarvisSearchOption[], probabilities: Record<string, number>, none = 0): SearchChoice {
-  return {
-    ranking: options
-      .map((option) => ({ alias: option.alias, probability: probabilities[option.title] ?? 0 }))
-      .sort((left, right) => right.probability - left.probability),
-    none,
-  };
+function fakeRouter(decide: JarvisRouter["decide"], ready = true): JarvisRouter {
+  return { ready: () => ready, decide };
 }
 
 async function settled(jarvis: JarvisService, id: string): Promise<JarvisJob> {
@@ -310,6 +279,27 @@ test("la recherche retrouve la conversation par ses messages, sans la corbeille 
   expect(entry.excerpts.every((excerpt) => excerpt.matched)).toBe(true);
   expect(entry.excerpts.some((excerpt) => excerpt.id === f.subtaskEvent)).toBe(false);
   expect(entry.excerpts[1]).toMatchObject({ role: "agent" });
+});
+
+test("une conversation archivée se cherche comme une active, garde son vrai statut et porte la mention « archivée »", () => {
+  const f = fixture();
+  f.conversations.setArchived(f.pagination.id, true);
+  const context = buildContext(f, "le bug de pagination des affiliés");
+  const entry = context.conversations.find((item) => item.id === f.pagination.id)!;
+
+  expect(context.conversations.filter((item) => item.tags.includes("match"))[0]!.id).toBe(f.pagination.id);
+  expect(entry).toMatchObject({ status: "unread", archived: true });
+  const prompt = jarvisPrompt(context, { orchestrate: false });
+  expect(prompt).toContain("Une conversation archivée compte autant qu'une active");
+  expect(prompt.split("\n").find((line) => line.startsWith(`[${entry.alias}]`))).toContain("statut : non lue · archivée");
+
+  const draft = sanitizeDraft({
+    text: "C'est dans la conversation archivée.",
+    results: [{ conversation: entry.alias, reason: "Le curseur y est corrigé." }],
+    actions: [{ kind: "archive", label: "Archiver", why: "", conversations: [entry.alias] }],
+  }, context);
+  expect(draft.actions).toEqual([]);
+  expect(finalizeAnswer(draft, context, 1).results[0]).toMatchObject({ conversationId: f.pagination.id, status: "unread", archived: true });
 });
 
 test("le contexte relie un serveur au worktree de sa conversation et donne à chaque conversation son statut", () => {
@@ -508,7 +498,7 @@ test("auto : Haiku suffit pour une question simple", async () => {
 
   expect(calls.map((call) => call.model)).toEqual(["haiku-5.5"]);
   expect(decided).toEqual([{ question: "qui m'attend ?", history: [] }]);
-  expect(job.route).toEqual({ model: "haiku-5.5", effort: "high", label: "Haiku 5.5 · rapide", reason: "Question simple : Haiku 5.5 a suffi.", escalated: false, by: "haiku" });
+  expect(job.route).toEqual({ model: "haiku-5.5", effort: "high", label: "Haiku 5.5 · rapide", reason: "Question simple : Haiku 5.5 a suffi.", escalated: false, by: "fast" });
   expect(job.steps.map((step) => step.label)).toEqual([
     "Lire l'état des agents",
     "Chercher dans les conversations",
@@ -557,7 +547,7 @@ test("auto : Haiku demande un plan, Opus reprend avec son brouillon", async () =
     label: "Opus 5.5 · orchestration",
     reason: "Il faut rédiger deux briefs d'agents.",
     escalated: true,
-    by: "haiku",
+    by: "fast",
   });
   expect(job.answer?.text).toBe("Voici le plan en deux conversations.");
   expect(job.answer?.actions.map((action) => action.kind)).toEqual(["new-conversation", "new-conversation"]);
@@ -602,7 +592,7 @@ test("auto : si Opus échoue, la réponse de Haiku est gardée", async () => {
     label: "Haiku 5.5 · rapide",
     reason: "Opus 5.5 n'a pas abouti : la réponse de Haiku 5.5 est conservée.",
     escalated: false,
-    by: "haiku",
+    by: "fast",
   });
   expect(job.steps.find((step) => step.label === "Opus 5.5 prépare le plan")).toMatchObject({ state: "error", detail: "quota épuisé" });
 });
@@ -623,7 +613,7 @@ test("la recherche sémantique du projet ouvert ajoute ses candidates, et s'effa
   const billing = f.conversations.get(f.billing.id)!;
   const semanticSearch = {
     search: async (): Promise<SemanticSearchResponse> => ({
-      results: [{ conversation: billing, reason: "Parle des factures du mois.", match: "strong" }],
+      results: [{ conversation: billing, reason: "Parle des factures du mois.", match: "strong", score: 88 }],
       reranked: true,
     }),
   };
@@ -714,10 +704,10 @@ test("les jobs expirent après 30 minutes et la file garde les 50 derniers", asy
     return new Promise(() => {});
   }, { now: () => now });
 
-  const first = jarvis.ask({ question: "a", projectId: null, conversationId: null, history: [], mode: "fast", shortcut: null });
+  const first = jarvis.ask({ question: "a", projectId: null, conversationId: null, history: [], mode: "fast" });
   const ids = [first.id];
   for (let index = 0; index < 50; index++) {
-    ids.push(jarvis.ask({ question: `q${index}`, projectId: null, conversationId: null, history: [], mode: "fast", shortcut: null }).id);
+    ids.push(jarvis.ask({ question: `q${index}`, projectId: null, conversationId: null, history: [], mode: "fast" }).id);
   }
   expect(jarvis.get(first.id)).toBeNull();
   expect(first.status).toBe("cancelled");
@@ -783,16 +773,16 @@ test("auto : Haiku annonce un plan dès ses premiers mots, il est coupé et Opus
   expect(calls.map((call) => call.model)).toEqual(["haiku-5.5", "opus-5.5"]);
   expect(calls[1]!.prompt).not.toContain("BROUILLON DU PREMIER PASSAGE");
   expect(job.status).toBe("done");
-  expect(job.route).toMatchObject({ model: "opus-5.5", reason: "Deux agents à briefer.", escalated: true, by: "haiku" });
+  expect(job.route).toMatchObject({ model: "opus-5.5", reason: "Deux agents à briefer.", escalated: true, by: "fast" });
   expect(job.steps.find((step) => step.label === "Haiku 5.5 rédige la réponse")?.detail).toContain("passe la main à Opus 5.5");
   expect(job.answer?.text).toBe("Voici le plan.");
 });
 
 test("la raison d'escalade se lit dès qu'elle est complète, pas avant", () => {
-  expect(earlyEscalation('{"needsOrchestration":true,"orchestrationReason":"Deux agents')).toBeNull();
-  expect(earlyEscalation('```json\n{"needsOrchestration":true,"orchestrationReason":"Deux agents.",')).toBe("Deux agents.");
-  expect(earlyEscalation('{"needsOrchestration":true,"orchestrationReason":null,')).toBe("Haiku 5.5 juge que la demande appelle un plan.");
-  expect(earlyEscalation('{"needsOrchestration":false,"orchestrationReason":null,')).toBeNull();
+  expect(earlyEscalation('{"needsOrchestration":true,"orchestrationReason":"Deux agents', "Haiku 5.5")).toBeNull();
+  expect(earlyEscalation('```json\n{"needsOrchestration":true,"orchestrationReason":"Deux agents.",', "Haiku 5.5")).toBe("Deux agents.");
+  expect(earlyEscalation('{"needsOrchestration":true,"orchestrationReason":null,', "Haiku 5.5")).toBe("Haiku 5.5 juge que la demande appelle un plan.");
+  expect(earlyEscalation('{"needsOrchestration":false,"orchestrationReason":null,', "Haiku 5.5")).toBeNull();
 });
 
 test("la préchauffe lance le modèle du mode choisi dans le dossier du projet", async () => {
@@ -851,7 +841,7 @@ test("auto : si Opus échoue après Jev, Haiku répond à sa place", async () =>
   expect(calls.map((call) => call.model)).toEqual(["opus-5.5", "haiku-5.5"]);
   expect(job.status).toBe("done");
   expect(job.answer?.text).toBe("Réponse de secours.");
-  expect(job.route).toMatchObject({ model: "haiku-5.5", by: "haiku", reason: "Opus 5.5 n'a pas abouti : Haiku 5.5 répond à sa place." });
+  expect(job.route).toMatchObject({ model: "haiku-5.5", by: "fast", reason: "Opus 5.5 n'a pas abouti : Haiku 5.5 répond à sa place." });
   expect(job.steps.find((step) => step.label === "Opus 5.5 prépare le plan")).toMatchObject({ state: "error", detail: "pas de réponse" });
   expect(job.steps.find((step) => step.label === "Haiku 5.5 rédige la réponse")?.state).toBe("done");
 });
@@ -870,7 +860,7 @@ test("auto : un plan vu par Jev pendant que Haiku écrit coupe Haiku", async () 
     await Bun.sleep(20);
     return { plan: true, probability: 0.81 };
   });
-  const jarvis = service(f, generate, { router, routerWaitMs: 1 });
+  const jarvis = service(f, generate, { router });
   const job = await settled(jarvis, await startJob(jarvis, { question: "archive les conversations terminées" }));
 
   expect(calls.map((call) => call.model)).toEqual(["haiku-5.5", "opus-5.5"]);
@@ -885,7 +875,7 @@ test("auto : sans verdict de Jev, Haiku répond seul et la trace dit pourquoi", 
   const failing = service(f, generate, { router: fakeRouter(async () => { throw new Error("TypeSafe HTTP 429"); }) });
   const job = await settled(failing, await startJob(failing, { question: "qui m'attend ?" }));
   const choice = job.steps.find((step) => step.label === "Choisir le modèle");
-  expect(job.route).toMatchObject({ model: "haiku-5.5", escalated: false, by: "haiku" });
+  expect(job.route).toMatchObject({ model: "haiku-5.5", escalated: false, by: "fast" });
   expect(choice?.state).toBe("skipped");
   expect(choice?.detail).toContain("Jev n'a pas répondu");
 
@@ -895,7 +885,6 @@ test("auto : sans verdict de Jev, Haiku répond seul et la trace dit pourquoi", 
       routerSignal = signal;
       return new Promise(() => {});
     }),
-    routerWaitMs: 1,
   });
   const late = await settled(slow, await startJob(slow, { question: "qui m'attend ?" }));
   expect(late.steps.find((step) => step.label === "Choisir le modèle")).toMatchObject({ state: "skipped", detail: "Haiku 5.5 a répondu avant Jev." });
@@ -922,17 +911,14 @@ test("auto : sans clé TypeSafe, Jev n'est pas appelé et la trace le dit", asyn
   });
 });
 
-test("Jev reçoit la demande, montre les deux derniers échanges au seul plan, et décide « plan » à partir de 0,6", async () => {
+test("Jev reçoit la demande et les deux derniers échanges, et décide « plan » à partir de 0,6", async () => {
   const requests: Array<{ url: string; init: RequestInit }> = [];
   let probability: unknown = 0.6;
-  let explicit: unknown = 0.8;
-  let waiting: unknown = 0.1;
-  let running: unknown = 0.2;
   let status = 200;
   const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
     requests.push({ url: String(url), init: init! });
     return status === 200
-      ? Response.json({ model: "jev-1.14.0", answers: { plan: { type: "noul", noul: probability }, explicit: { type: "noul", noul: explicit }, waiting: { type: "noul", noul: waiting }, running: { type: "noul", noul: running } }, usage: { input_tokens: 420, output_tokens: 1 } })
+      ? Response.json({ model: "jev-1.14.0", answers: { plan: { type: "noul", noul: probability } }, usage: { input_tokens: 420, output_tokens: 1 } })
       : new Response("trop de requêtes", { status });
   }) as unknown as typeof fetch;
   let key: string | null = "cle-test";
@@ -945,52 +931,25 @@ test("Jev reçoit la demande, montre les deux derniers échanges au seul plan, e
   ];
 
   expect(await router.decide({ question: "archive-les", history, signal })).toEqual({
-    plan: true, probability: 0.6, search: false, searchProbability: 0.2, overview: null, overviewProbability: 0.2,
+    plan: true,
+    probability: 0.6,
+    usage: { model: "jev-latest", inputTokens: 420, outputTokens: 1 },
   });
   expect(requests[0]!.url).toBe("https://api.typesafe.ai/v1/systemone");
   expect(requests[0]!.init.method).toBe("POST");
   expect((requests[0]!.init.headers as Record<string, string>).authorization).toBe("Bearer cle-test");
   const body = JSON.parse(String(requests[0]!.init.body)) as {
     model: string;
-    state: { request: string };
-    questions: {
-      plan: { type: string; instructions: { previous_exchanges: Array<{ role: string; text: string }> } };
-      explicit: { type: string; instructions: string };
-      waiting: { type: string; instructions: string };
-      running: { type: string; instructions: string };
-    };
+    state: { request: string; previous_exchanges: Array<{ role: string; text: string }> };
+    questions: { plan: { type: string } };
   };
   expect(body.model).toBe("jev-latest");
-  expect(body.state).toEqual({ request: "archive-les" });
-  expect(body.questions.plan.instructions.previous_exchanges.map((entry) => [entry.role, entry.text.length])).toEqual([["jarvis", 15], ["user", 600]]);
-  for (const question of [body.questions.explicit, body.questions.waiting, body.questions.running]) {
-    expect(JSON.stringify(question)).not.toContain("trouve les doublons");
-    expect(typeof question.instructions).toBe("string");
-  }
+  expect(body.state.request).toBe("archive-les");
+  expect(body.state.previous_exchanges.map((entry) => [entry.role, entry.text.length])).toEqual([["jarvis", 15], ["user", 600]]);
   expect(body.questions.plan.type).toBe("noul");
-  expect(body.questions.explicit.type).toBe("noul");
-  expect(body.questions.waiting.type).toBe("noul");
-  expect(body.questions.running.type).toBe("noul");
 
   probability = 0.59;
-  explicit = 0.5;
-  expect(await router.decide({ question: "ouvre", history: [], signal })).toMatchObject({ plan: false, probability: 0.59, search: true, searchProbability: 0.5 });
-  explicit = 0.51;
-  expect(await router.decide({ question: "ouvre", history: [], signal })).toMatchObject({ plan: false, probability: 0.59, search: false, searchProbability: 0.49 });
-  explicit = undefined;
-  await expect(router.decide({ question: "ouvre", history: [], signal })).rejects.toThrow("sans probabilité");
-  explicit = 0.8;
-  waiting = 0.75;
-  expect(await router.decide({ question: "qui m'attend ?", history: [], signal })).toMatchObject({ overview: "waiting", overviewProbability: 0.75 });
-  waiting = 0.8;
-  running = 0.9;
-  expect(await router.decide({ question: "quels agents tournent ?", history: [], signal })).toMatchObject({ overview: "running", overviewProbability: 0.9 });
-  waiting = 0.74;
-  running = 0.7;
-  expect(await router.decide({ question: "à valider ?", history: [], signal })).toMatchObject({ overview: null, overviewProbability: 0.74 });
-  running = undefined;
-  await expect(router.decide({ question: "ouvre", history: [], signal })).rejects.toThrow("sans probabilité");
-  running = 0.2;
+  expect(await router.decide({ question: "ouvre", history: [], signal })).toMatchObject({ plan: false, probability: 0.59 });
   probability = "oui";
   await expect(router.decide({ question: "ouvre", history: [], signal })).rejects.toThrow("sans probabilité");
   status = 429;
@@ -1001,438 +960,153 @@ test("Jev reçoit la demande, montre les deux derniers échanges au seul plan, e
   await expect(router.decide({ question: "ouvre", history: [], signal })).rejects.toThrow("clé TypeSafe absente");
 });
 
-const SEARCH_TRACE = ["Lire l'état des agents", "Chercher dans les conversations", "Jev cherche la conversation"];
-
-test("auto : Jev reconnaît une recherche et désigne la conversation, sans appeler Claude", async () => {
+test("Qwen 3.8 sur Cerebras répond en premier quand il est le modèle rapide", async () => {
   const f = fixture();
-  const { calls, generate } = recording(() => ({ text: "ne doit pas servir", results: [], actions: [] }));
-  const { router, seen } = searchingRouter((options) => ranked(options, { "Bug pagination des affiliés": 0.8, "Déploiement de la recette": 0.17, "Refonte du composer": 0.03 }));
-  const semanticCalls: string[] = [];
+  const { calls, generate } = recording(() => ({ text: "Personne ne t'attend.", results: [], actions: [], needsOrchestration: false }));
+  const jarvis = service(f, generate, { fastModel: () => "qwen-3.8" });
+  const job = await settled(jarvis, await startJob(jarvis, { question: "qui m'attend ?" }));
+
+  expect(calls.map((call) => call.model)).toEqual(["qwen-3.8"]);
+  expect(job.route).toEqual({ model: "qwen-3.8", effort: "high", label: "Qwen 3.8 · Cerebras", reason: "Question simple : Qwen 3.8 a suffi.", escalated: false, by: "fast" });
+  expect(job.steps.map((step) => step.label)).toContain("Qwen 3.8 rédige la réponse");
+});
+
+test("Cerebras en échec : Haiku 5.5 prend le relais et la trace garde l'erreur", async () => {
+  const f = fixture();
+  const calls: string[] = [];
+  const generate: JarvisGenerator = async ({ model }) => {
+    calls.push(model);
+    if (model === "qwen-3.8") throw new Error("Cerebras HTTP 429 : trop de requêtes");
+    return JSON.stringify({ text: "ok", results: [], actions: [], needsOrchestration: false });
+  };
+  const jarvis = service(f, generate, { fastModel: () => "qwen-3.8" });
+  const job = await settled(jarvis, await startJob(jarvis, { question: "qui m'attend ?" }));
+
+  expect(job.status).toBe("done");
+  expect(calls).toEqual(["qwen-3.8", "haiku-5.5"]);
+  expect(job.route).toMatchObject({ model: "haiku-5.5", reason: "Question simple : Haiku 5.5 a suffi.", by: "fast" });
+  expect(job.steps.find((step) => step.label === "Qwen 3.8 rédige la réponse")).toMatchObject({ state: "error", detail: "Cerebras HTTP 429 : trop de requêtes" });
+  expect(job.steps.find((step) => step.label === "Haiku 5.5 rédige la réponse")).toMatchObject({ state: "done" });
+});
+
+test("les conversations proches s'affichent avec leur certitude avant la réponse du modèle", async () => {
+  const f = fixture();
+  const billing = f.conversations.get(f.billing.id)!;
   const semanticSearch = {
-    search: async (query: string): Promise<SemanticSearchResponse> => {
-      semanticCalls.push(query);
-      return { results: [], reranked: false };
-    },
+    search: async (): Promise<SemanticSearchResponse> => ({
+      results: [{ conversation: billing, reason: "Parle des factures du mois.", match: "strong", score: 91 }],
+      reranked: true,
+    }),
   };
-  const jarvis = service(f, generate, { router, semanticSearch });
-  const job = await settled(jarvis, await startJob(jarvis, { question: "où on a corrigé la pagination des affiliés ?", projectId: f.pupitre.id }));
+  let release!: () => void;
+  const answered = new Promise<void>((resolve) => { release = resolve; });
+  const generate: JarvisGenerator = async ({ prompt }) => {
+    await answered;
+    return JSON.stringify({ text: "C'est ici.", results: [{ conversation: aliasIn(prompt, "Ancienne facturation") }], actions: [] });
+  };
+  const jarvis = service(f, generate, { semanticSearch });
+  const id = await startJob(jarvis, { question: "les factures du mois", projectId: f.pupitre.id, mode: "fast" });
+  for (let attempt = 0; attempt < 200 && jarvis.get(id)!.preview.length === 0; attempt++) await Bun.sleep(5);
 
-  expect(calls).toEqual([]);
-  expect(semanticCalls).toEqual([]);
-  expect(job.status).toBe("done");
-  expect(job.route).toMatchObject({ model: "jev", effort: null, by: "router", escalated: false });
-  expect(job.route?.reason).toBe("Recherche reconnue à 93 %, conversation désignée à 80 %.");
-  expect(job.steps.map((step) => step.label)).toEqual(SEARCH_TRACE);
-  expect(job.steps[2]).toMatchObject({ state: "done" });
-  expect(job.steps[2]?.detail).toMatch(/^Recherche reconnue à 93 % · \d+ conversations comparées en /);
+  const running = jarvis.get(id)!;
+  expect(running.status).toBe("running");
+  expect(running.preview).toEqual([{
+    conversationId: billing.id,
+    projectId: f.pupitre.id,
+    projectName: "Pupitre",
+    title: billing.title,
+    reason: "Parle des factures du mois.",
+    score: 91,
+  }]);
 
-  expect(job.answer?.text).toBe("Meilleure piste : « Bug pagination des affiliés », dans Affilae. Une autre conversation reste plausible.");
-  expect(job.answer?.actions).toEqual([]);
-  expect(job.answer?.results.map((result) => result.title)).toEqual(["Bug pagination des affiliés", "Déploiement de la recette"]);
-  const [best] = job.answer!.results;
-  expect(best).toMatchObject({ conversationId: f.pagination.id, projectId: f.affilae.id, projectName: "Affilae" });
-  expect(best!.events.map((event) => event.id)).toEqual(expect.arrayContaining([f.pagination.events[0]!]));
-  expect(best!.events.map((event) => event.id)).not.toContain(f.subtaskEvent);
-
-  const titles = seen[0]!.map((option) => option.title);
-  expect(titles[0]).toBe("Bug pagination des affiliés");
-  expect(titles).not.toContain("Pagination abandonnée");
-  expect(seen[0]![0]!.passages.length).toBeGreaterThan(0);
-  expect(new Set(seen[0]!.map((option) => option.alias)).size).toBe(titles.length);
+  release();
+  const job = await settled(jarvis, id);
+  expect(job.answer?.results.map((result) => [result.conversationId, result.score])).toEqual([[billing.id, 91]]);
 });
 
-test("Jev surligne les passages qu'il retient, sinon ceux de la recherche", async () => {
+test("la préchauffe ne lance rien quand Qwen 3.8 répond en premier, sauf Opus en orchestration", async () => {
   const f = fixture();
-  const { generate } = recording(() => ({ text: "x", results: [], actions: [] }));
-  const eventIds = f.pagination.events;
-  const { router } = searchingRouter((options) => ({
-    ranking: options.map((option) => option.title === "Bug pagination des affiliés"
-      ? { alias: option.alias, probability: 0.9, passages: [eventIds[1]!, 999_999] }
-      : { alias: option.alias, probability: 0 }),
-    none: 0,
-  }));
-  const jarvis = service(f, generate, { router });
-  const job = await settled(jarvis, await startJob(jarvis, { question: "la pagination des affiliés" }));
-
-  expect(job.answer?.results[0]?.events.map((event) => event.id)).toEqual([eventIds[1]!]);
+  const warmed: Array<{ model: string; cwd: string }> = [];
+  const jarvis = service(f, recording(() => ({ text: "", results: [], actions: [] })).generate, { prewarm: (input) => warmed.push(input), fastModel: () => "qwen-3.8" });
+  jarvis.warm(f.affilae.id, "auto");
+  jarvis.warm(f.affilae.id, "fast");
+  jarvis.warm(null, "orchestrate");
+  expect(warmed).toEqual([{ model: "opus-5.5", cwd: homedir() }]);
 });
 
-test("auto : une seule conversation désignée s'annonce comme trouvée", async () => {
-  const f = fixture();
-  const { calls, generate } = recording(() => ({ text: "x", results: [], actions: [] }));
-  const { router } = searchingRouter((options) => ranked(options, { "Refonte du composer": 0.97 }));
-  const jarvis = service(f, generate, { router });
-  const job = await settled(jarvis, await startJob(jarvis, { question: "la refonte du composer" }));
-
-  expect(calls).toEqual([]);
-  expect(job.answer?.text).toBe("Trouvée : « Refonte du composer », dans Pupitre.");
-  expect(job.answer?.results).toHaveLength(1);
-  expect(job.answer?.results[0]?.status).toBe("running");
-});
-
-test("auto : quand Jev hésite, Haiku relit avec les données habituelles", async () => {
-  const f = fixture();
-  const { calls, generate } = recording(() => ({ text: "Haiku a relu.", results: [], actions: [] }));
-  const { router } = searchingRouter((options) => ranked(options, { "Bug pagination des affiliés": 0.74, "Déploiement de la recette": 0.15 }, 0.11));
-  const jarvis = service(f, generate, { router });
-  const job = await settled(jarvis, await startJob(jarvis, { question: "le truc de la pagination" }));
-
-  expect(calls.map((call) => call.model)).toEqual(["haiku-5.5"]);
-  expect(job.route).toMatchObject({ model: "haiku-5.5", by: "haiku" });
-  expect(job.answer?.text).toBe("Haiku a relu.");
-  expect(job.steps.find((step) => step.label === "Jev cherche la conversation")).toMatchObject({
-    state: "skipped",
-    detail: "Recherche reconnue à 93 %, mais Jev hésite (meilleure piste à 74 %) : Haiku 5.5 relit.",
-  });
-  expect(job.steps.find((step) => step.label === "Lire les serveurs")?.state).toBe("done");
-});
-
-test("auto : Jev affirme qu'aucune conversation ne convient seulement s'il en est sûr", async () => {
-  const f = fixture();
-  const { calls, generate } = recording(() => ({ text: "Haiku a relu.", results: [], actions: [] }));
-  const sure = searchingRouter((options) => ranked(options, { "Refonte du composer": 0.01 }, 0.97));
-  const answered = service(f, generate, { router: sure.router });
-  const job = await settled(answered, await startJob(answered, { question: "le bug de paiement Stripe" }));
-
-  expect(calls).toEqual([]);
-  expect(job.route).toMatchObject({ model: "jev", reason: "Recherche reconnue à 93 %, aucune conversation à 97 %." });
-  expect(job.answer).toMatchObject({ text: "Je n'ai trouvé aucune conversation sur ce sujet.", results: [], actions: [] });
-
-  const unsure = searchingRouter((options) => ranked(options, { "Refonte du composer": 0.2 }, 0.8));
-  const reread = service(f, generate, { router: unsure.router });
-  const second = await settled(reread, await startJob(reread, { question: "le bug de paiement Stripe" }));
-  expect(calls.map((call) => call.model)).toEqual(["haiku-5.5"]);
-  expect(second.answer?.text).toBe("Haiku a relu.");
-});
-
-test("auto : Jev compare les candidates puis les plus récentes, et ne conclut à rien sur une liste tronquée", async () => {
-  const f = fixture();
-  for (let index = 0; index < MAX_SEARCH_OPTIONS + 5; index++) {
-    f.conversations.create({ projectId: f.pupitre.id, provider: "claude", model: "haiku-5.5", firstMessage: `Sujet ${index}`, worktreePath: null });
-  }
-  const { calls, generate } = recording(() => ({ text: "Haiku a relu.", results: [], actions: [] }));
-  const { router, seen } = searchingRouter((options) => ranked(options, {}, 0.99));
-  const jarvis = service(f, generate, { router });
-  const job = await settled(jarvis, await startJob(jarvis, { question: "pagination des affiliés" }));
-
-  expect(seen[0]).toHaveLength(MAX_SEARCH_OPTIONS);
-  expect(seen[0]![0]!.title).toBe("Bug pagination des affiliés");
-  expect(calls.map((call) => call.model)).toEqual(["haiku-5.5"]);
-  expect(job.answer?.text).toBe("Haiku a relu.");
-});
-
-test("Jev compare aussi la conversation à l'écran : ce qu'on cherche peut s'y trouver, et la réponse le dit", async () => {
-  const f = fixture();
-  const { calls, generate } = recording(() => ({ text: "x", results: [], actions: [] }));
-  const { router, seen } = searchingRouter((options) => ranked(options, { "Bug pagination des affiliés": 0.9 }));
-  const jarvis = service(f, generate, { router });
-  const job = await settled(jarvis, await startJob(jarvis, { question: "le curseur de pagination", conversationId: f.pagination.id }));
-
-  expect(calls).toEqual([]);
-  const current = seen[0]!.find((option) => option.title === "Bug pagination des affiliés")!;
-  expect(current.current).toBe(true);
-  expect(current.passages.map((passage) => passage.id)).toContain(f.pagination.events[1]!);
-  expect(seen[0]!.filter((option) => option.current)).toHaveLength(1);
-  expect(job.answer?.text).toBe("Trouvée : « Bug pagination des affiliés », la conversation ouverte.");
-  expect(job.answer?.results[0]?.events.map((event) => event.id)).toContain(f.pagination.events[1]!);
-});
-
-test("Jev décrit par leur dernier message les conversations sans résumé", async () => {
-  const f = fixture();
-  const { generate } = recording(() => ({ text: "x", results: [], actions: [] }));
-  const { router, seen } = searchingRouter((options) => ranked(options, { "Déploiement de la recette": 0.9 }));
-  const jarvis = service(f, generate, { router });
-  await settled(jarvis, await startJob(jarvis, { question: "le déploiement" }));
-
-  expect(seen[0]!.find((option) => option.title === "Déploiement de la recette")).toMatchObject({
-    summary: "",
-    lastMessage: "La recette est verte, je peux déployer.",
-    status: "waiting",
-    current: false,
-  });
-});
-
-test("auto : si Jev ne choisit pas, Haiku répond et la trace le dit", async () => {
-  const f = fixture();
-  const { calls, generate } = recording(() => ({ text: "Haiku a répondu.", results: [], actions: [] }));
-  const router = fakeRouter(
-    async () => ({ plan: false, probability: 0.04, search: true, searchProbability: 0.8 }),
-    true,
-    async () => { throw new Error("TypeSafe HTTP 500"); },
-  );
-  const jarvis = service(f, generate, { router });
-  const job = await settled(jarvis, await startJob(jarvis, { question: "la pagination" }));
-
-  expect(calls.map((call) => call.model)).toEqual(["haiku-5.5"]);
-  expect(job.status).toBe("done");
-  expect(job.steps.find((step) => step.label === "Jev cherche la conversation")).toMatchObject({
-    state: "skipped",
-    detail: "Recherche reconnue à 80 %, mais Jev n'a pas choisi : Haiku 5.5 relit.",
-  });
-});
-
-test("auto : un plan l'emporte sur une recherche", async () => {
-  const f = fixture();
-  let chosen = false;
-  const { calls, generate } = recording(() => ({ text: "Le plan.", results: [], actions: [] }));
-  const router = fakeRouter(
-    async () => ({ plan: true, probability: 0.9, search: true, searchProbability: 0.7 }),
-    true,
-    async () => {
-      chosen = true;
-      return { ranking: [], none: 1 };
-    },
-  );
-  const jarvis = service(f, generate, { router });
-  const job = await settled(jarvis, await startJob(jarvis, { question: "retrouve et archive tout" }));
-
-  expect(chosen).toBe(false);
-  expect(calls.map((call) => call.model)).toEqual(["opus-5.5"]);
-  expect(job.route?.model).toBe("opus-5.5");
-});
-
-test("auto : Jev trop lent ne retient pas Haiku, et sa recherche tardive est ignorée", async () => {
-  const f = fixture();
-  let chosen = false;
-  const { calls, generate } = recording(() => ({ text: "Haiku a répondu.", results: [], actions: [] }));
-  const router = fakeRouter(
-    async () => {
-      await Bun.sleep(30);
-      return { plan: false, probability: 0.04, search: true, searchProbability: 0.9 };
-    },
-    true,
-    async () => {
-      chosen = true;
-      return { ranking: [], none: 1 };
-    },
-  );
-  const jarvis = service(f, generate, { router, routerWaitMs: 1 });
-  const job = await settled(jarvis, await startJob(jarvis, { question: "la pagination" }));
-
-  expect(chosen).toBe(false);
-  expect(calls.map((call) => call.model)).toEqual(["haiku-5.5"]);
-  expect(job.route).toMatchObject({ model: "haiku-5.5" });
-});
-
-test("les modes imposés ne passent pas par Jev", async () => {
-  const f = fixture();
-  let asked = false;
-  const { calls, generate } = recording(() => ({ text: "x", results: [], actions: [] }));
-  const router = fakeRouter(async () => {
-    asked = true;
-    return { plan: false, probability: 0, search: true, searchProbability: 1 };
-  });
-  const jarvis = service(f, generate, { router });
-  await settled(jarvis, await startJob(jarvis, { question: "la pagination", mode: "fast" }));
-
-  expect(asked).toBe(false);
-  expect(calls.map((call) => call.model)).toEqual(["haiku-5.5"]);
-});
-
-test("Jev choisit parmi les options décrites, avec une option pour dire qu'aucune ne convient", async () => {
-  const requests: RequestInit[] = [];
-  let probabilities: unknown = { c1: 0.1, c2: 0.8, none: 0.1 };
-  let passages: unknown = { type: "choice", probabilities: { m8: 0.7, m7: 0.25, m9: 0.05 } };
+test("le générateur Cerebras demande du JSON à qwen-3.8-27b et remonte les refus", async () => {
+  const sent: Array<{ url: string; auth: string | null; body: Record<string, unknown> }> = [];
   let status = 200;
-  const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
-    requests.push(init!);
+  const fetchImpl = (async (url: string, init: RequestInit) => {
+    sent.push({ url, auth: new Headers(init.headers).get("authorization"), body: JSON.parse(String(init.body)) });
     return status === 200
-      ? Response.json({ model: "jev-1.14.0", answers: { best: { type: "choice", choice: "c2", confidence: 0.7, probabilities }, passages_c2: passages }, usage: { input_tokens: 900, output_tokens: 1 } })
-      : new Response("indisponible", { status });
+      ? Response.json({ choices: [{ message: { content: '{"text":"ok"}' } }] })
+      : new Response("quota", { status });
   }) as unknown as typeof fetch;
-  const router = jevRouter(() => "cle-test", fetchImpl);
-  const signal = new AbortController().signal;
-  const option = (alias: string, title: string, extra: Partial<JarvisSearchOption>): JarvisSearchOption => ({
-    alias, id: alias, projectId: "p", projectName: "Pupitre", title, summary: "", lastMessage: null, status: "idle", current: false,
-    ticketKey: null, worktreePath: null, updatedAt: "2026-10-28T10:00:00.000Z", passages: [], ...extra,
-  });
-  const options = [
-    option("c1", "Tests de la sidebar", { summary: "s".repeat(400) }),
-    option("c2", "Règle des 3 minutes", {
-      lastMessage: "Le chrono démarre après.",
-      passages: [7, 8, 9].map((id) => ({ id, at: "2026-10-28T10:00:00.000Z", role: "agent" as const, text: `Passage ${id}.`, matched: true })),
-    }),
-    option("c3", "Un seul passage", {
-      passages: [{ id: 20, at: "2026-10-28T10:00:00.000Z", role: "agent", text: "Seul.", matched: true }],
-    }),
-  ];
+  const generate = cerebrasJarvisGenerator(() => "clé", fetchImpl);
+  const input = { model: "qwen-3.8" as const, prompt: "Bonjour", cwd: "/", signal: new AbortController().signal };
 
-  expect(await router.choose({ question: "le délai", history: [{ role: "user", text: "avant" }], options, signal })).toEqual({
-    ranking: [
-      { alias: "c2", probability: 0.8, passages: [8, 7] },
-      { alias: "c1", probability: 0.1, passages: undefined },
-      { alias: "c3", probability: 0, passages: undefined },
-    ],
-    none: 0.1,
+  expect(await generate(input)).toBe('{"text":"ok"}');
+  expect(sent[0]).toMatchObject({
+    url: "https://api.cerebras.ai/v1/chat/completions",
+    auth: "Bearer clé",
+    body: { model: "qwen-3.8-27b", response_format: { type: "json_object" }, messages: [{ role: "user", content: "Bonjour" }] },
   });
-  const body = JSON.parse(String(requests[0]!.body)) as {
-    state: { request: string; previous_exchanges: unknown[] };
-    questions: {
-      best: { type: string; criteria: Record<string, { title?: string; project?: string; summary?: string; last_message?: string; passages?: string[] } | string> };
-      passages_c2: { type: string; criteria: Record<string, string> };
-    };
+  status = 429;
+  await expect(generate(input)).rejects.toThrow("Cerebras HTTP 429 : quota");
+  await expect(cerebrasJarvisGenerator(() => null, fetchImpl)(input)).rejects.toThrow("clé Cerebras absente");
+});
+
+test("le coût de chaque appel payant s'ajoute au job : recherche, Jev, puis le modèle qui répond", async () => {
+  const f = fixture();
+  const billing = f.conversations.get(f.billing.id)!;
+  const semanticSearch = {
+    search: async (): Promise<SemanticSearchResponse> => ({
+      results: [{ conversation: billing, reason: "Factures.", match: "strong", score: 88 }],
+      reranked: true,
+      usage: [
+        { model: "text-embedding-3-small", inputTokens: 12, outputTokens: 0 },
+        { model: "gpt-oss-120b", inputTokens: 4_000, outputTokens: 300 },
+      ],
+    }),
   };
-  expect(body.state).toEqual({ request: "le délai", previous_exchanges: [{ role: "user", text: "avant" }] });
-  expect(body.questions.best.type).toBe("choice");
-  expect(Object.keys(body.questions)).toEqual(["best", "passages_c2"]);
-  expect(body.questions.passages_c2).toMatchObject({ type: "choice", criteria: { m7: "Passage 7.", m8: "Passage 8.", m9: "Passage 9." } });
-  expect(Object.keys(body.questions.best.criteria)).toEqual(["c1", "c2", "c3", "none"]);
-  expect((body.questions.best.criteria.c1 as { summary: string }).summary.length).toBe(240);
-  expect(body.questions.best.criteria.c2).toEqual({
-    title: "Règle des 3 minutes",
-    project: "Pupitre",
-    last_message: "Le chrono démarre après.",
-    passages: ["Passage 7.", "Passage 8.", "Passage 9."],
-  });
+  const router = fakeRouter(async () => ({ plan: false, probability: 0.05, usage: { model: "jev-latest", inputTokens: 300, outputTokens: 20 } }));
+  const generate: JarvisGenerator = async ({ onCost }) => {
+    onCost?.({ label: "Qwen 3.8 · réponse", inputTokens: 8_000, outputTokens: 400, usd: 0.0085, billing: "api" });
+    return JSON.stringify({ text: "C'est ici.", results: [], actions: [] });
+  };
+  const jarvis = service(f, generate, { semanticSearch, router, fastModel: () => "qwen-3.8" });
+  const job = await settled(jarvis, await startJob(jarvis, { question: "les factures", projectId: f.pupitre.id }));
 
-  probabilities = { c1: 0.2 };
-  passages = undefined;
-  expect(await router.choose({ question: "x", history: [], options, signal })).toEqual({
-    ranking: [
-      { alias: "c1", probability: 0.2, passages: undefined },
-      { alias: "c2", probability: 0, passages: undefined },
-      { alias: "c3", probability: 0, passages: undefined },
-    ],
-    none: 0,
-  });
-  probabilities = undefined;
-  await expect(router.choose({ question: "x", history: [], options, signal })).rejects.toThrow("sans probabilité");
-  probabilities = { c1: "oui" };
-  await expect(router.choose({ question: "x", history: [], options, signal })).rejects.toThrow("sans probabilité");
-  status = 500;
-  await expect(router.choose({ question: "x", history: [], options, signal })).rejects.toThrow("TypeSafe HTTP 500");
-});
-
-test("le raccourci « Qui m'attend ? » répond depuis l'état local, quel que soit le mode", async () => {
-  const f = fixture();
-  const { calls, generate } = recording(() => ({ text: "ne doit pas servir", results: [], actions: [] }));
-  let asked = false;
-  const router = fakeRouter(async () => {
-    asked = true;
-    return { plan: true, probability: 1 };
-  });
-  const jarvis = service(f, generate, { router });
-  const job = await settled(jarvis, await startJob(jarvis, { question: "Qui m'attend ?", shortcut: "waiting", mode: "orchestrate" }));
-
-  expect(calls).toEqual([]);
-  expect(asked).toBe(false);
-  expect(job.route).toMatchObject({ model: "local", effort: null, by: "shortcut", escalated: false });
-  expect(job.steps.map((step) => step.label)).toEqual(["Lire l'état des agents"]);
-  expect(job.answer?.text).toBe("2 conversations t'attendent.");
-  expect(job.answer?.results.map((result) => [result.title, result.status])).toEqual([
-    ["Déploiement de la recette", "waiting"],
-    ["Format de l'export", "waiting"],
+  expect(job.costs.map((cost) => cost.label).sort()).toEqual([
+    "Jev · tri de la demande",
+    "Qwen 3.8 · réponse",
+    "Recherche · classement par gpt-oss-120b",
+    "Recherche · vecteur de la question",
   ]);
-  expect(job.answer?.results[0]?.reason).toBe("Autoriser le déploiement ? — La recette est verte.");
-  expect(job.answer?.actions).toEqual([expect.objectContaining({
-    kind: "send-message",
-    conversationId: f.deploy.id,
-    projectId: f.affilae.id,
-    label: "Déployer",
-    message: "Oui, déploie la recette.",
-    why: "Réponse proposée par l'agent de « Déploiement de la recette ».",
-  })]);
+  const rerank = job.costs.find((cost) => cost.label.includes("gpt-oss"))!;
+  expect(rerank.usd).toBeCloseTo((4_000 * 0.35 + 300 * 0.75) / 1_000_000, 12);
+  expect(job.costs.find((cost) => cost.label.startsWith("Jev"))!.usd).toBeCloseTo(300 * 0.042 / 1_000_000, 12);
+  expect(job.costs.every((cost) => cost.billing === "api")).toBe(true);
+  const stored = f.db.query("SELECT job_id, label, usd FROM jarvis_costs ORDER BY id").all() as Array<{ job_id: string; label: string; usd: number }>;
+  expect(stored.map((row) => row.job_id)).toEqual(job.costs.map(() => job.id));
+  expect(stored.map((row) => row.label)).toEqual(job.costs.map((cost) => cost.label));
 });
 
-test("le raccourci « Qu'est-ce qui tourne ? » liste les agents en cours et les serveurs, sans modèle", async () => {
-  const f = fixture();
-  const { calls, generate } = recording(() => ({ text: "ne doit pas servir", results: [], actions: [] }));
-  const jarvis = service(f, generate, { now: () => NOW });
-  const job = await settled(jarvis, await startJob(jarvis, { question: "Qu'est-ce qui tourne ?", shortcut: "running" }));
-
-  expect(calls).toEqual([]);
-  expect(job.route?.model).toBe("local");
-  expect(job.steps.map((step) => step.label)).toEqual(["Lire l'état des agents", "Lire les serveurs"]);
-  expect(job.answer?.text).toBe("Un agent tourne, un serveur écoute.");
-  expect(job.answer?.results).toEqual([expect.objectContaining({
-    title: "Refonte du composer",
-    status: "running",
-    reason: "En cours depuis 12 min : Bash `bun test`",
-  })]);
-  expect(job.answer?.actions).toEqual([expect.objectContaining({
-    kind: "open-url",
-    url: "http://localhost:8090",
-    label: "reactor :8090",
-    why: "Projet Affilae · branche tech-42 · lié à « Ticket TECH-42 côté reactor »",
-  })]);
-});
-
-test("les raccourcis disent aussi quand rien n'attend et rien ne tourne", async () => {
-  const f = fixture();
-  const { generate } = recording(() => ({ text: "x", results: [], actions: [] }));
-  f.conversations.markRead(f.exportFormat.id);
-  const jarvis = service(f, generate, { fleet: () => [], nudges: () => [], attention: () => [], actionHeadings: () => [], runningApplications: () => [] });
-
-  const waiting = await settled(jarvis, await startJob(jarvis, { question: "Qui m'attend ?", shortcut: "waiting" }));
-  expect(waiting.answer).toMatchObject({ text: "Personne ne t'attend.", results: [], actions: [] });
-  const running = await settled(jarvis, await startJob(jarvis, { question: "Qu'est-ce qui tourne ?", shortcut: "running" }));
-  expect(running.answer).toMatchObject({ text: "Aucun agent ne tourne, aucun serveur n'écoute dans les projets.", results: [], actions: [] });
-});
-
-test("un raccourci inconnu est refusé", async () => {
-  const f = fixture();
-  const { generate } = recording(() => ({ text: "x", results: [], actions: [] }));
-  const response = await service(f, generate).handle(ask({ question: "ok", shortcut: "tout" }), "/api/jarvis/ask");
-  expect(response!.status).toBe(400);
-});
-
-test("auto : Jev reconnaît « qui m'attend ? » tapé au clavier, et l'état de Pupitre répond sans Claude", async () => {
-  const f = fixture();
-  const { calls, generate } = recording(() => ({ text: "ne doit pas servir", results: [], actions: [] }));
-  const router = fakeRouter(async () => ({ plan: false, probability: 0.03, overview: "waiting", overviewProbability: 0.85 }));
-  const jarvis = service(f, generate, { router });
-  const job = await settled(jarvis, await startJob(jarvis, { question: "y a des agents qui m'attendent ?" }));
-
-  expect(calls).toEqual([]);
-  expect(job.route).toMatchObject({
-    model: "local",
-    effort: null,
-    by: "router",
-    reason: "Jev reconnaît une question sur l'état de Pupitre, à 85 % : aucun modèle appelé.",
+test("Cerebras facture les jetons annoncés au tarif de Qwen 3.8", async () => {
+  const fetchImpl = (async () => Response.json({
+    choices: [{ message: { content: '{"text":"ok"}' } }],
+    usage: { prompt_tokens: 1_000, completion_tokens: 200, total_tokens: 1_200 },
+  })) as unknown as typeof fetch;
+  const costs: JarvisCost[] = [];
+  await cerebrasJarvisGenerator(() => "clé", fetchImpl)({
+    model: "qwen-3.8",
+    prompt: "Bonjour",
+    cwd: "/",
+    signal: new AbortController().signal,
+    onCost: (cost) => costs.push(cost),
   });
-  expect(job.steps.map((step) => step.label)).toEqual(["Lire l'état des agents", "Chercher dans les conversations"]);
-  expect(job.answer?.text).toBe("2 conversations t'attendent.");
-  expect(job.answer?.results.map((result) => result.title)).toEqual(["Déploiement de la recette", "Format de l'export"]);
-  expect(job.answer?.actions.map((action) => action.kind)).toEqual(["send-message"]);
-});
-
-test("auto : Jev reconnaît « qu'est-ce qui tourne ? » tapé au clavier, avec les serveurs", async () => {
-  const f = fixture();
-  const { calls, generate } = recording(() => ({ text: "ne doit pas servir", results: [], actions: [] }));
-  const router = fakeRouter(async () => ({ plan: false, probability: 0.03, overview: "running", overviewProbability: 0.92 }));
-  const jarvis = service(f, generate, { router, now: () => NOW });
-  const job = await settled(jarvis, await startJob(jarvis, { question: "quels agents tournent ?" }));
-
-  expect(calls).toEqual([]);
-  expect(job.route).toMatchObject({ model: "local", by: "router" });
-  expect(job.steps.map((step) => step.label)).toEqual(["Lire l'état des agents", "Chercher dans les conversations", "Lire les serveurs"]);
-  expect(job.answer?.text).toBe("Un agent tourne, un serveur écoute.");
-  expect(job.answer?.actions.map((action) => action.kind)).toEqual(["open-url"]);
-});
-
-test("auto : un plan l'emporte sur l'état, et l'état sur une recherche", async () => {
-  const f = fixture();
-  const { calls, generate } = recording(() => ({ text: "Le plan.", results: [], actions: [] }));
-  const planning = service(f, generate, {
-    router: fakeRouter(async () => ({ plan: true, probability: 0.9, overview: "waiting", overviewProbability: 0.9 })),
-  });
-  const plan = await settled(planning, await startJob(planning, { question: "réponds à ceux qui m'attendent" }));
-  expect(calls.map((call) => call.model)).toEqual(["opus-5.5"]);
-  expect(plan.route?.model).toBe("opus-5.5");
-
-  let chosen = false;
-  const overview = service(f, generate, {
-    router: fakeRouter(
-      async () => ({ plan: false, probability: 0.1, search: true, searchProbability: 0.9, overview: "waiting", overviewProbability: 0.8 }),
-      true,
-      async () => {
-        chosen = true;
-        return { ranking: [], none: 1 };
-      },
-    ),
-  });
-  const state = await settled(overview, await startJob(overview, { question: "qui attend ?" }));
-  expect(chosen).toBe(false);
-  expect(state.route?.model).toBe("local");
-  expect(calls).toHaveLength(1);
+  expect(costs).toHaveLength(1);
+  expect(costs[0]).toMatchObject({ label: "Qwen 3.8 · réponse", inputTokens: 1_000, outputTokens: 200, billing: "api" });
+  expect(costs[0]!.usd).toBeCloseTo((1_000 * 0.99 + 200 * 1.49) / 1_000_000, 12);
 });

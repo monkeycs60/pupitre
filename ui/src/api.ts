@@ -1,5 +1,6 @@
 import type { ActionFormat } from './actionHeadings'
 import type {
+  AppEvent,
   Conversation,
   ConversationSpeed,
   Debrief,
@@ -35,6 +36,7 @@ import type {
   AttentionItem,
   ConversationNudge,
   UnreadConversation,
+  ViewedConversation,
   ConversationReference,
   SkillDetail,
   SkillSummary,
@@ -48,8 +50,6 @@ import type {
   FilesystemScope,
   TimeSnapshot,
   HtmlDocument,
-  SentryInboxPayload,
-  SentryIssue,
   Problem,
   ProblemAxisRun,
   ProblemCapture,
@@ -61,9 +61,11 @@ import type {
   JarvisAskInput,
   JarvisJob,
   JarvisMode,
+  TriageState,
 } from './types'
 import type { QuotaThresholds } from './quotaSignals'
 import { httpUrl } from './transport'
+import { announceConversationUpdate } from './conversationUpdates'
 
 interface ErrorResponse {
   error?: string
@@ -90,7 +92,7 @@ export interface CreateConversationInput {
   ticketId?: string | null
   /** Sans branche choisie, la conversation reprend le worktree de cette source. */
   continuedFrom?: string | null
-  originType?: 'sentry' | 'problem' | null
+  originType?: 'problem' | null
   originKey?: string | null
   problemPlanIndex?: number | null
   problemIds?: string[]
@@ -99,6 +101,10 @@ export interface CreateConversationInput {
   message: string
   images?: string[]
   attachments?: Attachment[]
+  /** Le message lance l'agent sans s'afficher : il parle le premier. */
+  kickoff?: boolean
+  /** Titre de la conversation quand le message n'est pas affiché. */
+  title?: string
 }
 
 export interface SendMessageInput {
@@ -178,6 +184,8 @@ export interface Settings {
   activityReportHour?: string
   /** Minutes entre deux passes de la veille Haiku ; 0 la coupe. */
   nudgeIntervalMinutes?: number
+  droppedFilePaths?: boolean
+  userAvatar?: string | null
 }
 
 export interface RunningApplication {
@@ -198,7 +206,7 @@ export interface RunningApplication {
 export const getRunningApplications = (): Promise<RunningApplication[]> => fetchJson('/api/applications')
 
 export type ActivityEvidence = { motif_id: string; kind: 'conversation' | 'commit' | 'ticket' | 'problem'; ref: string; project_id: string; label: string; day: string }
-export type ActivityMotif = { id: string; project_id: string; kind: 'recurrence' | 'stabilize' | 'practice' | 'idea'; title: string; statement: string; status: 'open' | 'stabilized' | 'dismissed' | 'handled'; first_seen_day: string; last_seen_day: string; returned_at: string | null; todo_id: string | null; stars: number | null; stars_previous: number | null; stars_changed_day: string | null; rank: number | null; rank_reason: string | null; evidence: ActivityEvidence[] }
+export type ActivityMotif = { id: string; project_id: string; kind: 'recurrence' | 'stabilize' | 'practice' | 'idea'; title: string; statement: string; status: 'open' | 'stabilized' | 'dismissed' | 'handled'; first_seen_day: string; last_seen_day: string; returned_at: string | null; stars: number | null; stars_previous: number | null; stars_changed_day: string | null; rank: number | null; rank_reason: string | null; evidence: ActivityEvidence[] }
 export interface ActivityReportTicket { id: string; key: string; title: string; externalUrl: string | null }
 export interface ActivityReportMergeRequest { ref: string; iid: number; project: string; title: string; url: string; state: string; ticketKey: string; createdAt: string }
 export interface ActivityReportTicketReady { ticketId: string; key: string; title: string; externalUrl: string | null; toStatus: string; changedAt: string }
@@ -216,7 +224,6 @@ export interface ActivityReportProject {
   tickets: ActivityReportTicket[]
   mergeRequests: ActivityReportMergeRequest[]
   ticketsReady: ActivityReportTicketReady[]
-  todosDone: Array<{ id: string; title: string }>
 }
 export interface ActivityReport {
   day: string; generatedAt: string; summary: string | null
@@ -237,7 +244,6 @@ export const getActivityArchive = (year: number): Promise<AgendaArchive> => fetc
 export const runActivityTriage = (): Promise<{ errors: string[]; retro: ActivityReportIndex['retro'] }> => fetchJson('/api/activity-reports/triage', jsonPost({}))
 export const runActivityReport = (day: string): Promise<ActivityReport | null> => fetchJson('/api/activity-reports/run', jsonPost({ day }))
 export const dismissActivityMotif = (id: string): Promise<ActivityMotif> => fetchJson(`/api/activity-motifs/${routeId(id)}/dismiss`, jsonPost({}))
-export const createActivityMotifTask = (id: string): Promise<{ motif: ActivityMotif }> => fetchJson(`/api/activity-motifs/${routeId(id)}/task`, jsonPost({}))
 
 export interface UiEventPayload { at: string; name: string; projectId?: string | null; props?: Record<string, string | number | boolean> }
 export interface UsageReport {
@@ -248,8 +254,15 @@ export interface UsageReport {
   daily: Array<{ day: string; count: number }>
   background: Array<{ kind: string; count: number }>
   jarvis: {
-    questions: Array<{ path: 'jev' | 'local' | 'haiku' | 'router' | 'handoff' | 'fast' | 'orchestrate'; count: number; failed: number; medianSeconds: number | null }>
+    questions: Array<{ path: 'haiku' | 'router' | 'handoff' | 'fast' | 'orchestrate'; count: number; failed: number; medianSeconds: number | null }>
     actions: Array<{ kind: string; proposed: number; done: number; failed: number; ignored: number }>
+    costs?: {
+      billedUsd: number
+      subscriptionUsd: number
+      questions: number
+      daily: Array<{ day: string; questions: number; billedUsd: number; subscriptionUsd: number }>
+      lines: Array<{ label: string; billing: 'api' | 'subscription'; calls: number; usd: number }>
+    }
   }
 }
 export const getUsageReport = (days: number, signal?: AbortSignal): Promise<UsageReport> => fetchJson(`/api/usage?days=${days}`, { signal })
@@ -987,26 +1000,6 @@ export function deleteProblem(problemId: string): Promise<void> {
   return fetchVoid(`/api/problems/${routeId(problemId)}`, { method: 'DELETE' })
 }
 
-export function getSentryInbox(projectId: string, signal?: AbortSignal): Promise<SentryInboxPayload> {
-  return fetchJson(`/api/projects/${routeId(projectId)}/sentry`, { signal })
-}
-
-export function refreshSentryInbox(projectId: string): Promise<SentryInboxPayload> {
-  return fetchJson(`/api/projects/${routeId(projectId)}/sentry/refresh`, jsonPost({}))
-}
-
-export function getSentryIssue(issueId: string, signal?: AbortSignal): Promise<SentryIssue> {
-  return fetchJson(`/api/sentry/issues/${routeId(issueId)}`, { signal })
-}
-
-export function startSentryScout(issueId: string): Promise<Conversation> {
-  return fetchJson(`/api/sentry/issues/${routeId(issueId)}/scout`, jsonPost({}))
-}
-
-export function createSentryFix(issueId: string): Promise<Conversation> {
-  return fetchJson(`/api/sentry/issues/${routeId(issueId)}/create-fix`, jsonPost({ confirmed: true }))
-}
-
 export function listProjectIntegrations(
   projectId: string,
   signal?: AbortSignal,
@@ -1017,7 +1010,7 @@ export function listProjectIntegrations(
 export function saveProjectIntegration(
   projectId: string,
   type: IntegrationType,
-  input: { config: Record<string, unknown>; branchPattern?: string | null; token?: string | null },
+  input: { config: Record<string, unknown>; branchPattern?: string | null },
 ): Promise<ProjectIntegration> {
   return fetchJson(`/api/projects/${routeId(projectId)}/integrations/${type}`, jsonPut(input))
 }
@@ -1052,7 +1045,7 @@ export function updateTicketInstruction(ticketId: string, instruction: string): 
   )
 }
 
-export type IntegrationTokenName = 'clickup' | 'gitlab' | 'openai' | 'cerebras' | 'typesafe' | 'googleCalendar'
+export type IntegrationTokenName = 'clickup' | 'gitlab' | 'openai' | 'cerebras' | 'typesafe' | 'gemini' | 'brave' | 'googleCalendar'
 
 export function updateIntegrationTokens(
   tokens: Partial<Record<IntegrationTokenName, string | null>>,
@@ -1070,15 +1063,6 @@ export function setConversationPermissionMode(
   )
 }
 
-export interface AiConversationSearch {
-  results: Array<{ conversation: Conversation; reason: string; match: 'strong' | 'partial' }>
-  reranked: boolean
-}
-
-export function searchConversationsWithAi(projectId: string, query: string, signal?: AbortSignal): Promise<AiConversationSearch> {
-  return fetchJson(`/api/projects/${routeId(projectId)}/conversations/ai-search`, { ...jsonPost({ query }), signal })
-}
-
 export function listProjectConversations(
   projectId: string,
   scope: 'active' | 'archived' | 'trash' = 'active',
@@ -1086,12 +1070,16 @@ export function listProjectConversations(
   return fetchJson(`/api/projects/${routeId(projectId)}/conversations?scope=${scope}`)
 }
 
-export function getUnreadConversationCounts(): Promise<Record<string, number>> {
-  return fetchJson('/api/conversations/unread-counts')
-}
-
 export function listUnreadConversations(signal?: AbortSignal): Promise<UnreadConversation[]> {
   return fetchJson('/api/conversations/unread', { signal })
+}
+
+export function listViewedConversations(limit: number, signal?: AbortSignal): Promise<ViewedConversation[]> {
+  return fetchJson(`/api/conversations/viewed?limit=${limit}`, { signal })
+}
+
+export function markConversationViewed(conversationId: string): Promise<{ ok: true }> {
+  return fetchJson(`/api/conversations/${routeId(conversationId)}/viewed`, jsonPost({}))
 }
 
 export function listConversationReferences(
@@ -1101,6 +1089,10 @@ export function listConversationReferences(
 ): Promise<ConversationReference[]> {
   const params = new URLSearchParams({ q: query, limit: String(limit) })
   return fetchJson(`/api/conversation-references?${params}`, { signal })
+}
+
+export function listProjectSentMessages(projectId: string, limit = 60): Promise<AppEvent[]> {
+  return fetchJson(`/api/projects/${routeId(projectId)}/sent-messages?limit=${limit}`)
 }
 
 export function getProjectCosts(
@@ -1117,11 +1109,18 @@ export function createConversation(
   return fetchJson('/api/conversations', jsonPost(input))
 }
 
-export function createSidequest(
+export function forkConversation(
   sourceConversationId: string,
-  input: { instruction: string; model?: string },
+  input: SendMessageInput,
 ): Promise<{ conversation: Conversation }> {
-  return fetchJson(`/api/conversations/${routeId(sourceConversationId)}/sidequests`, jsonPost(input))
+  return fetchJson(`/api/conversations/${routeId(sourceConversationId)}/fork`, jsonPost(input))
+}
+
+export function continueInNewConversation(
+  sourceConversationId: string,
+  input: { instruction: string; images: string[]; attachments: Attachment[] },
+): Promise<{ delivery: 'started' | 'queued' }> {
+  return fetchJson(`/api/conversations/${routeId(sourceConversationId)}/continue`, jsonPost(input))
 }
 
 export function sendMessage(
@@ -1206,6 +1205,28 @@ export function cancelConversation(conversationId: string): Promise<void> {
   )
 }
 
+export function askConversationSideQuestion(
+  id: string,
+  input: { questionId: string; question: string; duringTurn: boolean },
+): Promise<{ answer: string }> {
+  return fetchJson(`/api/conversations/${routeId(id)}/side-question`, jsonPost(input))
+}
+
+export interface RemoteControlStatus {
+  enabled: boolean
+  url: string | null
+  live: boolean
+  error?: string
+}
+
+export function getConversationRemoteControl(id: string): Promise<RemoteControlStatus> {
+  return fetchJson(`/api/conversations/${routeId(id)}/remote-control`)
+}
+
+export function setConversationRemoteControl(id: string, enabled: boolean): Promise<RemoteControlStatus> {
+  return fetchJson(`/api/conversations/${routeId(id)}/remote-control`, jsonPut({ enabled }))
+}
+
 export function setConversationPinned(
   conversationId: string,
   pinned: boolean,
@@ -1217,14 +1238,20 @@ export function setConversationPinned(
 }
 
 /** Sans `lastReadTurn`, le sidecar marque lu jusqu'au digest courant. */
-export function markConversationRead(
+export async function markConversationRead(
   conversationId: string,
   lastReadTurn?: number,
 ): Promise<Conversation> {
-  return fetchJson(
+  const conversation = await fetchJson<Conversation>(
     `/api/conversations/${routeId(conversationId)}/read`,
     jsonPost({ lastReadTurn: lastReadTurn ?? null }),
   )
+  announceConversationUpdate({
+    id: conversation.id,
+    answered_turn: conversation.answered_turn,
+    last_read_turn: conversation.last_read_turn,
+  })
+  return conversation
 }
 
 export function renameConversation(
@@ -1235,6 +1262,18 @@ export function renameConversation(
     `/api/conversations/${routeId(conversationId)}/rename`,
     jsonPost({ title }),
   )
+}
+
+export function getConversationTriage(projectId: string | null = null): Promise<TriageState> {
+  return fetchJson(`/api/conversation-triage${projectId === null ? '' : `?projectId=${encodeURIComponent(projectId)}`}`)
+}
+
+export function applyConversationTriage(archive: string[], keep: string[]): Promise<{ archived: number; kept: number }> {
+  return fetchJson('/api/conversation-triage/apply', jsonPost({ archive, keep }))
+}
+
+export function restoreTriagedConversations(conversationIds: string[]): Promise<{ restored: number }> {
+  return fetchJson('/api/conversation-triage/restore', jsonPost({ conversationIds }))
 }
 
 export function setConversationArchived(
@@ -1542,6 +1581,73 @@ export function setProjectTrunk(projectId: string, branch: string | null): Promi
 
 export function launchRequest<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   return fetchJson(path, { method, ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) })
+}
+
+export type VoiceSpeechVoice = 'phonon' | 'piper' | 'google'
+
+export async function prepareVoiceCall(): Promise<void> {
+  await fetchJson('/api/voice/prepare', jsonPost({}))
+}
+
+export function transcribeVoice(wav: Blob): Promise<{ text: string; ms: number }> {
+  return fetchJson('/api/voice/transcribe', { method: 'POST', headers: { 'content-type': 'audio/wav' }, body: wav })
+}
+
+export function speakVoice(text: string, voice: VoiceSpeechVoice): Promise<{ audio: string; seconds: number; usd: number }> {
+  return fetchJson('/api/voice/speak', jsonPost({ text, voice }))
+}
+
+export type VoiceTurnLine =
+  | { type: 'conversation'; projectId: string; conversationId: string }
+  | { type: 'say'; text: string }
+  | { type: 'action'; tool: string }
+  | { type: 'done'; cancelled: boolean; error: string | null; skipped?: boolean }
+
+export interface VoiceTurnInput {
+  conversationId: string | null
+  text: string
+  news?: string
+  newsEventId?: number
+  closing?: boolean
+}
+
+/** Le tour arrive ligne à ligne : chaque texte de l'agent dès qu'il l'écrit, puis la fin du tour. */
+export async function voiceTurn(input: VoiceTurnInput, onLine: (line: VoiceTurnLine) => void): Promise<void> {
+  const response = await ensureOk(await fetch(httpUrl('/api/voice/turn'), jsonPost(input)))
+  if (!response.body) throw new ApiError(502, 'réponse vocale vide')
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  while (true) {
+    const { done, value } = await reader.read()
+    buffer += decoder.decode(value, { stream: !done })
+    let newline = buffer.indexOf('\n')
+    while (newline >= 0) {
+      const line = buffer.slice(0, newline).trim()
+      buffer = buffer.slice(newline + 1)
+      if (line) onLine(JSON.parse(line) as VoiceTurnLine)
+      newline = buffer.indexOf('\n')
+    }
+    if (done) return
+  }
+}
+
+export interface VoiceAgent {
+  conversationId: string
+  origin: 'created' | 'resumed' | 'followed'
+  projectId: string
+  projectName: string
+  title: string
+  state: 'running' | 'question' | 'done' | 'error' | 'stopped'
+  tool: string | null
+  answer: string | null
+  request: string | null
+  news: number | null
+}
+
+/** follow : l'appel en cours rattache à son suivi les agents qui travaillent, même lancés à la main. */
+export function listVoiceAgents(callId: string, follow = false): Promise<VoiceAgent[]> {
+  return fetchJson(`/api/voice/agents?call=${encodeURIComponent(callId)}${follow ? '&follow=1' : ''}`)
 }
 
 export function askJarvis(input: JarvisAskInput): Promise<{ jobId: string }> {

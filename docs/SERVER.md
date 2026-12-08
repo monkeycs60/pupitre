@@ -5,10 +5,11 @@ L'interface compilée fonctionne dans un navigateur. Le sidecar reste sur
 WebSocket sur `127.0.0.1:4880`. Tailscale Serve termine HTTPS et fournit
 l'identité du visiteur. Aucun port Pupitre ne doit écouter sur une interface publique.
 
-## Installation OVH de Clément
+## Disposition sur le serveur
 
-- Adresse : `https://<machine>.<tailnet>.ts.net/`.
-- Accès depuis le téléphone : Tailscale connecté au compte personnel, puis ouvrir
+- Adresse : `https://<machine>.<tailnet>.ts.net/`, le nom DNS Tailscale de la machine. Le dépôt ne
+  la contient pas ; sur le serveur, `server_name` dans `/etc/pupitre/nginx.conf` la donne.
+- Accès depuis le téléphone : Tailscale connecté au compte autorisé, puis ouvrir
   l'adresse dans Chrome. Ajouter à l'écran d'accueil si souhaité.
 - Compte Linux : `pupitre`, sans sudo et sans groupe Docker. Dossier privé
   `/home/pupitre` ; projets GitHub dans `/home/pupitre/projects`.
@@ -32,12 +33,12 @@ Installer les fichiers `scripts/server/*.service` et `*.timer` dans
 Le sidecar redémarre après une sortie, y compris après un crash.
 
 Le compte agent est limité à deux cœurs CPU et 6 Gio de RAM, navigateur et
-processus enfants compris. Il ne peut pas lire `/home/ubuntu`, les données
-Coolify ou le socket Docker. Ces limites protègent les applications déjà hébergées.
+processus enfants compris. Il ne peut lire ni le dossier du compte administrateur
+(`/home/ubuntu`) ni le socket Docker. Ces limites protègent les autres applications hébergées.
 
 `PUPITRE_BACKGROUND_JOBS=on` conserve les routines et le suivi habituel.
 `PUPITRE_CHANGELOG_JOBS=off` évite d'analyser automatiquement tout l'historique Git
-des dix nouveaux dépôts. Le rafraîchissement demandé explicitement reste disponible.
+des dépôts du serveur. Le rafraîchissement demandé explicitement reste disponible.
 
 ## Gateway et Tailscale
 
@@ -53,6 +54,39 @@ sudo tailscale serve status
 Serve doit rester privé : ne pas utiliser Funnel. La configuration Nginx exige
 l'identité injectée par Serve et refuse les origines tierces. Elle réécrit
 l'origine uniquement après ces contrôles pour joindre le sidecar local.
+
+## Conversations du PC et du VPS
+
+Les deux instances gardent des historiques séparés. L'outil `read_conversation`
+cherche aussi dans l'instance jumelle quand le réglage `peerInstance` est
+renseigné : il essaie l'id puis le titre, et précise sur quelle instance il a
+lu. Une jumelle éteinte rend la recherche incomplète, signalée à l'agent, sans
+bloquer les résultats locaux.
+
+Chaque sidecar sert en lecture seule, sous `/api/peer/`, la recherche par titre,
+le brief et la discussion complète d'une conversation. Aucune autre route n'y
+répond, ni aucune écriture.
+
+Sur le VPS, Nginx expose déjà ces routes à l'identité autorisée. Sur le PC, ne
+publier que ce préfixe, jamais tout le port 4820 :
+
+```bash
+sudo tailscale serve --bg --yes --https=8446 --set-path=/api/peer http://127.0.0.1:4820/api/peer
+```
+
+Puis renseigner la jumelle de chaque instance (adresse sans identifiants, nom
+affiché à l'agent) :
+
+```bash
+# Sur le PC, vers le VPS
+curl -X PUT http://127.0.0.1:4820/api/settings -H 'content-type: application/json' \
+  -d '{"peerInstance":{"url":"https://<vps>.<tailnet>.ts.net","label":"le Pupitre du VPS (téléphone)"}}'
+# Sur le VPS, vers le PC
+curl -X PUT http://127.0.0.1:4820/api/settings -H 'content-type: application/json' \
+  -d '{"peerInstance":{"url":"https://<pc>.<tailnet>.ts.net:8446","label":"le Pupitre du PC"}}'
+```
+
+`{"peerInstance": null}` coupe la recherche dans la jumelle.
 
 ## Comptes
 
@@ -109,7 +143,7 @@ Les appels provenant du VPS lui-même sont refusés : une version défaillante n
 peut pas confirmer sa propre mise à jour. La confirmation vient du téléphone
 ou d'un autre appareil personnel connecté à Tailscale.
 
-### Depuis le S26
+### Depuis le téléphone
 
 Le [guide mobile et les consignes pour l'agent](MOBILE-VPS.md) donnent la phrase
 à utiliser et précisent ce que « commit, push et promote » déclenche sur le VPS.
@@ -159,7 +193,7 @@ sans intervention. Les versions et instantanés ne sont pas purgés automatiquem
 La préparation refuse de démarrer quand moins de 3 Gio restent libres.
 
 Une panne totale du VPS, du système ou de Tailscale nécessite SSH ou la console
-OVH. Les sauvegardes sur ce même serveur ne couvrent pas sa perte totale.
+de l'hébergeur. Les sauvegardes sur ce même serveur ne couvrent pas sa perte totale.
 
 ### Installer le secours sur cette architecture
 

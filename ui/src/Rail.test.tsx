@@ -102,7 +102,7 @@ test('archiver un projet le range dans le groupe Archives, replié par défaut',
   expect(screen.getByRole('button', { name: 'affilae mono' })).toBeTruthy()
 })
 
-test('dessine une comète par conversation en cours, sur le projet courant aussi', async () => {
+test('montre une lune chiffrée sur chaque projet actif, courant compris, avec 9+ au-delà de neuf', async () => {
   globalThis.fetch = mock(async (input: RequestInfo | URL) => {
     if (String(input).includes('unread')) return Response.json({})
     return Response.json([
@@ -117,15 +117,18 @@ test('dessine une comète par conversation en cours, sur le projet courant aussi
     workspaceView: 'conversations',
     onProjectSelect: () => {},
     onProjectCreated: () => {},
-    liveConversationsByProject: { p1: 3, p2: 1 },
+    liveConversationsByProject: { p1: 5, p2: 1, p3: 12 },
   }))
 
-  const current = await screen.findByRole('button', { name: 'affilae mono, 3 conversations en cours' })
-  const ring = current.querySelector<HTMLElement>('.rail-live-ring')
-  expect(ring?.dataset.count).toBe('3')
-  expect(ring?.style.getPropertyValue('--live-period')).toBe('120deg')
-  expect(screen.getByRole('button', { name: 'pupitre, 1 conversation en cours' }).querySelectorAll('.rail-live-ring')).toHaveLength(1)
-  expect(screen.getByRole('button', { name: 'vrac' }).querySelector('.rail-live-ring')).toBeNull()
+  const current = await screen.findByRole('button', { name: 'affilae mono, 5 conversations en cours' })
+  expect(current.querySelector('.rail-live-moon text')?.textContent).toBe('5')
+  expect(current.querySelectorAll('.rail-live-trail')).toHaveLength(3)
+  const single = screen.getByRole('button', { name: 'pupitre, 1 conversation en cours' })
+  expect(single.querySelectorAll('.rail-live-moon')).toHaveLength(1)
+  expect(single.querySelector('.rail-live-moon text')?.textContent).toBe('1')
+  expect(current.querySelectorAll('.rail-avatar-ring')).toHaveLength(1)
+  expect(single.querySelector('.rail-avatar-ring')).toBeNull()
+  expect(screen.getByRole('button', { name: 'vrac, 12 conversations en cours' }).querySelector('.rail-live-moon text')?.textContent).toBe('9+')
 })
 
 const project = (id: string, group_id: string | null = null) => ({ id, name: id, path: `/tmp/${id}`, pinned: false, color: '#4f8cff', icon: 'initials' as const, archived_at: null, group_id, filesystem_scope: 'project-and-ai-roots' as const, created_at: '', default_preset_id: null, auto_rescan: false })
@@ -154,7 +157,6 @@ function groupedFetch(calls: Array<{ method: string; url: string; body: unknown 
     const method = init?.method ?? 'GET'
     const body = init?.body ? JSON.parse(String(init.body)) : null
     calls.push({ method, url, body })
-    if (url.includes('unread')) return Response.json({ p15: 2, rebuttal: 1 })
     if (url.endsWith('/api/project-groups') && method === 'POST') {
       const group = { id: 'g2', name: body.name, color: '#ff922b', created_at: '' }
       groups = [...groups, group]
@@ -174,7 +176,7 @@ function groupedFetch(calls: Array<{ method: string; url: string; body: unknown 
 test('un groupe se replie, garde son repli et additionne ses conversations à lire', async () => {
   const calls: Array<{ method: string; url: string; body: unknown }> = []
   globalThis.fetch = groupedFetch(calls)
-  const view = render(createElement(Rail, { selectedProject: null, projectListVersion: 0, workspaceView: 'conversations', onProjectSelect: () => {}, onProjectCreated: () => {} }))
+  const view = render(createElement(Rail, { selectedProject: null, projectListVersion: 0, unreadByProject: { p15: 2, rebuttal: 1 }, workspaceView: 'conversations', onProjectSelect: () => {}, onProjectCreated: () => {} }))
 
   const toggle = await screen.findByRole('button', { name: /^Groupe MMVD, 2 projets/ })
   const group = view.container.querySelector('.rail-group[data-group-id="g1"]')!

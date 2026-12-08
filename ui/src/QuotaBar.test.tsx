@@ -5,7 +5,7 @@ import type { QuotaSnapshot } from './types'
 if (typeof document === 'undefined') GlobalRegistrator.register()
 
 const { cleanup, fireEvent, render, screen, waitFor } = await import('@testing-library/react')
-const { QuotaBar, QuotaStatus } = await import('./QuotaBar')
+const { QuotaBar, QuotaRings } = await import('./QuotaBar')
 
 afterEach(cleanup)
 
@@ -21,40 +21,50 @@ function staleSnapshot(): QuotaSnapshot {
   }
 }
 
-test('signale un quota périmé et permet de relancer sa relève', async () => {
-  const snapshot = staleSnapshot()
-  render(<QuotaStatus snapshot={snapshot} onRefresh={async () => snapshot} />)
+function freshSnapshot(): QuotaSnapshot {
+  return {
+    claude: {
+      provider: 'claude',
+      windows: [{ label: 'seven_day', usedPercent: 92, resetsAt: null, windowDurationMins: 10_080 }],
+      updatedAt: new Date().toISOString(),
+    },
+    codex: null,
+    grok: null,
+  }
+}
 
-  expect(screen.getByTitle(/^Données périmées · dernier relevé/).textContent).toBe('37 %')
-  expect(screen.getByRole('meter').getAttribute('aria-label')).toContain('dernier relevé périmé')
-  expect(screen.getByText('37 % au dernier relevé')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Actualiser les quotas' }))
-
-  await waitFor(() => {
-    expect(screen.getByRole('button', { name: 'Actualiser les quotas' }).hasAttribute('disabled')).toBe(false)
-    expect(screen.queryByRole('alert')).toBeNull()
-  })
-})
-
-test('un clic sur une jauge périmée lance la reconnexion du provider', async () => {
+test('un anneau périmé affiche son dernier relevé et relance la connexion au clic', async () => {
   const authenticate = mock(async () => staleSnapshot())
-  render(
-    <QuotaStatus
-      snapshot={staleSnapshot()}
-      onRefresh={async () => staleSnapshot()}
-      onAuthenticate={authenticate}
-    />,
-  )
+  const refresh = mock(async () => staleSnapshot())
+  render(<QuotaRings snapshot={staleSnapshot()} providers={['claude']} onRefresh={refresh} onAuthenticate={authenticate} />)
 
-  fireEvent.click(screen.getByRole('button', { name: /Reconnecter Claude/ }))
+  const ring = screen.getByRole('button', { name: /^Claude — données périmées/ })
+  expect(ring.textContent).toBe('37')
+  expect(ring.className).toContain('is-stale')
+  expect(ring.getAttribute('aria-label')).toContain('reconnecter Claude')
+  expect(screen.getByText('37 % au dernier relevé')).toBeTruthy()
+  fireEvent.click(ring)
 
   await waitFor(() => expect(authenticate).toHaveBeenCalledWith('claude'))
+  expect(refresh).not.toHaveBeenCalled()
+})
+
+test('un anneau à jour relève les quotas au clic et passe en alerte à 90 %', async () => {
+  const refresh = mock(async () => freshSnapshot())
+  render(<QuotaRings snapshot={freshSnapshot()} providers={['claude']} onRefresh={refresh} />)
+
+  const ring = screen.getByRole('button', { name: /^Claude — 92 % utilisé/ })
+  expect(ring.className).toContain('is-critical')
+  expect(ring.style.getPropertyValue('--quota-used')).toBe('92%')
+  fireEvent.click(ring)
+
+  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
 })
 
 test('n’affiche que les providers choisis dans les réglages', () => {
-  render(<QuotaStatus snapshot={staleSnapshot()} providers={['codex', 'grok']} onRefresh={async () => staleSnapshot()} />)
+  render(<QuotaRings snapshot={staleSnapshot()} providers={['codex', 'grok']} onRefresh={async () => staleSnapshot()} />)
 
-  const names = [...document.querySelectorAll('.quota-status-provider')].map((node) => node.textContent)
+  const names = [...document.querySelectorAll('.quota-ring-label strong')].map((node) => node.textContent)
   expect(names).toEqual(['Codex', 'Grok'])
 })
 
@@ -67,11 +77,11 @@ test('le panneau Quotas n’affiche que les providers retenus dans les réglages
   expect(names.some((name) => name.includes('OpenCode'))).toBe(false)
 })
 
-test('affiche la raison d’une relève refusée à côté du bouton', async () => {
+test('affiche la raison d’une relève refusée sous le provider concerné', async () => {
   const reason = 'Claude limite la lecture de ses quotas : nouvel essai automatique dans 3 min.'
-  render(<QuotaStatus snapshot={staleSnapshot()} onRefresh={async () => { throw new Error(reason) }} />)
+  render(<QuotaRings snapshot={freshSnapshot()} providers={['claude']} onRefresh={async () => { throw new Error(reason) }} />)
 
-  fireEvent.click(screen.getByRole('button', { name: 'Actualiser les quotas' }))
+  fireEvent.click(screen.getByRole('button', { name: /^Claude — 92 % utilisé/ }))
 
   expect((await screen.findByRole('status')).textContent).toBe(reason)
   expect(screen.getByTitle(reason)).toBeTruthy()

@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react'
+import { useToastClearance } from './composerClearance'
 import { dismissToast, removeToast, useToasts, type Toast } from './toasts'
 
 function ToneIcon({ tone }: { tone: Toast['tone'] }) {
@@ -25,6 +26,7 @@ function ToneIcon({ tone }: { tone: Toast['tone'] }) {
 
 export function ToastHost({ children }: { children?: ReactNode }) {
   const toasts = useToasts()
+  useToastClearance()
   if (toasts.length === 0 && !children) return null
 
   return (
@@ -54,6 +56,18 @@ export function ToastHost({ children }: { children?: ReactNode }) {
             <strong>{toast.title}</strong>
             {toast.detail ? <span>{toast.detail}</span> : null}
           </button>
+          {toast.action ? (
+            <button
+              type="button"
+              className="toast-action"
+              onClick={() => {
+                toast.action?.run()
+                dismissToast(toast.id)
+              }}
+            >
+              {toast.action.label}
+            </button>
+          ) : null}
           <button type="button" className="toast-close" onClick={() => dismissToast(toast.id)} aria-label="Fermer la notification">×</button>
           <span
             className="toast-life"

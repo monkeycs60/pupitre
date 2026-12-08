@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Simule le CLI en mode session avec /btw : un message ouvre un tour qui ne se
+# termine qu'au bout de FAKE_BTW_TURN secondes, et une `side_question` reçoit sa
+# réponse aussitôt, pendant le tour comme entre deux tours.
+printf '%s\n' "$$" >> "${FAKE_PERSISTENT_PIDS:-/dev/null}"
+printf '%s\n' "$@" >> "${FAKE_PERSISTENT_ARGS:-/dev/null}"
+printf '{"type":"system","subtype":"init","session_id":"S-btw","model":"faux"}\n'
+while IFS= read -r ligne; do
+  case "$ligne" in
+    *'"side_question"'*)
+      printf '%s\n' "$ligne" >> "${FAKE_BTW_CONTROLS:-/dev/null}"
+      rid=$(printf '%s' "$ligne" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+      [ -n "$FAKE_BTW_DIE" ] && exit 3
+      if [ -n "$FAKE_BTW_ERROR" ]; then
+        printf '{"type":"control_response","response":{"subtype":"error","request_id":"%s","error":"refus simulé"}}\n' "$rid"
+      else
+        printf '{"type":"system","subtype":"control_request_progress","request_id":"%s","status":"started"}\n' "$rid"
+        printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"response":"réponse à part","synthetic":false}}}\n' "$rid"
+      fi
+      ;;
+    *)
+      printf '%s\n' "$ligne" >> "${FAKE_BTW_MESSAGES:-/dev/null}"
+      (
+        sleep "${FAKE_BTW_TURN:-0}"
+        printf '{"type":"assistant","message":{"content":[{"type":"text","text":"recu"}]}}\n'
+        printf '{"type":"result","subtype":"success","result":"ok"}\n'
+      ) &
+      ;;
+  esac
+done

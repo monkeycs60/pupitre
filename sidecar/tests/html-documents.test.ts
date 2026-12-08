@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { openDb } from "../src/db";
 import type { StoredEvent } from "../src/events";
 import { HtmlDocumentService } from "../src/html-documents";
+import type { MediaImporter } from "../src/markdown-media";
 import { ConversationStore } from "../src/stores/conversations";
 import { ProjectStore } from "../src/stores/projects";
 
@@ -15,7 +16,7 @@ afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()?.();
 });
 
-function harness(initialNow = "2026-08-10T10:00:00.000Z") {
+function harness(initialNow = "2026-08-10T10:00:00.000Z", media: MediaImporter | null = null) {
   const directory = mkdtempSync(join(tmpdir(), "pupitre-html-documents-"));
   const projectPath = join(directory, "project");
   mkdirSync(projectPath);
@@ -38,6 +39,7 @@ function harness(initialNow = "2026-08-10T10:00:00.000Z") {
     projects,
     (_conversationId, event) => broadcasts.push(event),
     () => now,
+    media,
   );
   cleanups.push(() => {
     db.close();
@@ -254,4 +256,59 @@ test("enregistre atomiquement un document texte avec contrôle de version", asyn
   const grant = env.service.issueViewToken(document.id);
   expect(readFileSync(env.service.contentPath(document.id, grant.token), "utf8")).toContain("beta,2");
   await expect(env.service.updateText(document.id, "ancien", document.sha256)).rejects.toThrow(/modifié/i);
+});
+
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+const MP4 = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypisom"), Buffer.alloc(12)]);
+
+function mediaRecorder() {
+  const imported: string[] = [];
+  return { imported, importFile(path: string) { imported.push(path); return `m${imported.length}${path.slice(path.lastIndexOf("."))}`; } };
+}
+
+test("importe les captures et vidéos locales d'un rapport Markdown dans la médiathèque", async () => {
+  const media = mediaRecorder();
+  const env = harness(undefined, media);
+  const folder = join(env.projectPath, "rapport");
+  mkdirSync(join(folder, "media"), { recursive: true });
+  writeFileSync(join(folder, "media", "avant.png"), PNG);
+  writeFileSync(join(folder, "media", "après.mp4"), MP4);
+  const source = join(folder, "rapport.md");
+  writeFileSync(source, [
+    "# Rapport",
+    "![Avant](media/avant.png) ![Après](<media/après.mp4> \"Même parcours\")",
+    "Encore ![la même](./media/avant.png) et ![distante](https://example.com/a.png).",
+    "```md",
+    "![exemple](absent.png)",
+    "```",
+    "| Captures | `![légende](media/x.png \"légende\")` | ``![a](b.png)`` |",
+  ].join("\n"));
+
+  const document = await env.service.publish(env.conversation.id, { path: source, title: "Rapport" });
+  const stored = readFileSync(env.service.contentPath(document.id, env.service.issueViewToken(document.id).token), "utf8");
+
+  expect(media.imported).toEqual([join(folder, "media", "avant.png"), join(folder, "media", "après.mp4")]);
+  expect(stored).toContain("![Avant](/media/m1.png) ![Après](/media/m2.mp4 \"Même parcours\")");
+  expect(stored).toContain("![la même](/media/m1.png)");
+  expect(stored).toContain("![distante](https://example.com/a.png)");
+  expect(stored).toContain("![exemple](absent.png)");
+  expect(stored).toContain("| Captures | `![légende](media/x.png \"légende\")` | ``![a](b.png)`` |");
+  expect(document.sizeBytes).toBe(Buffer.byteLength(stored));
+});
+
+test("refuse un rapport dont un média manque, sort des dossiers permis ou ment sur son format", async () => {
+  const env = harness(undefined, mediaRecorder());
+  const source = join(env.projectPath, "rapport.md");
+  writeFileSync(source, "![Capture](absente.png)");
+  await expect(env.service.publish(env.conversation.id, { path: source, title: "R" })).rejects.toThrow(/média introuvable : absente.png/);
+
+  writeFileSync(join(env.projectPath, "cle.png"), "-----BEGIN OPENSSH PRIVATE KEY-----");
+  writeFileSync(source, "![Capture](cle.png)");
+  await expect(env.service.publish(env.conversation.id, { path: source, title: "R" })).rejects.toThrow(/ne correspond pas à son extension/);
+
+  const outside = mkdtempSync(join(process.env.HOME ?? "/home", ".pupitre-media-test-"));
+  cleanups.push(() => rmSync(outside, { recursive: true, force: true }));
+  writeFileSync(join(outside, "x.png"), PNG);
+  writeFileSync(source, `![Capture](${join(outside, "x.png")})`);
+  await expect(env.service.publish(env.conversation.id, { path: source, title: "R" })).rejects.toThrow(/projet ou le répertoire temporaire/);
 });

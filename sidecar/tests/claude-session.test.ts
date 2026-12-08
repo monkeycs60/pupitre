@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { prewarmClaudeTurn, runClaudeTurn } from "../src/adapters/claude";
+import { askClaudeSideQuestion, disableClaudeRemoteControl, enableClaudeRemoteControl, prewarmClaudeTurn, runClaudeTurn } from "../src/adapters/claude";
 import { claudeSessions } from "../src/adapters/claude-session";
 import type { AppEvent } from "../src/events";
-import type { TurnOptions } from "../src/adapters/types";
+import type { RemoteControlState, TurnOptions } from "../src/adapters/types";
 
 /**
  * Le CLI encaisse plusieurs tours sur un seul process tant que stdin reste
@@ -92,6 +92,39 @@ test("une session inconnue est reprise par `-r` sur un process neuf", async () =
   const args = lignes(argsFile);
   expect(args).toContain("-r");
   expect(args).toContain("S-deja-close");
+});
+
+test("une copie part de la session source, sans process préchauffé ni reprise ensuite", async () => {
+  prewarmClaudeTurn(options());
+  expect(etat(await tour({ forkFrom: "S-source" }))).toEqual({ type: "status", state: "done" });
+
+  const args = lignes(argsFile);
+  const at = args.indexOf("-r");
+  expect(args.slice(at, at + 3)).toEqual(["-r", "S-source", "--fork-session"]);
+  expect(lancements()).toBe(2);
+
+  await tour({ cliSessionId: "S-persistant" });
+  expect(lancements()).toBe(2);
+});
+
+test("une copie déjà née reprend sa propre session, pas celle de la source", async () => {
+  await tour({ cliSessionId: "S-copie", forkFrom: "S-source" });
+
+  const args = lignes(argsFile);
+  expect(args).toContain("S-copie");
+  expect(args).not.toContain("--fork-session");
+});
+
+test("sans process persistant, une copie part aussi de la session source", async () => {
+  process.env.PUPITRE_CLAUDE_PERSISTENT = "0";
+  process.env.PUPITRE_CLAUDE_BIN = join(import.meta.dir, "fake-bins/fake-claude-persistent");
+  const controller = new AbortController();
+  const running = runClaudeTurn(options({ forkFrom: "S-source", signal: controller.signal }), () => {});
+  const limite = performance.now() + 3_000;
+  while (!lignes(argsFile).includes("--fork-session") && performance.now() < limite) await Bun.sleep(20);
+  controller.abort();
+  await running.catch(() => {});
+  expect(lignes(argsFile)).toContain("--fork-session");
 });
 
 test("un changement de modèle relance le process, qui porte l'ancien", async () => {
@@ -291,3 +324,199 @@ test("un tour d'une autre forme ignore le process préchauffé", async () => {
   expect(lancements()).toBe(2);
   expect(claudeSessions.size()).toBe(1);
 }, 10_000);
+
+test("le nom de session part au lancement et un nouveau titre ne relance pas le process", async () => {
+  await tour({ sessionName: "Premier titre" });
+  await tour({ cliSessionId: "S-persistant", sessionName: "Titre régénéré" });
+
+  expect(lancements()).toBe(1);
+  const args = lignes(argsFile);
+  expect(args[args.indexOf("--name") + 1]).toBe("Premier titre");
+  expect(args).not.toContain("Titre régénéré");
+});
+
+describe("suivi depuis le téléphone", () => {
+  let controlsFile: string;
+  let etats: RemoteControlState[];
+  const hooks = () => ({ onState: (state: RemoteControlState) => { etats.push(state); } });
+  const controles = () => lignes(controlsFile).map((ligne) => JSON.parse(ligne).request);
+  const rattacher = (overrides: Partial<TurnOptions> = {}) => {
+    const { prompt: _prompt, images: _images, cliSessionId: _id, ...base } = options(overrides);
+    return enableClaudeRemoteControl({ ...base, cliSessionId: "S-distant" }, hooks());
+  };
+
+  beforeEach(() => {
+    controlsFile = join(dir, "controls");
+    etats = [];
+    process.env.PUPITRE_CLAUDE_BIN = join(import.meta.dir, "fake-bins/fake-claude-remote");
+    process.env.FAKE_REMOTE_CONTROLS = controlsFile;
+  });
+
+  afterEach(() => {
+    delete process.env.FAKE_REMOTE_CONTROLS;
+    delete process.env.FAKE_REMOTE_PHONE;
+    delete process.env.PUPITRE_CLAUDE_IDLE_MS;
+    delete process.env.PUPITRE_CLAUDE_REMOTE_IDLE_MS;
+  });
+
+  test("une conversation déjà commencée est reprise par `-r` et inscrite sur claude.ai", async () => {
+    const etat = await rattacher();
+
+    expect(etat).toEqual({ state: "connected", url: "https://claude.ai/code/session_faux" });
+    expect(etats).toEqual([etat]);
+    expect(lancements()).toBe(1);
+    expect(lignes(argsFile)).toContain("-r");
+    expect(controles()).toEqual([{ subtype: "remote_control", enabled: true }]);
+  });
+
+  test("le tour suivant reprend le process rattaché sans le relancer", async () => {
+    await rattacher();
+
+    const events = await tour({ cliSessionId: "S-distant", remoteControl: hooks() });
+
+    expect(etat(events)).toEqual({ type: "status", state: "done" });
+    expect(lancements()).toBe(1);
+    expect(controles()).toHaveLength(1);
+  });
+
+  test("un message rejoué depuis stdin n'apparaît pas une seconde fois", async () => {
+    const events = await tour({ remoteControl: hooks() });
+
+    expect(events.filter((event) => event.type === "user-message")).toEqual([]);
+  });
+
+  test("un message tapé sur claude.ai ouvre un tour autonome qui commence par lui", async () => {
+    process.env.FAKE_REMOTE_PHONE = "1";
+    const autonome: AppEvent[] = [];
+    await enableClaudeRemoteControl(
+      {
+        ...(({ prompt: _p, images: _i, cliSessionId: _c, ...base }) => base)(options()),
+        cliSessionId: "S-distant",
+        openAutonomousTurn: () => (event) => autonome.push(event),
+      },
+      hooks(),
+    );
+
+    await attendre(() => autonome.some((event) => event.type === "status"));
+    expect(autonome).toEqual([
+      { type: "user-message", text: "depuis le téléphone", images: [], remote: true },
+      { type: "text-final", text: "vu du téléphone" },
+      { type: "status", state: "done" },
+    ]);
+  });
+
+  test("suivie depuis le téléphone, la session tient au-delà du délai ordinaire", async () => {
+    process.env.PUPITRE_CLAUDE_IDLE_MS = "100";
+    process.env.PUPITRE_CLAUDE_REMOTE_IDLE_MS = "700";
+    await rattacher();
+    const pid = Number(lignes(pidsFile)[0]);
+
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(vivant(pid)).toBe(true);
+
+    await attendre(() => !vivant(pid), 3_000);
+    expect(vivant(pid)).toBe(false);
+    expect(etats.at(-1)).toEqual({ state: "offline" });
+  }, 10_000);
+
+  test("couper le suivi pendant l'inscription oblige à réinscrire ensuite", async () => {
+    const enCours = rattacher();
+    disableClaudeRemoteControl("S-distant");
+
+    expect(await enCours).toEqual({ state: "offline" });
+    expect(await rattacher()).toEqual({ state: "connected", url: "https://claude.ai/code/session_faux" });
+    expect(controles().map((controle) => controle.enabled)).toEqual([true, false, true]);
+  });
+
+  test("une conversation rangée libère son process inoccupé", async () => {
+    await rattacher();
+    const pid = Number(lignes(pidsFile)[0]);
+
+    claudeSessions.retire("S-distant");
+
+    expect(claudeSessions.size()).toBe(0);
+    await attendre(() => !vivant(pid), 3_000);
+    expect(vivant(pid)).toBe(false);
+  }, 10_000);
+
+  test("arrêter le suivi désinscrit la session et rend le délai ordinaire", async () => {
+    process.env.PUPITRE_CLAUDE_REMOTE_IDLE_MS = "60000";
+    await rattacher();
+    const pid = Number(lignes(pidsFile)[0]);
+    process.env.PUPITRE_CLAUDE_IDLE_MS = "100";
+
+    disableClaudeRemoteControl("S-distant");
+
+    await attendre(() => controles().length === 2);
+    expect(controles().at(-1)).toEqual({ subtype: "remote_control", enabled: false });
+    await attendre(() => !vivant(pid), 3_000);
+    expect(vivant(pid)).toBe(false);
+  }, 10_000);
+});
+
+describe("question à part (/btw)", () => {
+  let controlsFile: string;
+  const demander = (question: string, history: Array<{ question: string; response: string }> = []) => {
+    const { prompt: _prompt, images: _images, cliSessionId: _id, ...base } = options();
+    return askClaudeSideQuestion({ ...base, cliSessionId: "S-btw" }, question, history);
+  };
+  const demandes = () => lignes(controlsFile).map((ligne) => JSON.parse(ligne).request);
+
+  beforeEach(() => {
+    controlsFile = join(dir, "controls");
+    process.env.PUPITRE_CLAUDE_BIN = join(import.meta.dir, "fake-bins/fake-claude-btw");
+    process.env.FAKE_BTW_CONTROLS = controlsFile;
+  });
+
+  afterEach(() => {
+    for (const name of ["FAKE_BTW_CONTROLS", "FAKE_BTW_TURN", "FAKE_BTW_ERROR", "FAKE_BTW_DIE"]) delete process.env[name];
+  });
+
+  test("répond pendant le premier tour, sur le même process et sans rien ajouter au tour", async () => {
+    process.env.FAKE_BTW_TURN = "1";
+    const events: AppEvent[] = [];
+    const tourEnCours = runClaudeTurn(options(), (event) => events.push(event));
+    const limite = performance.now() + 3_000;
+    while (!events.some((event) => event.type === "session") && performance.now() < limite) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    expect(await demander("où en es-tu ?")).toBe("réponse à part");
+    expect(etat(events)).toEqual({ type: "status", state: "running" });
+
+    await tourEnCours;
+    expect(lancements()).toBe(1);
+    expect(events.filter((event) => event.type === "text-final")).toHaveLength(1);
+    expect(JSON.stringify(events)).not.toContain("réponse à part");
+  });
+
+  test("reprend une conversation refermée avec `-r`, et le tour suivant réutilise ce process", async () => {
+    const history = [{ question: "avant ?", response: "oui" }];
+    expect(await demander("et après ?", history)).toBe("réponse à part");
+    expect(demandes()).toEqual([{ subtype: "side_question", question: "et après ?", history }]);
+    expect(lignes(argsFile)).toContain("-r");
+
+    expect(etat(await tour({ cliSessionId: "S-btw" }))).toEqual({ type: "status", state: "done" });
+    expect(lancements()).toBe(1);
+  });
+
+  test("une question rend la main au délai d'inactivité ordinaire", async () => {
+    process.env.PUPITRE_CLAUDE_IDLE_MS = "100";
+    await demander("encore là ?");
+    const limite = performance.now() + 3_000;
+    while (claudeSessions.size() > 0 && performance.now() < limite) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    delete process.env.PUPITRE_CLAUDE_IDLE_MS;
+    expect(claudeSessions.size()).toBe(0);
+  });
+
+  test("un refus du CLI et un process mort rendent tous deux une erreur", async () => {
+    process.env.FAKE_BTW_ERROR = "1";
+    await expect(demander("refusée ?")).rejects.toThrow("refus simulé");
+    claudeSessions.shutdown();
+
+    process.env.FAKE_BTW_DIE = "1";
+    await expect(demander("morte ?")).rejects.toThrow("process Claude arrêté");
+  });
+});

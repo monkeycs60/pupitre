@@ -100,6 +100,7 @@ Déclarés une seule fois dans `ui/src/styles/tokens.css`, sur `:root`.
 | `--text-base` | `13px` / 1.55 — interface courante |
 | `--text-md` | `15px` / 1.6 — corps de message dans le fil |
 | `--text-lg` | `17px` / 1.35 — titre de vue |
+| `--text-figure` | `22px` / 1.2 — chiffre clé d'un composant, chiffres proportionnels |
 | `--text-code` | `12.5px` / 1.6 — diff, sorties, SHA |
 
 Poids : 400 pour le corps, 500 pour les libellés, 600 pour les titres. Jamais de

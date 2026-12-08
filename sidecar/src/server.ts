@@ -1,5 +1,6 @@
+import { EFFORTS_BY_PROVIDER, MODELS_BY_PROVIDER, SPEEDS } from "./provider-options";
+import { VoiceAgentError } from "./voice-agents";
 import type { AutomaticCalls } from "./automatic-calls";
-import type { TelegramCapture } from "./telegram-capture";
 import type { PersonalEnvironments } from "./personal-environments";
 import type { ProjectDevlogService } from "./project-devlog";
 import type { ProjectResumeService } from "./project-resume";
@@ -9,14 +10,14 @@ import { conversationCwd, projectCwd } from "./workspace";
 import { changedFiles, EditorWorkspaceError, MAX_CHANGED_FILES_OPENED, openEditorFiles, openEditorWorkspace, planEditorWorkspace, writeRevision, writeWorkspace } from "./editor-workspace";
 import { resolveCitations, touchedFiles } from "./file-citations";
 import { conversationChanges, conversationWork } from "./conversation-changes";
+import { CONTINUE_DIRECTIVE, continuationMessage, continueBriefPreamble } from "./continue-directive";
 import { tmpdir } from "node:os";
 import type { SharedFilesService } from "./shared-files";
-import { TodoError, worktreeBranch, type TodoService } from "./todos";
-import type { TodoInput } from "./stores/todos";
 import { ActivityBusyError, ActivityNotFoundError, AGENDA_MAX_DAYS, type ActivityReportService } from "./activity-report";
 import type { ServerWebSocket } from "bun";
 import { basename, extname, isAbsolute, join } from "node:path";
 import { detectProjectLogo, LOGO_MIME_TYPES } from "./project-logo";
+import { trimmedLogo } from "./icon-trim";
 import { existsSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { AppEvent, MediaAttachment, Provider, StoredEvent } from "./events";
@@ -26,7 +27,6 @@ import type { ConversationRunner } from "./runner";
 import type { Conversation, ConversationStore } from "./stores/conversations";
 import {
   PROJECT_LAUNCH_SLOTS,
-  projectLaunchConfig,
   type ProjectLaunchConfig,
   type ProjectLaunchSlot,
   type ProjectStore,
@@ -53,6 +53,7 @@ import {
 } from "./debriefs";
 import { DESIGN_URL, isResumableDesignUrl, probeDesignReachability } from "./design";
 import { GitProjectError, type GitProjectService } from "./git";
+import { forkPreamble, forkWorktrees } from "./conversation-fork";
 import { CodeExplorerError, type CodeExplorerService } from "./code-explorer";
 import {
   TesterBusyError,
@@ -85,6 +86,7 @@ import { dashboardPayload } from "./dashboard";
 import { withMediaZoom } from "./document-media-zoom";
 import { composeTicketBrief } from "./ticket-brief";
 import { searchConversationReferences } from "./conversation-references";
+import { fetchFromPeer, isPeerRequest, isSharedPath, parsePeerInstance, PEER_INSTANCE_KEY, PeerInstanceError, peerReadPath, storedPeerInstance } from "./peer-conversations";
 import {
   claudeServerDefinitions,
   codexServerDefinitions,
@@ -101,15 +103,13 @@ import { compileBranchPattern, DEFAULT_BRANCH_PATTERN, extractTicketKey } from "
 import type { IntegrationStore, IntegrationType } from "./stores/integrations";
 import type { Ticket, TicketStore } from "./stores/tickets";
 import type { IntegrationSecretStore } from "./stores/integration-secrets";
-import type { SentryStore } from "./stores/sentry";
-import { redactSentryValue } from "./sentry-redaction";
 import type { ChangelogService } from "./changelog";
 import type { Problem, ProblemStore } from "./stores/problems";
 import type { ProblemMissionStore } from "./stores/problem-missions";
 import type { ProblemAxisRunStore } from "./stores/problem-axis-runs";
 import type { AttentionItemStore } from "./stores/attention-items";
 import type { ConversationNudgeService } from "./conversation-nudges";
-import type { ConversationLinkStore } from "./stores/conversation-links";
+import type { ConversationTriageService } from "./conversation-triage";
 import type { ReviewCommentInput, ReviewCommentStore } from "./stores/review-comments";
 import { reviewProgress, snapshotOf } from "./review-progress";
 import type { ProblemService } from "./problems";
@@ -136,6 +136,10 @@ import {
 import type { McpHub } from "./mcp-hub";
 import { UI_EVENT_RETENTION_DAYS, validUiEvents, type UiEventStore } from "./stores/ui-events";
 import type { JarvisService } from "./jarvis";
+import type { VoiceDiffere } from "./voice-differe";
+import { refreshProjectPointers } from "./project-pointers";
+import { appendMaisonNote, MAISON_QUESTIONS_TITLE, maisonQuestionsPrompt, MaisonNoteError, readMaisonProfile } from "./maison";
+import { handleImageSearch } from "./image-search";
 
 type EventListener = (conversationId: string, event: StoredEvent) => void;
 
@@ -162,9 +166,7 @@ export interface ServerDeps {
   resume?: ProjectResumeService;
   devlog?: ProjectDevlogService;
   personalEnvironments?: PersonalEnvironments;
-  telegram?: TelegramCapture;
   automaticCalls?: AutomaticCalls;
-  todos?: TodoService;
   port: number;
   instance?: InstanceInfo;
   promotion?: PromotionRunner;
@@ -202,11 +204,10 @@ export interface ServerDeps {
   problemAxisRuns?: ProblemAxisRunStore;
   attention?: AttentionItemStore;
   nudges?: ConversationNudgeService;
-  conversationLinks?: ConversationLinkStore;
+  conversationTriage?: ConversationTriageService;
   reviewComments?: ReviewCommentStore;
   problems?: ProblemService;
   integrationSecrets?: IntegrationSecretStore;
-  sentry?: SentryStore;
   integrationsRefresher: IntegrationsRefresher;
   time?: TimeTrackingService;
   uiEvents?: UiEventStore;
@@ -216,6 +217,7 @@ export interface ServerDeps {
   sharedFiles?: SharedFilesService;
   visualFeedback?: VisualFeedbackService;
   jarvis?: JarvisService;
+  voiceDiffere?: VoiceDiffere;
   runningApplications?: (contexts: ApplicationContext[]) => RunningApplication[];
   /**
    * Arrêt propre du sidecar, déclenché par `POST /api/shutdown` : c'est ce qui
@@ -302,6 +304,57 @@ async function createContinuationFromHandoff(
   }
 }
 
+const DEFAULT_CONTINUE_INSTRUCTION = "Reprends là où la conversation s'est arrêtée.";
+const CONTINUE_IDLE_POLL_MS = 250;
+const SIDE_QUESTION_MEMORY = 5;
+
+interface ContinueRequest {
+  instruction: string;
+  images: string[];
+  attachments: MediaAttachment[];
+}
+
+async function continueInNewConversation(
+  deps: ServerDeps,
+  source: Conversation,
+  request: ContinueRequest,
+  open: (conversation: Conversation) => void,
+): Promise<void> {
+  while (deps.runner.activity.isBusy(source.id)) await Bun.sleep(CONTINUE_IDLE_POLL_MS);
+  const { instruction, images, attachments } = request;
+  const outcome = await deps.runner.runTurn(
+    source.id,
+    `${CONTINUE_DIRECTIVE} ${instruction}`,
+    images,
+    attachments,
+    { preamble: continueBriefPreamble(instruction) },
+  );
+  if (outcome.state !== "done" || outcome.cancelled) return;
+  const brief = deps.conversations.latestTurnAnswer(source.id)?.trim();
+  if (!brief) return;
+  const origin = deps.conversations.get(source.id) ?? source;
+  const conversation = deps.conversations.create({
+    projectId: origin.project_id,
+    provider: origin.provider,
+    model: origin.model,
+    presetId: origin.preset_id,
+    effort: origin.effort,
+    speed: origin.speed,
+    permissionMode: origin.permission_mode,
+    continuedFrom: origin.id,
+    worktreePath: origin.worktree_path,
+    worktreePaths: origin.worktree_paths,
+    createdOnBranch: origin.created_on_branch,
+    ticketId: origin.ticket_id,
+    ticketInstruction: origin.ticket_instruction,
+    originType: origin.origin_type,
+    originKey: origin.origin_key,
+    firstMessage: instruction,
+  });
+  open(conversation);
+  await deps.runner.runTurn(conversation.id, continuationMessage(origin, brief, instruction), images, attachments);
+}
+
 // Deux canaux WS sur la même route : par conversation (défaut historique) et le
 // canal global `quotas`.
 type WebSocketData =
@@ -311,19 +364,6 @@ type WebSocketData =
   | { channel: "tickets"; projectId: string }
   | { channel: "navigation" };
 
-const EFFORTS_BY_PROVIDER = {
-  claude: ["low", "medium", "high", "xhigh", "max"],
-  codex: ["low", "medium", "high", "xhigh"],
-  grok: ["low", "medium", "high", "xhigh"],
-  reasonix: ["disabled", "low", "high", "max"],
-} as const satisfies Record<Provider, readonly string[]>;
-const MODELS_BY_PROVIDER = {
-  claude: ["fable-5.2", "opus-5.5", "sonnet-5.5", "haiku-5.5"],
-  codex: ["gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna"],
-  grok: ["grok-4.6", "grok-4.5"],
-  reasonix: ["go41"],
-} as const satisfies Record<Provider, readonly string[]>;
-const SPEEDS = ["standard", "fast"] as const;
 const DEFAULT_MESSAGE_MEDIA_MAX_BYTES = 25 * 1024 * 1024;
 
 class HttpError extends Error {
@@ -397,11 +437,6 @@ function requiredTrimmed(body: Record<string, unknown>, field: string): string {
   return requiredString(body, field).trim();
 }
 
-function objectValue(value: unknown): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
-  return value as Record<string, unknown>;
-}
-
 function safeFilename(value: string): string {
   const normalized = value
     .normalize("NFKD")
@@ -428,6 +463,15 @@ function handoffDocument(title: string, contentMd: string): string {
 
 const MAX_DISCUSSION_DOCUMENT_BYTES = 5 * 1024 * 1024;
 
+function attachmentNames(event: Extract<AppEvent, { type: "user-message" }>): string[] {
+  const attachments = event.attachments ?? [];
+  const attached = new Set(attachments.map((item) => item.name));
+  return [
+    ...attachments.map((item) => item.originalName || item.name),
+    ...event.images.filter((name) => !attached.has(name)),
+  ];
+}
+
 function discussionDocument(
   title: string,
   ticketInstruction: string | null,
@@ -441,12 +485,7 @@ function discussionDocument(
   for (const event of events) {
     if (event.type === "user-message") {
       sections.push("### Utilisateur", "", event.text, "");
-      const attachments = event.attachments ?? [];
-      const attachmentNames = new Set(attachments.map((item) => item.name));
-      const media = [
-        ...attachments.map((item) => item.originalName || item.name),
-        ...event.images.filter((name) => !attachmentNames.has(name)),
-      ];
+      const media = attachmentNames(event);
       if (media.length > 0) {
         sections.push("Pièces jointes :", ...media.map((name) => `- ${name}`), "");
       }
@@ -869,12 +908,6 @@ function routePair(pathname: string, pattern: RegExp): [string, string] | null {
   }
 }
 
-function sentryRepositoryPath(projectPath: string, sentryProject: unknown): string {
-  if (typeof sentryProject !== "string" || !/^[A-Za-z0-9._-]+$/.test(sentryProject)) return projectPath;
-  const candidate = join(projectPath, "apps", sentryProject);
-  return existsSync(join(candidate, ".git")) ? candidate : projectPath;
-}
-
 function workflowInput(
   body: Record<string, unknown>,
   projectId: string,
@@ -1034,6 +1067,7 @@ export function createServer(deps: ServerDeps) {
   const fleetSockets = new Set<ServerWebSocket<WebSocketData>>();
   const ticketSockets = new Map<string, Set<ServerWebSocket<WebSocketData>>>();
   const navigationSockets = new Set<ServerWebSocket<WebSocketData>>();
+  const pendingContinuations = new Set<string>();
   let fleetTimer: ReturnType<typeof setInterval> | null = null;
   let lastFleetMessage: string | null = null;
   const currentFleet = () => fleetSnapshot(deps);
@@ -1095,7 +1129,12 @@ export function createServer(deps: ServerDeps) {
     async fetch(request, server) {
       try {
         const url = new URL(request.url);
-        const { pathname } = url;
+        const peerPath = peerReadPath(url.pathname);
+        if (isPeerRequest(url.pathname)) {
+          if (request.method !== "GET" || peerPath === null) throw new HttpError(404, "route partagée inconnue");
+          url.searchParams.delete("source");
+        }
+        const pathname = peerPath ?? url.pathname;
         const origin = request.headers.get("origin");
         const visualExtensionOrigin = origin?.startsWith("chrome-extension://") === true
           && pathname.startsWith("/api/visual-feedback/");
@@ -1266,14 +1305,12 @@ export function createServer(deps: ServerDeps) {
             throw error;
           }
         }
-        const activityMotifRoute = pathname.match(/^\/api\/activity-motifs\/([^/]+)\/(dismiss|task)$/);
+        const activityMotifRoute = pathname.match(/^\/api\/activity-motifs\/([^/]+)\/dismiss$/);
         if (activityMotifRoute && request.method === "POST") {
           if (!deps.activityReports) throw new HttpError(503, "Rapports d'activité indisponibles");
           try {
             const id = decodeURIComponent(activityMotifRoute[1]!);
-            return json(activityMotifRoute[2] === "dismiss"
-              ? deps.activityReports.dismiss(id)
-              : await deps.activityReports.createTask(id));
+            return json(deps.activityReports.dismiss(id));
           } catch (error) {
             if (error instanceof ActivityNotFoundError) throw new HttpError(404, error.message);
             throw error;
@@ -1395,10 +1432,16 @@ export function createServer(deps: ServerDeps) {
 
         const jarvisResponse = await deps.jarvis?.handle(request, pathname);
         if (jarvisResponse) return new Response(jarvisResponse.body, {status: jarvisResponse.status, headers: {...TAURI_CORS_HEADERS, "content-type": "application/json"}});
+        if (request.method === "POST" && ["/api/voice/turn", "/api/voice/speak", "/api/voice/transcribe"].includes(pathname)) {
+          // Un outil ou la synthèse locale peut rester silencieux plus de dix secondes.
+          server.timeout(request, 0);
+        }
+        const differeResponse = await deps.voiceDiffere?.handle(request, pathname);
+        if (differeResponse) return new Response(differeResponse.body, {status: differeResponse.status, headers: {...TAURI_CORS_HEADERS, "content-type": differeResponse.headers.get("content-type") ?? "application/json"}});
 
+        const imageSearchResponse = await handleImageSearch(request, pathname, deps.settings.get<Record<string, string>>(INTEGRATION_TOKENS_KEY)?.brave || process.env.BRAVE_API_KEY?.trim() || null);
+        if (imageSearchResponse) return new Response(imageSearchResponse.body, {status: imageSearchResponse.status, headers: {...TAURI_CORS_HEADERS, "content-type": "application/json"}});
         if (pathname === "/api/automatic-calls" && request.method === "GET") return json(deps.automaticCalls?.list() ?? []);
-        const telegramResponse = await deps.telegram?.handle(request, pathname);
-        if (telegramResponse) return new Response(telegramResponse.body, {status: telegramResponse.status, headers: {...TAURI_CORS_HEADERS, "content-type": "application/json"}});
         const environmentResponse = await deps.personalEnvironments?.handle(request, pathname);
         if (environmentResponse) return new Response(environmentResponse.body, {status: environmentResponse.status, headers: {...TAURI_CORS_HEADERS, "content-type": "application/json"}});
         const devlogResponse = await deps.devlog?.handle(request, pathname);
@@ -1551,6 +1594,7 @@ export function createServer(deps: ServerDeps) {
             project = deps.projects.get(project.id)!;
           }
           deps.skills.refresh();
+          refreshProjectPointers(deps.projects);
           return json(project, 201);
         }
 
@@ -1835,8 +1879,7 @@ export function createServer(deps: ServerDeps) {
               return json({ ...opened, folders: plan.folders, changed: changed.length, openedFiles: changed.length <= MAX_CHANGED_FILES_OPENED ? changed.length : 0 });
             }
             if (files.length > 0) {
-              const worktrees = sources.filter((source) => source.ref === null).map((source) => source.path);
-              return json({ ...openEditorFiles(plan, files, directory, worktrees), folders: plan.folders });
+              return json({ ...openEditorFiles(plan, files, directory), folders: plan.folders });
             }
             return json({ ...openEditorWorkspace(plan, directory), folders: plan.folders });
           } catch (error) {
@@ -1929,7 +1972,7 @@ export function createServer(deps: ServerDeps) {
         }
 
         const projectIntegrationMatch = pathname.match(
-          /^\/api\/projects\/([^/]+)\/integrations\/(clickup|gitlab|github|notion|sentry)$/,
+          /^\/api\/projects\/([^/]+)\/integrations\/(clickup|gitlab|github|notion)$/,
         );
         if (projectIntegrationMatch && (request.method === "PUT" || request.method === "DELETE")) {
           const projectId = decodeURIComponent(projectIntegrationMatch[1]!);
@@ -1954,13 +1997,8 @@ export function createServer(deps: ServerDeps) {
               config: config as Record<string, unknown>,
               branchPattern,
             });
-            if (type === "sentry" && deps.integrationSecrets && "token" in body) {
-              if (body.token === null || body.token === "") deps.integrationSecrets.remove(saved.id, "token");
-              else if (typeof body.token === "string") deps.integrationSecrets.set(saved.id, "token", body.token);
-              else throw new HttpError(400, "token Sentry invalide");
-            }
             broadcastDashboard(projectId);
-            void deps.integrationsRefresher.refreshProject(projectId, { forceSentry: true }).catch(() => {});
+            void deps.integrationsRefresher.refreshProject(projectId).catch(() => {});
             const { snapshot: _snapshot, ...rest } = saved;
             return json(rest);
           } catch (error) {
@@ -1985,7 +2023,7 @@ export function createServer(deps: ServerDeps) {
         );
         if (request.method === "POST" && projectDashboardRefreshId !== null) {
           if (!deps.projects.get(projectDashboardRefreshId)) throw new HttpError(404, "projet inconnu");
-          void deps.integrationsRefresher.refreshProject(projectDashboardRefreshId, { forceSentry: true }).catch(() => {});
+          void deps.integrationsRefresher.refreshProject(projectDashboardRefreshId).catch(() => {});
           return empty(202);
         }
 
@@ -2004,6 +2042,33 @@ export function createServer(deps: ServerDeps) {
         if (request.method === "POST" && pathname === "/api/nudges/scan") {
           if (!deps.nudges) throw new HttpError(501, "veille non câblée");
           return json({ created: await deps.nudges.scan() });
+        }
+
+        if (pathname === "/api/conversation-triage" || pathname.startsWith("/api/conversation-triage/")) {
+          const triage = deps.conversationTriage;
+          if (!triage) throw new HttpError(501, "tri non câblé");
+          const projectId = url.searchParams.get("projectId");
+          if (request.method === "GET" && pathname === "/api/conversation-triage") {
+            return json(triage.state(projectId));
+          }
+          if (request.method === "POST" && pathname === "/api/conversation-triage/run") {
+            void triage.pass().catch((error) => console.error("[tri] passe impossible", error));
+            return json(triage.state(projectId), 202);
+          }
+          const ids = (value: unknown, field: string): string[] => {
+            if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
+              throw new HttpError(400, `champ ${field} invalide`);
+            }
+            return value as string[];
+          };
+          if (request.method === "POST" && pathname === "/api/conversation-triage/apply") {
+            const body = await readObject(request);
+            return json(await triage.apply(ids(body.archive, "archive"), ids(body.keep ?? [], "keep")));
+          }
+          if (request.method === "POST" && pathname === "/api/conversation-triage/restore") {
+            const body = await readObject(request);
+            return json({ restored: triage.restore(ids(body.conversationIds, "conversationIds")) });
+          }
         }
 
         const nudgeMatch = pathname.match(/^\/api\/nudges\/([^/]+)\/(close|snooze|restore)$/);
@@ -2136,173 +2201,7 @@ export function createServer(deps: ServerDeps) {
           const body = await readObject(request);
           if (typeof body.active !== "boolean") throw new HttpError(400, "champ active invalide");
           markFrontendAlive();
-          deps.integrationsRefresher.setActive(body.active);
           return empty(204);
-        }
-
-        const projectSentryId = routeId(pathname, /^\/api\/projects\/([^/]+)\/sentry$/);
-        if (request.method === "GET" && projectSentryId !== null) {
-          if (!deps.projects.get(projectSentryId)) throw new HttpError(404, "projet inconnu");
-          const integration = deps.integrations.find(projectSentryId, "sentry");
-          return json({
-            projectId: projectSentryId,
-            issues: deps.sentry?.listProject(projectSentryId) ?? [],
-            integration: integration
-              ? {
-                  status: integration.status,
-                  lastOkAt: integration.last_ok_at,
-                  lastError: integration.last_error,
-                  tokenConfigured: Boolean(deps.integrationSecrets?.get(integration.id, "token")),
-                }
-              : null,
-          });
-        }
-        const projectSentryRefreshId = routeId(pathname, /^\/api\/projects\/([^/]+)\/sentry\/refresh$/);
-        if (request.method === "POST" && projectSentryRefreshId !== null) {
-          if (!deps.projects.get(projectSentryRefreshId)) throw new HttpError(404, "projet inconnu");
-          await deps.integrationsRefresher.refreshProject(projectSentryRefreshId, { forceSentry: true });
-          const integration = deps.integrations.find(projectSentryRefreshId, "sentry");
-          if (integration && integration.status !== "ok") {
-            throw new HttpError(503, integration.last_error ?? `Sentry : ${integration.status}`);
-          }
-          return json({
-            projectId: projectSentryRefreshId,
-            issues: deps.sentry?.listProject(projectSentryRefreshId) ?? [],
-            integration: integration
-              ? {
-                  status: integration.status,
-                  lastOkAt: integration.last_ok_at,
-                  lastError: integration.last_error,
-                  tokenConfigured: Boolean(deps.integrationSecrets?.get(integration.id, "token")),
-                }
-              : null,
-          });
-        }
-        const sentryIssueId = routeId(pathname, /^\/api\/sentry\/issues\/([^/]+)$/);
-        if (request.method === "GET" && sentryIssueId !== null) {
-          const issue = deps.sentry?.get(sentryIssueId);
-          if (!issue) throw new HttpError(404, "issue Sentry inconnue");
-          let context: { detail: unknown; events: unknown } | null = null;
-          try { context = await deps.integrationsRefresher.sentryIssueContext(issue); } catch {}
-          return json(redactSentryValue({ ...issue, ...context, triage: deps.sentry?.triageForIssue(issue.id) }));
-        }
-
-        const sentryScoutIssueId = routeId(pathname, /^\/api\/sentry\/issues\/([^/]+)\/scout$/);
-        if (request.method === "POST" && sentryScoutIssueId !== null) {
-          const issue = deps.sentry?.get(sentryScoutIssueId);
-          if (!issue || !deps.sentry) throw new HttpError(404, "issue Sentry inconnue");
-          const project = deps.projects.get(issue.project_id);
-          if (!project) throw new HttpError(404, "projet inconnu");
-          const repositoryPath = sentryRepositoryPath(project.path, issue.payload.project);
-          const startPoint = deps.git.preferredStartPoint(project.id, "origin/develop", repositoryPath);
-          const existing = deps.sentry.triageForIssue(issue.id);
-          if (existing?.conversation_id) {
-            const conversation = deps.conversations.get(existing.conversation_id);
-            if (conversation?.created_on_branch === startPoint) return json(conversation);
-          }
-          const launch = projectLaunchConfig(project, "scout");
-          let remoteContext: { detail: unknown; events: unknown } | null = null;
-          try { remoteContext = await deps.integrationsRefresher.sentryIssueContext(issue); } catch {}
-          const payload = redactSentryValue({ ...issue.payload, ...remoteContext });
-          const message = `Scout Sentry ${String(issue.payload.shortId ?? issue.sentry_issue_id)} — ${String(issue.payload.title ?? "Erreur")}`;
-          const scoutName = `sentry-${String(issue.payload.shortId ?? issue.sentry_issue_id)}`.replace(/[^a-zA-Z0-9._-]/g, "-");
-          const worktreePath = deps.git.createDetachedWorktree(project.id, { name: scoutName, startPoint, repositoryPath }).path;
-          const conversation = deps.conversations.create({
-            projectId: project.id,
-            provider: launch.provider,
-            model: launch.model,
-            presetId: null,
-            effort: launch.effort,
-            speed: launch.speed,
-            permissionMode: null,
-            worktreePath,
-            createdOnBranch: startPoint,
-            originType: "sentry",
-            originKey: String(issue.payload.shortId ?? issue.sentry_issue_id),
-            firstMessage: message,
-          });
-          deps.sentry.upsertTriage(issue.id, { status: "running", conversationId: conversation.id });
-          const preamble = `Tu es Scout. Analyse cette issue Sentry en lecture seule dans le code du projet. Détermine si elle est réelle et fixable, réelle à investiguer, du bruit, ou incertaine. N'effectue aucune correction. Termine obligatoirement en appelant report_sentry_triage avec ton verdict, un résumé, tes preuves et la proposition de correction.\n\nIssue expurgée :\n${JSON.stringify(payload, null, 2)}`;
-          void deps.runner.runTurn(conversation.id, message, [], [], { preamble })
-            .catch((error) => {
-              deps.sentry?.upsertTriage(issue.id, { status: "error", report: { error: String(error) } });
-            });
-          return json(conversation, 201);
-        }
-
-        if (request.method === "POST" && pathname === "/api/sentry/triages/report") {
-          if (!deps.sentry) throw new HttpError(404, "Sentry indisponible");
-          const body = await readObject(request);
-          const conversationId = requiredTrimmed(body, "conversationId");
-          const verdict = requiredTrimmed(body, "verdict");
-          if (!["real_fixable", "real_investigate", "noise", "uncertain"].includes(verdict)) {
-            throw new HttpError(400, "verdict invalide");
-          }
-          const triage = deps.sentry.triageForConversation(conversationId);
-          if (!triage) throw new HttpError(404, "triage inconnu");
-          return json(deps.sentry.upsertTriage(triage.issue_id, {
-            status: "done",
-            verdict: verdict as "real_fixable" | "real_investigate" | "noise" | "uncertain",
-            report: objectValue(body.report),
-          }));
-        }
-
-        const sentryFixIssueId = routeId(pathname, /^\/api\/sentry\/issues\/([^/]+)\/create-fix$/);
-        if (request.method === "POST" && sentryFixIssueId !== null) {
-          const body = await readObject(request);
-          if (body.confirmed !== true) throw new HttpError(400, "confirmation requise");
-          const issue = deps.sentry?.get(sentryFixIssueId);
-          const triage = issue ? deps.sentry?.triageForIssue(issue.id) : null;
-          if (!issue || !triage) throw new HttpError(404, "triage Sentry inconnu");
-          if (triage.verdict !== "real_fixable") throw new HttpError(409, "le Scout n'a pas conclu à une erreur fixable");
-          if (triage.correction_conversation_id) {
-            const existing = deps.conversations.get(triage.correction_conversation_id);
-            if (existing) return json(existing);
-          }
-          const title = `[Sentry] ${String(issue.payload.title ?? issue.sentry_issue_id)}`;
-          const description = [
-            `Issue Sentry : ${String(issue.payload.permalink ?? issue.sentry_issue_id)}`,
-            `Projet : ${String(issue.payload.project ?? "")}`,
-            `Transaction : ${String(issue.payload.transaction ?? issue.payload.culprit ?? "")}`,
-            "",
-            `Rapport Scout : ${JSON.stringify(triage.report)}`,
-          ].join("\n");
-          const task = await deps.integrationsRefresher.createClickUpTask(issue.project_id, { name: title, description });
-          const ticket = deps.tickets.findByKey(issue.project_id, task.key);
-          if (!ticket) throw new HttpError(500, "ticket ClickUp créé mais introuvable");
-          const project = deps.projects.get(issue.project_id);
-          if (!project) throw new HttpError(404, "projet inconnu");
-          const launch = projectLaunchConfig(project, "scout");
-          const branch = `issue/${task.key}`;
-          const repositoryPath = sentryRepositoryPath(project.path, issue.payload.project);
-          const startPoint = deps.git.preferredStartPoint(project.id, "origin/develop", repositoryPath);
-          const worktreePath = deps.git.createWorktree(project.id, { branch, startPoint, repositoryPath }).path;
-          const message = `Corriger ${task.key} — ${title}`;
-          const conversation = deps.conversations.create({
-            projectId: project.id,
-            provider: launch.provider,
-            model: launch.model,
-            presetId: null,
-            effort: launch.effort,
-            speed: launch.speed,
-            permissionMode: null,
-            worktreePath,
-            createdOnBranch: startPoint,
-            ticketId: ticket.id,
-            originType: "sentry",
-            originKey: String(issue.payload.shortId ?? issue.sentry_issue_id),
-            firstMessage: message,
-          });
-          deps.sentry?.upsertTriage(issue.id, {
-            status: "done",
-            ticketId: ticket.id,
-            correctionConversationId: conversation.id,
-            report: triage.report,
-          });
-          const preamble = `Corrige l'erreur validée par Scout dans ce worktree. Ticket ${task.key}. N'ouvre aucune merge request sans confirmation explicite de l'utilisateur.\n\nRapport Scout :\n${JSON.stringify(triage.report, null, 2)}`;
-          void deps.runner.runTurn(conversation.id, message, [], [], { preamble })
-            .catch((error) => console.error("Échec de la correction Sentry", error));
-          return json(conversation, 201);
         }
 
         const projectLaunchConfigId = routeId(pathname, /^\/api\/projects\/([^/]+)\/launch-config$/);
@@ -2419,6 +2318,7 @@ export function createServer(deps: ServerDeps) {
             if (body.groupId !== undefined) deps.projects.setGroup(appearanceProjectId, body.groupId as string | null);
           }
           catch (error) { throw new HttpError(400, error instanceof Error ? error.message : "modification invalide"); }
+          refreshProjectPointers(deps.projects);
           return json(deps.projects.get(appearanceProjectId));
         }
 
@@ -2461,6 +2361,8 @@ export function createServer(deps: ServerDeps) {
           if (source === "custom") throw new HttpError(404, "aucune image");
           const logo = detectProjectLogo(project.path);
           if (!logo) throw new HttpError(404, "aucun logo");
+          const cropped = extname(logo).toLowerCase() === ".png" ? await trimmedLogo(logo) : null;
+          if (cropped) return new Response(new Uint8Array(cropped), { headers: { ...headers, "content-type": "image/png" } });
           return new Response(Bun.file(logo), {
             headers: { ...headers, "content-type": LOGO_MIME_TYPES[extname(logo).toLowerCase()] ?? "application/octet-stream" },
           });
@@ -2471,6 +2373,7 @@ export function createServer(deps: ServerDeps) {
           if (!deps.projects.get(removedProjectId)) throw new HttpError(404, "projet inconnu");
           if (deps.conversations.listByProject(removedProjectId).some((conversation) => deps.runner.isRunning(conversation.id))) throw new HttpError(409, "Arrête les agents de ce projet avant de le retirer.");
           deps.projects.remove(removedProjectId);
+          refreshProjectPointers(deps.projects);
           return empty(204);
         }
 
@@ -2531,8 +2434,36 @@ export function createServer(deps: ServerDeps) {
           ));
         }
 
+        if (request.method === "GET" && pathname.startsWith("/api/remote/")) {
+          const peer = storedPeerInstance(deps.settings.get(PEER_INSTANCE_KEY));
+          if (!peer) throw new HttpError(404, "aucune instance jumelle configurée");
+          const sharedPath = pathname.slice("/api/remote/".length);
+          if (sharedPath === "info") return json({ label: peer.label });
+          if (!isSharedPath(sharedPath)) throw new HttpError(404, "route distante inconnue");
+          try {
+            const answer = await fetchFromPeer(peer, sharedPath, url.search);
+            return json(answer.body, answer.status);
+          } catch (error) {
+            throw new HttpError(502, `${peer.label} injoignable : ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+
         if (request.method === "GET" && pathname === "/api/conversations/unread") {
           return json(deps.conversations.listUnread());
+        }
+
+        if (request.method === "GET" && pathname === "/api/conversations/viewed") {
+          const limit = Number(url.searchParams.get("limit") ?? 8);
+          return json(deps.conversations.listViewed(Number.isInteger(limit) && limit > 0 ? Math.min(limit, 50) : 8));
+        }
+
+        const projectSentMessagesId = routeId(pathname, /^\/api\/projects\/([^/]+)\/sent-messages$/);
+        if (request.method === "GET" && projectSentMessagesId !== null) {
+          const limit = Number(url.searchParams.get("limit") ?? 50);
+          return json(deps.conversations.sentMessagesByProject(
+            projectSentMessagesId,
+            Number.isInteger(limit) && limit > 0 ? Math.min(limit, 200) : 50,
+          ));
         }
 
         const projectCostsId = routeId(pathname, /^\/api\/projects\/([^/]+)\/costs$/);
@@ -2734,84 +2665,72 @@ export function createServer(deps: ServerDeps) {
           return empty(204);
         }
 
-        if (request.method === "POST" && pathname === "/api/todo-inbox") {
-          if (!deps.todos) throw new HttpError(503, "Service TODO indisponible");
-          const body = await readObject(request);
-          const message = typeof body.message === "string" ? body.message.trim() : "";
-          if (!message) throw new HttpError(400, "message requis");
-          const conversation = typeof body.conversationId === "string" ? deps.conversations.get(body.conversationId) : null;
-          const path = typeof body.projectPath === "string" ? body.projectPath.replace(/\/+$/, "") : "";
-          const project = conversation
-            ? deps.projects.get(conversation.project_id)
-            : deps.projects.list().find((p) => path === p.path || path.startsWith(`${p.path}/`));
-          if (!project) throw new HttpError(404, "projet Pupitre introuvable");
-          const launch = projectLaunchConfig(project, "todo");
-          const full = conversation
-            ? `${message}\n\nOrigine : conversation « ${conversation.title} » (${conversation.id}). Lis-la avec l'outil Pupitre read_conversation si le contexte manque.`
-            : message;
-          const ticketKey = conversation?.ticket_id ? deps.tickets.get(conversation.ticket_id)?.key ?? null : null;
-          const existing = conversation
-            ? deps.todos.store.list(project.id).find((item) => item.status !== "done" && item.origin?.conversationId === conversation.id && item.message === full)
-            : undefined;
-          if (existing) return json({ id: existing.id, title: existing.title, project: project.name, ticketKey, branch: existing.target_branch, duplicate: true });
-          const item = await deps.todos.create(project.id, {
-            status: "backlog",
-            title: typeof body.title === "string" ? body.title : undefined,
-            message: full,
-            provider: launch.provider,
-            model: launch.model,
-            effort: launch.effort,
-            speed: launch.speed,
-            ...(conversation ? {
-              ticketId: conversation.ticket_id,
-              targetBranch: await worktreeBranch(conversation.worktree_path),
-              origin: { kind: body.origin === "follow-up" ? "follow-up" : "manual", conversationId: conversation.id },
-            } : {}),
-          });
-          return json({ id: item.id, title: item.title, project: project.name, ticketKey, branch: item.target_branch }, 201);
-        }
-
-        const todoProjectRoute = pathname.match(/^\/api\/projects\/([^/]+)\/todos(?:\/(queue|reorder|drain))?$/);
-        const todoRoute = pathname.match(/^\/api\/todos\/([^/]+)(?:\/(start|complete|reopen|enqueue|link|accept))?$/);
-        if (todoProjectRoute || todoRoute) {
-          if (!deps.todos) throw new HttpError(503, "Service TODO indisponible");
+        if (request.method === "GET" && pathname === "/api/maison/profile") {
           try {
-            if (todoProjectRoute) {
-              const id = decodeURIComponent(todoProjectRoute[1]!);
-              const action = todoProjectRoute[2];
-              if (!action && request.method === "GET") return json(deps.todos.snapshot(id));
-              if (!action && request.method === "POST") return json(await deps.todos.create(id, await readObject(request) as unknown as TodoInput), 201);
-              if (action === "queue" && request.method === "POST") {
-                const body = await readObject(request);
-                if (typeof body.running !== "boolean") throw new HttpError(400, "running doit être booléen");
-                return json(deps.todos.setQueue(id, body.running));
-              }
-              if (action === "reorder" && request.method === "POST") {
-                const body = await readObject(request);
-                if (!Array.isArray(body.ids) || body.ids.some(id => typeof id !== "string")) throw new HttpError(400, "ids invalide");
-                return json(deps.todos.reorder(id, body.ids as string[]));
-              }
-              if (action === "drain" && request.method === "POST") return json(await deps.todos.drain(id), 202);
-            } else if (todoRoute) {
-              const id = decodeURIComponent(todoRoute[1]!);
-              const action = todoRoute[2];
-              if (!action && request.method === "PATCH") return json(await deps.todos.edit(id, await readObject(request)));
-              if (!action && request.method === "DELETE") { deps.todos.remove(id); return empty(204); }
-              if (action === "start" && request.method === "POST") return json(deps.todos.start(id), 202);
-              if (action === "complete" && request.method === "POST") return json(deps.todos.complete(id));
-              if (action === "reopen" && request.method === "POST") return json(deps.todos.reopen(id));
-              if (action === "enqueue" && request.method === "POST") return json(await deps.todos.enqueue(id));
-              if (action === "accept" && request.method === "POST") return json(deps.todos.accept(id));
-              if (action === "link" && request.method === "POST") {
-                const body = await readObject(request);
-                if (typeof body.conversationId !== "string") throw new HttpError(400, "conversationId requis");
-                return json(deps.todos.link(id, body.conversationId));
-              }
-            }
+            return json(readMaisonProfile(deps.projects));
           } catch (error) {
-            if (error instanceof TodoError) throw new HttpError(error.status, error.message);
+            if (error instanceof MaisonNoteError) throw new HttpError(error.status, error.message);
             throw error;
           }
+        }
+
+        if (request.method === "POST" && pathname === "/api/maison/notes") {
+          const body = await readObject(request);
+          const conversation = typeof body.conversationId === "string" ? deps.conversations.get(body.conversationId) : null;
+          if (!conversation) throw new HttpError(404, "conversation Pupitre introuvable");
+          const maison = deps.projects.maison();
+          if (!maison) throw new HttpError(404, "aucune Maison dans Pupitre : le fait n'est pas noté");
+          if (conversation.project_id === maison.id) throw new HttpError(409, "conversation de la Maison : écris directement dans son wiki, selon son CLAUDE.md");
+          const project = deps.projects.get(conversation.project_id);
+          try {
+            const file = appendMaisonNote(maison.path, {
+              fact: typeof body.fact === "string" ? body.fact : "",
+              project: project?.name ?? "projet inconnu",
+              conversation: conversation.title,
+            });
+            return json({ maison: maison.path, file }, 201);
+          } catch (error) {
+            if (error instanceof MaisonNoteError) throw new HttpError(error.status, error.message);
+            throw error;
+          }
+        }
+
+        if (request.method === "POST" && pathname === "/api/maison/questions") {
+          const body = await readObject(request);
+          const source = typeof body.conversationId === "string" ? deps.conversations.get(body.conversationId) : null;
+          if (!source) throw new HttpError(404, "conversation Pupitre introuvable");
+          const maison = deps.projects.maison();
+          if (!maison) throw new HttpError(404, "aucune Maison dans Pupitre : pose la question dans ta réponse");
+          let prompt: string;
+          try {
+            prompt = maisonQuestionsPrompt(typeof body.questions === "string" ? body.questions : "", source.title);
+          } catch (error) {
+            if (error instanceof MaisonNoteError) throw new HttpError(error.status, error.message);
+            throw error;
+          }
+          const conversation = deps.conversations.create({
+            projectId: maison.id,
+            provider: source.provider,
+            model: source.model,
+            presetId: source.preset_id,
+            effort: source.effort,
+            speed: source.speed,
+            permissionMode: source.permission_mode,
+            createdOnBranch: deps.git.snapshot(maison.id).currentBranch,
+            firstMessage: MAISON_QUESTIONS_TITLE,
+          });
+          void deps.runner.runTurn(conversation.id, prompt, [], [], { kickoff: true })
+            .then((outcome) => {
+              if (outcome.state !== "done") return;
+              deps.notifications.create({
+                kind: "external",
+                title: "La Maison a des questions",
+                body: `Ouvertes par « ${source.title} »`,
+                conversation_id: conversation.id,
+              });
+            })
+            .catch((error) => console.error("Échec des questions de la Maison", error));
+          return json({ conversationId: conversation.id, maison: maison.path }, 201);
         }
 
         if (request.method === "GET" && pathname === "/api/routines") {
@@ -2959,6 +2878,31 @@ export function createServer(deps: ServerDeps) {
             deps.settings.set("nudgeIntervalMinutes", interval);
             updated = true;
           }
+          if (PEER_INSTANCE_KEY in body) {
+            try {
+              deps.settings.set(PEER_INSTANCE_KEY, parsePeerInstance(body[PEER_INSTANCE_KEY]));
+            } catch (error) {
+              if (error instanceof PeerInstanceError) throw new HttpError(400, error.message);
+              throw error;
+            }
+            updated = true;
+          }
+          if ("droppedFilePaths" in body) {
+            if (typeof body.droppedFilePaths !== "boolean") throw new HttpError(400, "champ droppedFilePaths invalide");
+            deps.settings.set("droppedFilePaths", body.droppedFilePaths);
+            updated = true;
+          }
+          if ("userAvatar" in body) {
+            const avatar = body.userAvatar;
+            if (avatar !== null && (typeof avatar !== "string" || !/^[\w-]+\.(png|jpe?g|webp|gif|avif)$/iu.test(avatar))) {
+              throw new HttpError(400, "photo de profil invalide : png, jpg, webp, gif ou avif");
+            }
+            if (avatar !== null && !existsSync(deps.media.absolutePath(avatar))) {
+              throw new HttpError(400, "photo de profil introuvable");
+            }
+            deps.settings.set("userAvatar", avatar);
+            updated = true;
+          }
           if ("activityReportHour" in body) {
             if (typeof body.activityReportHour !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(body.activityReportHour)) {
               throw new HttpError(400, "heure du rapport invalide");
@@ -3023,7 +2967,7 @@ export function createServer(deps: ServerDeps) {
             }
             const currentTokens = deps.settings.get<Record<string, string>>(INTEGRATION_TOKENS_KEY) ?? {};
             for (const [name, value] of Object.entries(tokens as Record<string, unknown>)) {
-              if (name !== "clickup" && name !== "gitlab" && name !== "openai" && name !== "cerebras" && name !== "typesafe" && name !== GOOGLE_CALENDAR_TOKEN) {
+              if (name !== "clickup" && name !== "gitlab" && name !== "openai" && name !== "cerebras" && name !== "typesafe" && name !== "gemini" && name !== "brave" && name !== GOOGLE_CALENDAR_TOKEN) {
                 throw new HttpError(400, `token ${name} inconnu`);
               }
               if (value === null || value === "") {
@@ -3107,6 +3051,7 @@ export function createServer(deps: ServerDeps) {
             throw new HttpError(404, "preset inconnu");
           }
           const { message, images, attachments } = messageWithAttachments(body, deps.media);
+          const kickoff = body.kickoff === true;
           // Une conversation peut naître sur sa propre branche : Pupitre lui
           // crée alors un worktree, où tous ses agents travailleront (ADR 0001).
           const branch = optionalTrimmed(body, "branch");
@@ -3139,7 +3084,7 @@ export function createServer(deps: ServerDeps) {
           const inheritsWorkspace = continuedFrom !== null && branch === null && requestedWorkspaces === null;
           let originType = optionalTrimmed(body, "originType");
           let originKey = optionalTrimmed(body, "originKey");
-          if (originType !== null && originType !== "sentry" && originType !== "problem") {
+          if (originType !== null && originType !== "problem") {
             throw new HttpError(400, "origine invalide");
           }
           const requestedProblemIds = body.problemIds;
@@ -3258,7 +3203,6 @@ export function createServer(deps: ServerDeps) {
           let worktreePaths: string[] = inheritsWorkspace
             ? continuedFrom.worktree_paths ?? (continuedFrom.worktree_path ? [continuedFrom.worktree_path] : [])
             : [];
-          let sentryStartPoint: string | null = null;
           if (requestedWorkspaces !== null) {
             try {
               worktreePaths = deps.git.createWorktrees(projectId, requestedWorkspaces).map((item) => item.path);
@@ -3280,24 +3224,6 @@ export function createServer(deps: ServerDeps) {
               );
             }
           }
-          if (worktreePath === null && originType === "sentry" && originKey) {
-            const sentryIssue = deps.sentry?.listProject(projectId)
-              .find((item) => String(item.payload.shortId ?? item.sentry_issue_id) === originKey);
-            const repositoryPath = sentryRepositoryPath(project.path, sentryIssue?.payload.project);
-            sentryStartPoint = deps.git.preferredStartPoint(projectId, "origin/develop", repositoryPath);
-            worktreePath = deps.conversations.listByProject(projectId)
-              .find((item) => item.origin_type === "sentry"
-                && item.origin_key === originKey
-                && item.created_on_branch === sentryStartPoint)?.worktree_path ?? null;
-            if (worktreePath === null) {
-              const scoutName = `sentry-${originKey}`.replace(/[^a-zA-Z0-9._-]/g, "-");
-              worktreePath = deps.git.createDetachedWorktree(projectId, {
-                name: scoutName,
-                startPoint: sentryStartPoint,
-                repositoryPath,
-              }).path;
-            }
-          }
           const snapshot = deps.git.snapshot(projectId);
           let conversation = deps.conversations.create({
             worktreePath,
@@ -3311,13 +3237,13 @@ export function createServer(deps: ServerDeps) {
             permissionMode,
             createdOnBranch: inheritsWorkspace
               ? continuedFrom.created_on_branch
-              : sentryStartPoint ?? snapshot.currentBranch,
+              : snapshot.currentBranch,
             continuedFrom: continuedFrom?.id ?? null,
             ticketId: ticket?.id ?? null,
             ticketInstruction: ticket?.instruction ?? null,
-            originType: originType as "sentry" | "problem" | null,
+            originType: originType as "problem" | null,
             originKey,
-            firstMessage: message.trim() || "Image jointe",
+            firstMessage: (kickoff ? optionalTrimmed(body, "title") : null) ?? (message.trim() || "Image jointe"),
           });
           if (missionProblems !== null) {
             const mission = deps.problemMissions!.create({
@@ -3356,69 +3282,95 @@ export function createServer(deps: ServerDeps) {
             message,
             images,
             attachments,
-            { preamble, ...(ticket ? { preamblePhase: "ticket_context" } : {}) },
+            { preamble, ...(ticket ? { preamblePhase: "ticket_context" } : {}), ...(kickoff ? { kickoff } : {}) },
           )
             .catch((error) => console.error("Échec du tour", error));
           return json(conversation, 201);
         }
 
-        const conversationSidequestsId = routeId(pathname, /^\/api\/conversations\/([^/]+)\/sidequests$/);
-        if (conversationSidequestsId !== null && request.method === "POST") {
-          if (!deps.conversationLinks) throw new HttpError(501, "sidequests non câblées");
-          const source = deps.conversations.get(conversationSidequestsId);
-          if (!source) throw new HttpError(404, "conversation source inconnue");
-          const body = await readObject(request);
-          const instruction = requiredString(body, "instruction").trim();
-          if (!instruction) throw new HttpError(400, "consigne de sidequest requise");
-          const requestedModel = optionalTrimmed(body, "model");
-          const selectedPreset = requestedModel
-            ? deps.presets.list().find((preset) => preset.model === requestedModel || preset.id === requestedModel || preset.name.toLocaleLowerCase() === requestedModel.toLocaleLowerCase())
-            : null;
-          if (requestedModel && !selectedPreset) throw new HttpError(400, `modèle inconnu : ${requestedModel}`);
+        const forkConversationId = routeId(pathname, /^\/api\/conversations\/([^/]+)\/fork$/);
+        if (forkConversationId !== null && request.method === "POST") {
+          const source = deps.conversations.get(forkConversationId);
+          if (!source) throw new HttpError(404, "conversation inconnue");
+          if (source.provider !== "claude" || !source.cli_session_id) {
+            throw new HttpError(400, "/fork demande une conversation Claude déjà commencée");
+          }
           const project = deps.projects.get(source.project_id);
           if (!project) throw new HttpError(404, "projet inconnu");
-          const sourceContext = deps.conversations.digestSource(source.id, 2).latest.join("\n\n");
-          const prompt = [
-            instruction,
-            "[Contexte compact de la conversation source]",
-            sourceContext || `${source.title} — ${source.summary}`,
-            `Tu travailles dans le même worktree et sur la même branche que la conversation source : ${source.worktree_path ?? project.path} · ${source.created_on_branch ?? "branche courante"}.`,
-          ].join("\n\n");
+          const { message, images, attachments } = messageWithAttachments(await readObject(request), deps.media);
+          const instruction = message.trim();
+          if (instruction === "") throw new HttpError(400, "consigne requise après /fork");
+          server.timeout(request, 0);
+          const worktrees = await forkWorktrees(deps.git, project, source).catch((error: unknown) => {
+            if (error instanceof GitProjectError) throw new HttpError(409, `copie du dossier impossible : ${error.message}`);
+            throw error;
+          });
           const conversation = deps.conversations.create({
             projectId: source.project_id,
-            provider: selectedPreset?.provider ?? source.provider,
-            model: selectedPreset?.model ?? source.model,
-            presetId: selectedPreset?.id ?? source.preset_id,
-            effort: selectedPreset?.effort ?? source.effort,
-            speed: selectedPreset?.speed ?? source.speed,
+            provider: source.provider,
+            model: source.model,
+            presetId: source.preset_id,
+            effort: source.effort,
+            speed: source.speed,
             permissionMode: source.permission_mode,
-            worktreePath: source.worktree_path,
-            worktreePaths: source.worktree_paths,
-            createdOnBranch: source.created_on_branch,
+            worktreePath: worktrees[0]?.path ?? source.worktree_path,
+            worktreePaths: worktrees.length > 0 ? worktrees.map((item) => item.path) : source.worktree_paths,
+            createdOnBranch: worktrees[0]?.branch ?? source.created_on_branch,
             ticketId: source.ticket_id,
             ticketInstruction: source.ticket_instruction,
             originType: source.origin_type,
             originKey: source.origin_key,
+            forkSessionId: source.cli_session_id,
+            forkPreamble: forkPreamble(project, source, worktrees),
             firstMessage: instruction,
           });
-          const sourceEventId = typeof body.sourceEventId === "number" && Number.isInteger(body.sourceEventId)
-            ? body.sourceEventId
-            : null;
-          const link = deps.conversationLinks.createSidequest({
-            sourceConversationId: source.id,
-            sourceEventId,
-            targetConversationId: conversation.id,
-            label: instruction,
+          const record = (id: string, event: AppEvent) =>
+            deps.events.broadcast(id, deps.conversations.appendStoredEvent(id, event));
+          const branch = worktrees[0]?.branch ?? null;
+          const createdAt = new Date().toISOString();
+          record(conversation.id, {
+            type: "fork-ref", role: "source", conversationId: source.id, label: source.title, branch, createdAt,
           });
-          void deps.runner.runTurn(conversation.id, prompt, []).catch((error) => console.error("Échec sidequest", error));
-          return json({ conversation, link }, 201);
+          record(source.id, {
+            type: "fork-ref", role: "copy", conversationId: conversation.id, label: instruction, branch, createdAt,
+          });
+          void deps.runner.runTurn(conversation.id, message, images, attachments)
+            .catch((error) => console.error("Échec de la copie", error));
+          return json({ conversation }, 201);
         }
-        if (conversationSidequestsId !== null && request.method === "GET") {
-          if (!deps.conversationLinks) throw new HttpError(501, "sidequests non câblées");
-          return json({
-            origin: deps.conversationLinks.byTarget(conversationSidequestsId),
-            sidequests: deps.conversationLinks.fromSource(conversationSidequestsId),
-          });
+
+        const continueConversationId = routeId(pathname, /^\/api\/conversations\/([^/]+)\/continue$/);
+        if (continueConversationId !== null && request.method === "POST") {
+          const source = deps.conversations.get(continueConversationId);
+          if (!source) throw new HttpError(404, "conversation inconnue");
+          if (source.handoff_pending) throw new HttpError(409, "passation en cours sur cette conversation");
+          const body = await readObject(request);
+          const instruction = optionalTrimmed(body, "instruction") || DEFAULT_CONTINUE_INSTRUCTION;
+          const { images, attachments } = messageWithAttachments({ ...body, message: instruction }, deps.media);
+          if (pendingContinuations.has(source.id)) {
+            throw new HttpError(409, "un @continue est déjà en cours sur cette conversation");
+          }
+          const queued = deps.runner.activity.isBusy(source.id);
+          pendingContinuations.add(source.id);
+          let released = false;
+          const release = () => {
+            if (released) return;
+            released = true;
+            pendingContinuations.delete(source.id);
+          };
+          void continueInNewConversation(deps, source, { instruction, images, attachments }, (conversation) => {
+            release();
+            const message = JSON.stringify({
+              type: "open-conversation",
+              projectId: conversation.project_id,
+              conversationId: conversation.id,
+              fromConversationId: source.id,
+            });
+            for (const socket of navigationSockets) socket.send(message);
+          })
+            .catch((error) => console.error("Échec de @continue", error))
+            .finally(release);
+          return json({ delivery: queued ? "queued" : "started" }, 202);
         }
 
         const conversationModelId = routeId(
@@ -3478,6 +3430,49 @@ export function createServer(deps: ServerDeps) {
           return json(deps.conversations.setPermissionMode(conversationPermissionId, permissionMode));
         }
 
+        const conversationRemoteId = routeId(
+          pathname,
+          /^\/api\/conversations\/([^/]+)\/remote-control$/,
+        );
+        if (conversationRemoteId !== null && (request.method === "GET" || request.method === "PUT")) {
+          const conversation = deps.conversations.get(conversationRemoteId);
+          if (!conversation) throw new HttpError(404, "conversation inconnue");
+          if (request.method === "GET") return json(deps.runner.remoteControlStatus(conversationRemoteId));
+          if (conversation.provider !== "claude") {
+            throw new HttpError(400, "seules les conversations Claude se suivent depuis le téléphone");
+          }
+          const body = await readObject(request);
+          if (typeof body.enabled !== "boolean") throw new HttpError(400, "champ enabled invalide");
+          return json(await deps.runner.setRemoteControl(conversationRemoteId, body.enabled));
+        }
+
+        const sideQuestionId = routeId(pathname, /^\/api\/conversations\/([^/]+)\/side-question$/);
+        if (sideQuestionId !== null && request.method === "POST") {
+          const conversation = deps.conversations.get(sideQuestionId);
+          if (!conversation) throw new HttpError(404, "conversation inconnue");
+          if (conversation.provider !== "claude" || !conversation.cli_session_id) {
+            throw new HttpError(400, "/btw demande une conversation Claude déjà commencée");
+          }
+          const body = await readObject(request);
+          const question = requiredString(body, "question").trim();
+          const questionId = requiredString(body, "questionId");
+          const history = deps.conversations.recentSideQuestions(sideQuestionId, SIDE_QUESTION_MEMORY)
+            .map((item) => ({ question: item.question, response: item.answer }));
+          server.timeout(request, 0);
+          let answer: string;
+          try {
+            answer = await deps.runner.askSideQuestion(sideQuestionId, question, history);
+          } catch (error) {
+            throw new HttpError(502, error instanceof Error ? error.message : String(error));
+          }
+          if (!deps.conversations.get(sideQuestionId)) throw new HttpError(404, "conversation inconnue");
+          deps.events.broadcast(sideQuestionId, deps.conversations.appendStoredEvent(sideQuestionId, {
+            type: "side-question", questionId, question, answer, createdAt: new Date().toISOString(),
+            ...(body.duringTurn === true ? { duringTurn: true } : {}),
+          }));
+          return json({ answer });
+        }
+
         const conversationReadId = routeId(
           pathname,
           /^\/api\/conversations\/([^/]+)\/read$/,
@@ -3499,6 +3494,18 @@ export function createServer(deps: ServerDeps) {
             throw new HttpError(400, "lastReadTurn invalide");
           }
           return json(deps.conversations.markRead(conversationReadId, lastReadTurn));
+        }
+
+        const conversationViewedId = routeId(
+          pathname,
+          /^\/api\/conversations\/([^/]+)\/viewed$/,
+        );
+        if (request.method === "POST" && conversationViewedId !== null) {
+          if (!deps.conversations.get(conversationViewedId)) {
+            throw new HttpError(404, "conversation inconnue");
+          }
+          deps.conversations.markViewed(conversationViewedId);
+          return json({ ok: true });
         }
 
         const conversationDebriefId = routeId(
@@ -3643,9 +3650,10 @@ export function createServer(deps: ServerDeps) {
             }
           }
           const exchanges = deps.conversations.listEvents(conversation.id)
-            .flatMap<Array<{ role: "user" | "assistant"; text: string }>>((event) => {
+            .flatMap<Array<{ role: "user" | "assistant"; text: string; attachments?: string[] }>>((event) => {
               if (event.type === "user-message") {
-                return [{ role: "user" as const, text: event.text.slice(0, 2_000) }];
+                const attachments = attachmentNames(event);
+                return [{ role: "user" as const, text: event.text.slice(0, 2_000), ...(attachments.length > 0 ? { attachments } : {}) }];
               }
               if (event.type === "text-final") {
                 return [{ role: "assistant" as const, text: event.text.slice(0, 2_000) }];
@@ -3787,6 +3795,12 @@ export function createServer(deps: ServerDeps) {
           }
           const body = await readObject(request);
           const { message, images, attachments } = messageWithAttachments(body, deps.media);
+          const sourceCallId = typeof body.sourceCallId === "string" ? body.sourceCallId : null;
+          if (sourceCallId) deps.voiceDiffere?.validateMessageSource(sourceCallId, messageConversationId);
+          const reportedEventId = sourceCallId ? deps.conversations.latestStatus(messageConversationId)?.id ?? 0 : 0;
+          const trackVoiceMessage = () => {
+            if (sourceCallId) deps.voiceDiffere?.messageSent(sourceCallId, messageConversationId, reportedEventId);
+          };
           if (deps.runner.isRunning(messageConversationId)) {
             let steered: boolean;
             try {
@@ -3802,13 +3816,18 @@ export function createServer(deps: ServerDeps) {
                 error instanceof Error ? error.message : "orientation du tour impossible",
               );
             }
-            if (steered) return json({ delivery: "steered" }, 202);
+            if (steered) {
+              trackVoiceMessage();
+              return json({ delivery: "steered" }, 202);
+            }
           }
           if (deps.runner.activity.isBusy(messageConversationId)) {
             throw new HttpError(409, "un tour est déjà en cours");
           }
+          deps.voiceDiffere?.written(messageConversationId);
           void deps.runner.runTurn(messageConversationId, message, images, attachments)
             .catch((error) => console.error("Échec du tour", error));
+          trackVoiceMessage();
           return json({ delivery: "started" }, 202);
         }
 
@@ -3872,6 +3891,7 @@ export function createServer(deps: ServerDeps) {
           if (typeof body.archived !== "boolean") {
             throw new HttpError(400, "champ archived invalide");
           }
+          if (body.archived) deps.runner.retireConversation(conversationArchiveId);
           return json(deps.conversations.setArchived(conversationArchiveId, body.archived));
         }
 
@@ -3893,6 +3913,7 @@ export function createServer(deps: ServerDeps) {
           if (typeof body.deleted !== "boolean") {
             throw new HttpError(400, "champ deleted invalide");
           }
+          if (body.deleted) deps.runner.retireConversation(conversationTrashId);
           const updated = deps.conversations.setDeleted(conversationTrashId, body.deleted);
           return json(updated);
         }
@@ -4397,13 +4418,13 @@ export function createServer(deps: ServerDeps) {
         const chromeOrigin = request.headers.get("origin");
         const isVisualExtensionRequest = chromeOrigin?.startsWith("chrome-extension://") === true
           && new URL(request.url).pathname.startsWith("/api/visual-feedback/");
-        const failure = error instanceof HttpError
+        const failure = (error instanceof HttpError || error instanceof VoiceAgentError)
           ? json({ error: error.message }, error.status)
           : json({ error: error instanceof Error ? error.message : "erreur interne" }, 500);
         if (isVisualExtensionRequest) {
           failure.headers.set("access-control-allow-origin", chromeOrigin!);
         }
-        if (error instanceof HttpError) {
+        if (error instanceof HttpError || error instanceof VoiceAgentError) {
           return failure;
         }
         console.error("Erreur serveur", error);

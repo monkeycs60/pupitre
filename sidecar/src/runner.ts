@@ -1,4 +1,4 @@
-import type { ConversationStore } from "./stores/conversations";
+import type { Conversation, ConversationStore } from "./stores/conversations";
 import type { Project, ProjectStore } from "./stores/projects";
 import type { MediaStore } from "./media";
 import { INTERRUPTED_BY_RESTART, type AppEvent, type MediaAttachment, type StoredEvent } from "./events";
@@ -13,7 +13,9 @@ import { DEFAULT_ACTION_FORMAT, withActionFormat } from "./response-format";
 import { claudeServerDefinitions } from "./mcp-inventory";
 import type { ActionFormat } from "./response-format";
 import { conversationCwd, conversationWorktrees } from "./workspace";
-import type { AutonomousTurnControls, EmitFn, SteerFn } from "./adapters/types";
+import type { AutonomousTurnControls, EmitFn, RemoteControlHooks, RemoteControlState, SideExchange, SteerFn } from "./adapters/types";
+import { askClaudeSideQuestion, disableClaudeRemoteControl, enableClaudeRemoteControl, prewarmClaudeTurn, retireClaudeSession } from "./adapters/claude";
+import { remoteIdleMs } from "./adapters/claude-session";
 import { withToolMentions } from "./tool-mentions";
 import { withConversationMentions } from "./conversation-references";
 import {
@@ -49,11 +51,21 @@ function attachmentPrompt(
     + "\nConsulte les fichiers joints avec les outils disponibles si nécessaire.";
 }
 
+const SIDE_QUESTION_FORMAT = "[Question à part : réponds seulement à cette question, en quelques phrases, sans bloc TODO ni FOLLOW-UP. La demande en cours est traitée ailleurs : n’y réponds pas ici.]";
+
 export const PREAMBLE_PHASE_DELAY_MS = 300;
 
 export interface ActiveTurnSnapshot {
   conversationId: string;
   startedAt: string;
+}
+
+export interface RemoteControlStatus {
+  enabled: boolean;
+  url: string | null;
+  /** Un process Claude tourne et répond à claude.ai. */
+  live: boolean;
+  error?: string;
 }
 
 export interface TurnOutcome {
@@ -87,9 +99,13 @@ function selectedMcpServers(
   return { mcpServers: kept, mcpAllowed: project.mcp_servers };
 }
 
+type SessionConversation = Pick<Conversation,
+  "provider" | "model" | "effort" | "speed" | "permission_mode" | "worktree_path" | "worktree_paths" | "remote_control" | "title">;
+
 export class ConversationRunner {
   private active = new Map<string, ActiveTurn>();
   private shuttingDown = false;
+  private remoteStates = new Map<string, RemoteControlState>();
 
   constructor(
     private convs: ConversationStore,
@@ -202,7 +218,7 @@ export class ConversationRunner {
     prompt: string,
     imageNames: string[],
     attachments: MediaAttachment[] = [],
-    options: { preamble?: string | Promise<string | null>; preamblePhase?: string } = {},
+    options: { preamble?: string | Promise<string | null>; preamblePhase?: string; responseFormat?: boolean; kickoff?: boolean } = {},
   ): Promise<TurnOutcome> {
     const conv = this.convs.get(conversationId);
     if (!conv) throw new Error("conversation inconnue");
@@ -214,6 +230,15 @@ export class ConversationRunner {
     } catch {
       // Un projet hors Git ne doit jamais empêcher le tour.
     }
+    const trackCommits = () => {
+      try {
+        if (this.git && gitTracking) this.git.finishTurn(gitTracking, conversationId);
+      } catch (error) {
+        // J1 est volontairement best effort : une lecture Git cassée ne change
+        // ni le résultat provider ni le statut terminal du tour.
+        console.error("Traçage des commits impossible", error);
+      }
+    };
     const controller = new AbortController();
     const startedAt = new Date().toISOString();
     let finish!: () => void;
@@ -233,8 +258,7 @@ export class ConversationRunner {
     };
     const startedAtMs = Date.now();
     let firstResponseAt: string | undefined;
-    const importedAssistantImages = new Map<string, string>();
-    const pendingAssistantImages: string[] = [];
+    const withAssistantMedia = this.assistantMedia(project, conv);
     let lastUsage: Extract<AppEvent, { type: "usage" }> | null = null;
 
     const persist = (event: AppEvent) => {
@@ -258,29 +282,10 @@ export class ConversationRunner {
     const emit = (received: AppEvent) => {
       const incoming: AppEvent = this.shuttingDown && received.type === "status" && received.state === "error"
         ? { ...received, error: INTERRUPTED_BY_RESTART }
+        : received.type === "user-message" && received.remote
+        ? { ...received, steering: true }
         : received;
-      const event = incoming.type === "tool-end" && incoming.inlineImages?.length
-        ? (() => {
-            const imported = importInlineImages(incoming.inlineImages, this.media);
-            pendingAssistantImages.push(...imported);
-            const { inlineImages: _inlineImages, ...persisted } = incoming;
-            return { ...persisted, images: [...incoming.images, ...imported] };
-          })()
-        : incoming.type === "text-final"
-        ? {
-            ...incoming,
-            text: importLocalMarkdownImages(
-              resolveAttachmentImages(incoming.text, pendingAssistantImages),
-              this.media,
-              assistantImageRoots({
-                filesystemScope: project.filesystem_scope,
-                projectPath: project.path,
-                conversationPath: conversationCwd(project, conv),
-              }),
-              importedAssistantImages,
-            ),
-          }
-        : incoming;
+      const event = withAssistantMedia(incoming);
       if (
         firstResponseAt === undefined
         && (event.type === "text-delta"
@@ -297,6 +302,7 @@ export class ConversationRunner {
         });
       }
       if (event.type === "status" && event.state !== "running") {
+        trackCommits();
         outcome = { state: event.state, ...(event.error ? { error: event.error } : {}) };
         persist({
           type: "turn-timing",
@@ -318,15 +324,9 @@ export class ConversationRunner {
         text: prompt,
         images: imageNames,
         ...(attachments.length > 0 ? { attachments } : {}),
+        ...(options.kickoff ? { kickoff: true } : {}),
       });
       emit({ type: "turn-timing", phase: "started", startedAt });
-      let pupitre: { port: number; conversationId: string } | undefined;
-      const sidecarPort = this.port();
-      if (Number.isInteger(sidecarPort) && sidecarPort > 0) {
-        pupitre = { port: sidecarPort, conversationId };
-      }
-      const permissionMode = conv.permission_mode ?? project.permission_mode;
-      const cwd = conversationCwd(project, conv)
       const worktrees = conversationWorktrees(conv)
       const toolPrompt = withConversationMentions(
       withToolMentions(prompt, conv.provider),
@@ -352,51 +352,29 @@ export class ConversationRunner {
         emit({ type: "status", state: "error", error: "annulé" });
         return outcome;
       }
-      const preamble = [requestedPreamble, workspacePreamble].filter(Boolean).join("\n\n");
-      const providerPrompt = (preamble
-        ? `${preamble}\n\n---\n\n`
-        : "")
-        + (this.skills?.augmentPrompt(toolPrompt, project.id, {
+      const fork = conv.cli_session_id === null ? conv.fork_session_id : null;
+      const preamble = [fork ? conv.fork_preamble : null, requestedPreamble, workspacePreamble].filter(Boolean).join("\n\n");
+      // La demande ouvre le message : claude.ai et l'app mobile Claude, qui
+      // l'affichent, replient tout ce qui dépasse ses premières lignes.
+      const providerPrompt = (this.skills?.augmentPrompt(toolPrompt, project.id, {
           cwd: conversationCwd(project, conv),
           projectPath: project.path,
         }) ?? toolPrompt)
-        + attachmentPrompt(attachments, this.media);
+        + attachmentPrompt(attachments, this.media)
+        + (preamble ? `\n\n---\n\n${preamble}` : "");
       const opts = {
-        cwd,
-        // Depuis un worktree, le dépôt principal doit rester lisible : le
-        // `.git` du worktree n'est qu'un renvoi vers lui.
-        extraWorkspaceRoots: [...new Set([
-          ...(cwd === project.path ? [] : [project.path]),
-          ...worktrees.filter((path) => path !== cwd),
-        ])],
-        model: conv.model,
-        effort: conv.effort ?? undefined,
-        speed: conv.speed ?? undefined,
-        prompt: withActionFormat(providerPrompt, this.actionFormat()),
+        ...this.sessionOptions(conversationId, conv, project),
+        prompt: options.responseFormat === false ? providerPrompt : withActionFormat(providerPrompt, this.actionFormat()),
         cliSessionId: conv.cli_session_id,
-        permissionMode,
-        filesystemScope: project.filesystem_scope,
-        ...(conv.provider === "codex" && permissionMode === "plan"
-          ? { sandboxMode: "read-only" as const }
-          : {}),
+        ...(fork ? { forkFrom: fork } : {}),
         images: imageNames.map((name) => this.media.absolutePath(name)),
         attachments,
         signal: controller.signal,
-        ...(pupitre ? { pupitre } : {}),
-        ...(selectedMcpServers(project) ?? {}),
         ...(supportsSteer && acceptSteer ? { registerSteer: acceptSteer } : {}),
-        openAutonomousTurn: (controls: AutonomousTurnControls) =>
-          this.openAutonomousTurn(conversationId, controls),
       };
       await runProviderTurn(conv.provider, opts, emit);
     } finally {
-      try {
-        if (this.git && gitTracking) this.git.finishTurn(gitTracking, conversationId);
-      } catch (error) {
-        // J1 est volontairement best effort : une lecture Git cassée ne change
-        // ni le résultat provider ni le statut terminal du tour.
-        console.error("Traçage des commits impossible", error);
-      }
+      trackCommits();
       try {
         this.convs.compactTextDeltas(conversationId);
       } catch (error) {
@@ -443,6 +421,148 @@ export class ConversationRunner {
   }
 
   /**
+   * Options du provider qui ne dépendent pas du message : un process lancé pour
+   * le téléphone doit avoir exactement celles du prochain tour.
+   */
+  prewarm(conversationId: string, conv: { projectId: string; model: string; effort: string; title: string }): void {
+    const project = this.projects.get(conv.projectId);
+    if (!project) return;
+    prewarmClaudeTurn({
+      ...this.sessionOptions(conversationId, {
+        provider: "claude",
+        model: conv.model,
+        effort: conv.effort,
+        speed: null,
+        permission_mode: null,
+        worktree_path: null,
+        remote_control: false,
+        title: conv.title,
+      }, project),
+      prompt: "",
+      cliSessionId: null,
+      images: [],
+    });
+  }
+
+  private sessionOptions(conversationId: string, conv: SessionConversation, project: Project) {
+    const sidecarPort = this.port();
+    const permissionMode = conv.permission_mode ?? project.permission_mode;
+    const cwd = conversationCwd(project, conv);
+    const worktrees = conversationWorktrees(conv);
+    return {
+      cwd,
+      // Depuis un worktree, le dépôt principal doit rester lisible : le
+      // `.git` du worktree n'est qu'un renvoi vers lui.
+      extraWorkspaceRoots: [...new Set([
+        ...(cwd === project.path ? [] : [project.path]),
+        ...worktrees.filter((path) => path !== cwd),
+      ])],
+      model: conv.model,
+      effort: conv.effort ?? undefined,
+      speed: conv.speed ?? undefined,
+      permissionMode,
+      filesystemScope: project.filesystem_scope,
+      ...(conv.provider === "codex" && permissionMode === "plan"
+        ? { sandboxMode: "read-only" as const }
+        : {}),
+      ...(Number.isInteger(sidecarPort) && sidecarPort > 0
+        ? { pupitre: { port: sidecarPort, conversationId } }
+        : {}),
+      ...(selectedMcpServers(project) ?? {}),
+      openAutonomousTurn: (controls: AutonomousTurnControls) =>
+        this.openAutonomousTurn(conversationId, controls),
+      ...(conv.provider === "claude" && conv.remote_control
+        ? { remoteControl: this.remoteControlHooks(conversationId) }
+        : {}),
+      ...(conv.provider === "claude" ? { sessionName: conv.title } : {}),
+    };
+  }
+
+  private remoteControlHooks(conversationId: string): RemoteControlHooks {
+    return {
+      onState: (state) => {
+        this.remoteStates.set(conversationId, state);
+        if (state.state === "connected") this.convs.setRemoteControlUrl(conversationId, state.url);
+      },
+    };
+  }
+
+  remoteControlStatus(conversationId: string): RemoteControlStatus | null {
+    const conv = this.convs.get(conversationId);
+    if (!conv) return null;
+    const state = conv.remote_control ? this.remoteStates.get(conversationId) : undefined;
+    return {
+      enabled: conv.remote_control,
+      url: conv.remote_control_url,
+      live: state?.state === "connected",
+      ...(state?.state === "error" ? { error: state.error } : {}),
+    };
+  }
+
+  /**
+   * Suivre une conversation déjà commencée la rend joignable tout de suite ;
+   * une conversation sans session Claude le devient à son premier message.
+   */
+  async setRemoteControl(conversationId: string, enabled: boolean): Promise<RemoteControlStatus | null> {
+    const conv = this.convs.get(conversationId);
+    if (!conv) return null;
+    if (conv.provider !== "claude") throw new Error("seules les conversations Claude se suivent depuis le téléphone");
+    this.convs.setRemoteControl(conversationId, enabled);
+    if (!enabled) {
+      this.remoteStates.delete(conversationId);
+      if (conv.cli_session_id) disableClaudeRemoteControl(conv.cli_session_id);
+      return this.remoteControlStatus(conversationId);
+    }
+    const updated = this.convs.get(conversationId)!;
+    const project = this.projects.get(updated.project_id);
+    if (!project || !updated.cli_session_id) return this.remoteControlStatus(conversationId);
+    const options = this.sessionOptions(conversationId, updated, project);
+    await enableClaudeRemoteControl(
+      { ...options, cliSessionId: updated.cli_session_id },
+      this.remoteControlHooks(conversationId),
+    );
+    return this.remoteControlStatus(conversationId);
+  }
+
+  async askSideQuestion(conversationId: string, question: string, history: SideExchange[]): Promise<string> {
+    const conv = this.convs.get(conversationId);
+    const project = conv ? this.projects.get(conv.project_id) : undefined;
+    if (!conv || !project) throw new Error("conversation inconnue");
+    if (conv.provider !== "claude" || !conv.cli_session_id) {
+      throw new Error("/btw demande une conversation Claude déjà commencée");
+    }
+    return askClaudeSideQuestion(
+      { ...this.sessionOptions(conversationId, conv, project), cliSessionId: conv.cli_session_id },
+      `${question}\n\n${SIDE_QUESTION_FORMAT}`,
+      history,
+    );
+  }
+
+  /**
+   * Archivée ou mise à la corbeille : la conversation quitte le téléphone et
+   * son process Claude s'arrête, sauf s'il travaille encore.
+   */
+  retireConversation(conversationId: string): void {
+    const conv = this.convs.get(conversationId);
+    if (!conv || conv.provider !== "claude") return;
+    if (conv.remote_control) this.convs.setRemoteControl(conversationId, false);
+    this.remoteStates.delete(conversationId);
+    if (conv.cli_session_id) retireClaudeSession(conv.cli_session_id);
+  }
+
+  /** Après un redémarrage du sidecar : rattache les conversations suivies encore récentes. */
+  async resumeRemoteControls(): Promise<number> {
+    const since = new Date(Date.now() - remoteIdleMs()).toISOString();
+    const conversations = this.convs.listRemoteControlled(since);
+    await Promise.all(conversations.map((conv) =>
+      this.setRemoteControl(conv.id, true).catch((error) => {
+        console.error("Rattachement Remote Control impossible", conv.id, error);
+      })
+    ));
+    return conversations.length;
+  }
+
+  /**
    * Tour ouvert par le provider sans message de l'utilisateur. Il occupe la
    * conversation comme un tour ordinaire : un message envoyé pendant ce temps
    * devient une précision, et l'annulation tue le process.
@@ -476,13 +596,28 @@ export class ConversationRunner {
       cancelledByUser: false,
     };
     this.active.set(conversationId, entry);
-    persist({ type: "turn-timing", phase: "started", startedAt });
-    persist({ type: "status", state: "running" });
 
+    const conv = this.convs.get(conversationId);
+    const project = conv ? this.projects.get(conv.project_id) : undefined;
+    const withAssistantMedia = conv && project ? this.assistantMedia(project, conv) : (event: AppEvent) => event;
+
+    let opened = false;
     let firstResponseAt: string | undefined;
     let settled = false;
-    return (event) => {
+    return (received) => {
       if (settled) return;
+      let event = withAssistantMedia(received);
+      if (!opened) {
+        opened = true;
+        // Un message tapé sur claude.ai ouvre son tour comme un message Pupitre :
+        // il précède le début du tour dans le fil.
+        if (event.type === "user-message") persist(event);
+        persist({ type: "turn-timing", phase: "started", startedAt });
+        persist({ type: "status", state: "running" });
+        if (event.type === "user-message") return;
+      } else if (event.type === "user-message" && event.remote) {
+        event = { ...event, steering: true };
+      }
       if (
         firstResponseAt === undefined
         && (event.type === "text-delta" || event.type === "text-final" || event.type === "tool-start")
@@ -513,6 +648,37 @@ export class ConversationRunner {
       if (this.active.get(conversationId) === entry) this.active.delete(conversationId);
       finish();
       releaseActivity();
+    };
+  }
+
+  /**
+   * Captures d'un tour : images rendues par les outils et chemins locaux cités
+   * par l'agent deviennent des médias Pupitre, seuls lisibles par le front.
+   */
+  private assistantMedia(project: Project, conv: Pick<Conversation, "worktree_path">): (event: AppEvent) => AppEvent {
+    const imported = new Map<string, string>();
+    const pending: string[] = [];
+    return (event) => {
+      if (event.type === "tool-end" && event.inlineImages?.length) {
+        const names = importInlineImages(event.inlineImages, this.media);
+        pending.push(...names);
+        const { inlineImages: _inlineImages, ...persisted } = event;
+        return { ...persisted, images: [...event.images, ...names] };
+      }
+      if (event.type !== "text-final") return event;
+      return {
+        ...event,
+        text: importLocalMarkdownImages(
+          resolveAttachmentImages(event.text, pending),
+          this.media,
+          assistantImageRoots({
+            filesystemScope: project.filesystem_scope,
+            projectPath: project.path,
+            conversationPath: conversationCwd(project, conv),
+          }),
+          imported,
+        ),
+      };
     };
   }
 

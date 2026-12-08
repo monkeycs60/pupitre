@@ -11,9 +11,15 @@ export type AppEvent =
       steering?: boolean;
       /** Précision mise en file par le provider, traitée après l'étape en cours du même tour. */
       queued?: boolean;
+      /** Envoyé depuis claude.ai ou l'app mobile Claude (Remote Control). */
+      remote?: boolean;
+      /** Consigne écrite par Pupitre pour que l'agent parle le premier ; l'interface ne l'affiche pas. */
+      kickoff?: boolean;
     }
   | { type: "text-delta"; text: string }
   | { type: "text-final"; text: string }
+  /** Un hook Stop a renvoyé la réponse précédente du tour : le texte suivant la remplace. */
+  | { type: "reply-superseded"; reason: string }
   /** Réflexion du modèle, fusionnée à la compaction et relisible sous le tour. */
   | { type: "reasoning-delta"; text: string }
   /** Phase brute annoncée par le provider (ReasonX : starting, implementing…). */
@@ -42,6 +48,8 @@ export type AppEvent =
       type: "usage";
       inputTokens: number;
       outputTokens: number;
+      /** Coût du tour en dollars au tarif API, tel que le CLI Claude l'annonce. */
+      costUsd?: number;
       /** Snapshot du contexte courant, distinct de l'usage facturé cumulé. */
       contextTokens?: number;
       contextWindowTokens?: number;
@@ -53,6 +61,15 @@ export type AppEvent =
   // lancement : l'UI s'en sert pour afficher la carte de sub-agent et pour
   // s'abonner au flux de la subtask (/ws?conversation=<subtaskId>).
   | { type: "subtask-ref"; subtaskId: string; provider: Provider; model: string; label?: string }
+  | { type: "side-question"; questionId: string; question: string; answer: string; createdAt: string; duringTurn?: boolean }
+  | {
+      type: "fork-ref";
+      role: "source" | "copy";
+      conversationId: string;
+      label: string;
+      branch: string | null;
+      createdAt: string;
+    }
   // Snapshot du débrief dans l'event append-only : le replay UI ne dépend pas
   // d'une seconde requête et la table `debriefs` reste la source versionnée.
   | {

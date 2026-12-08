@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { createPupitreServer } from "../src/pupitre-mcp";
+import { VoiceAgents, VoiceAgentStore } from "../src/voice-agents";
+import { VoiceDiffere } from "../src/voice-differe";
 import type { Database } from "bun:sqlite";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { claudeSessions } from "../src/adapters/claude-session";
 import { openDb } from "../src/db";
 import type { AppEvent, StoredEvent } from "../src/events";
 import { MediaStore } from "../src/media";
@@ -369,6 +375,7 @@ const cleanups: Array<() => void> = [];
 
 afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()?.();
+  claudeSessions.shutdown();
   current?.server.stop(true);
   current?.db.close();
   current = undefined;
@@ -802,13 +809,12 @@ test("CRUD des presets, intégrés éditables et restaurables, défaut par proje
     { permission_mode: null },
   )).status).toBe(400);
   const configured = await putJson(`/api/projects/${project.id}/launch-config`, {
-    slot: "todo",
+    slot: "default",
     config: { provider: "codex", model: "gpt-6-luna", effort: "xhigh", speed: "fast" },
   });
   expect(configured.status).toBe(200);
   expect(await configured.json()).toEqual(expect.objectContaining({
-    todo_launch_config: { provider: "codex", model: "gpt-6-luna", effort: "xhigh", speed: "fast" },
-    default_launch_config: null,
+    default_launch_config: { provider: "codex", model: "gpt-6-luna", effort: "xhigh", speed: "fast" },
   }));
   const sol61 = await putJson(`/api/projects/${project.id}/launch-config`, {
     slot: "default",
@@ -819,11 +825,11 @@ test("CRUD des presets, intégrés éditables et restaurables, défaut par proje
     default_launch_config: { provider: "codex", model: "gpt-6.1-sol", effort: "high", speed: "standard" },
   }));
   expect((await putJson(`/api/projects/${project.id}/launch-config`, {
-    slot: "todo",
+    slot: "default",
     config: { provider: "codex", model: "gpt-5.6-sol", effort: "high", speed: "standard" },
   })).status).toBe(400);
   expect((await putJson(`/api/projects/${project.id}/launch-config`, {
-    slot: "todo",
+    slot: "default",
     config: { provider: "codex", model: "gpt-6-sol", effort: "high", speed: "standard" },
   })).status).toBe(400);
   expect((await putJson(`/api/projects/${project.id}/launch-config`, {
@@ -831,8 +837,8 @@ test("CRUD des presets, intégrés éditables et restaurables, défaut par proje
     config: { provider: "claude", model: "opus-5.5", effort: "medium", speed: "fast" },
   })).status).toBe(400);
   expect((await putJson(`/api/projects/${project.id}/launch-config`, { slot: "general", config: null })).status).toBe(400);
-  const cleared = await putJson(`/api/projects/${project.id}/launch-config`, { slot: "todo", config: null });
-  expect(await cleared.json()).toEqual(expect.objectContaining({ todo_launch_config: null }));
+  const cleared = await putJson(`/api/projects/${project.id}/launch-config`, { slot: "default", config: null });
+  expect(await cleared.json()).toEqual(expect.objectContaining({ default_launch_config: null }));
 
   const editedBuiltIn = await putJson(`/api/presets/${builtIns[0]!.id}`, {
     name: "Éco maison",
@@ -1035,9 +1041,13 @@ test("CRUD et exécution immédiate d'une routine avec notification", async () =
   const startedRun = await run.json() as { conversation_id: string; status: string };
   expect(startedRun).toMatchObject({ status: "running", conversation_id: expect.any(String) });
   await waitForRunnerIdle(startedRun.conversation_id);
-  await Bun.sleep(20);
-  const notifications = await fetch(`${current.baseUrl}/api/notifications?after=0`);
-  expect(await notifications.json()).toEqual([
+  let notifications: unknown[] = [];
+  const deadline = Date.now() + 3_000;
+  while (notifications.length === 0 && Date.now() < deadline) {
+    notifications = await (await fetch(`${current.baseUrl}/api/notifications?after=0`)).json() as unknown[];
+    if (notifications.length === 0) await Bun.sleep(20);
+  }
+  expect(notifications).toEqual([
     expect.objectContaining({ kind: "routine", conversation_id: expect.any(String) }),
   ]);
   const cursor = await fetch(`${current.baseUrl}/api/notifications/cursor`);
@@ -1100,6 +1110,89 @@ test("recherche les titres et messages par projet", async () => {
   expect(await response.json()).toEqual([
     expect.objectContaining({ kind: "event", conversationId: conversation.id }),
   ]);
+});
+
+test("les routes partagées avec l'instance jumelle restent en lecture et rendent les pièces jointes", async () => {
+  if (!current) throw new Error("serveur de test non démarré");
+  const project = await createProject(tmpdir());
+  const conversations = new ConversationStore(current.db);
+  const conversation = conversations.create({
+    projectId: project.id,
+    provider: "claude",
+    model: "sonnet-5.5",
+    firstMessage: "Abri à vélos",
+  });
+  conversations.appendEvent(conversation.id, {
+    type: "user-message",
+    text: "Voici les vélos",
+    images: ["photo-1.jpg"],
+    attachments: [{ name: "photo-1.jpg", originalName: "velos.jpg", mimeType: "image/jpeg", size: 10 }],
+  });
+
+  const references = await fetch(`${current.baseUrl}/api/peer/conversation-references?q=Abri`);
+  expect(await references.json()).toEqual([expect.objectContaining({ id: conversation.id })]);
+
+  const brief = await fetch(`${current.baseUrl}/api/peer/conversations/${conversation.id}/brief?source=autre`);
+  expect(brief.status).toBe(200);
+  expect((await brief.json() as { exchanges: unknown[] }).exchanges).toContainEqual({
+    role: "user",
+    text: "Voici les vélos",
+    attachments: ["velos.jpg"],
+  });
+
+  const document = await fetch(`${current.baseUrl}/api/peer/conversations/${conversation.id}/discussion-document`);
+  expect((await document.json() as { contentMd: string }).contentMd).toContain("- velos.jpg");
+
+  expect((await fetch(`${current.baseUrl}/api/peer/settings`)).status).toBe(404);
+  expect((await fetch(`${current.baseUrl}/api/peer/conversations/${conversation.id}/events`)).status).toBe(404);
+  const write = await fetch(`${current.baseUrl}/api/peer/conversation-references`, { method: "POST", body: "{}" });
+  expect(write.status).toBe(404);
+});
+
+test("l'instance jumelle se configure, relaie ses lectures et se signale injoignable", async () => {
+  if (!current) throw new Error("serveur de test non démarré");
+  expect((await fetch(`${current.baseUrl}/api/remote/info`)).status).toBe(404);
+  expect((await putJson("/api/settings", { peerInstance: { url: "ftp://vps", label: "VPS" } })).status).toBe(400);
+  expect((await putJson("/api/settings", { peerInstance: { url: "https://u:p@vps.example", label: "VPS" } })).status).toBe(400);
+
+  const requested: string[] = [];
+  const peer = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch(request) {
+      const url = new URL(request.url);
+      requested.push(`${url.pathname}${url.search}`);
+      if (url.pathname === "/api/peer/conversation-references") {
+        return Response.json([{ id: "conv-vps", title: "Abri à vélos", project_name: "Maison", updated_at: "2026-12-07" }]);
+      }
+      return Response.json({ error: "conversation inconnue" }, { status: 404 });
+    },
+  });
+  try {
+    const saved = await putJson("/api/settings", { peerInstance: { url: `http://127.0.0.1:${peer.port}/`, label: "le Pupitre du VPS" } });
+    expect(saved.status).toBe(200);
+    expect((await (await fetch(`${current.baseUrl}/api/settings`)).json() as Record<string, unknown>).peerInstance)
+      .toEqual({ url: `http://127.0.0.1:${peer.port}`, label: "le Pupitre du VPS" });
+
+    expect(await (await fetch(`${current.baseUrl}/api/remote/info`)).json()).toEqual({ label: "le Pupitre du VPS" });
+    const found = await fetch(`${current.baseUrl}/api/remote/conversation-references?q=Abri&limit=8`);
+    expect(await found.json()).toEqual([expect.objectContaining({ id: "conv-vps" })]);
+    expect((await fetch(`${current.baseUrl}/api/remote/conversations/inconnue/brief`)).status).toBe(404);
+    expect((await fetch(`${current.baseUrl}/api/remote/settings`)).status).toBe(404);
+    expect(requested).toEqual([
+      "/api/peer/conversation-references?q=Abri&limit=8",
+      "/api/peer/conversations/inconnue/brief",
+    ]);
+  } finally {
+    peer.stop(true);
+  }
+
+  const offline = await fetch(`${current.baseUrl}/api/remote/conversation-references?q=Abri`);
+  expect(offline.status).toBe(502);
+  expect((await offline.json() as { error: string }).error).toContain("le Pupitre du VPS injoignable");
+
+  expect((await putJson("/api/settings", { peerInstance: null })).status).toBe(200);
+  expect((await fetch(`${current.baseUrl}/api/remote/info`)).status).toBe(404);
 });
 
 test("rejette les Origin distants et accepte localhost, Tauri ou l'absence d'Origin", async () => {
@@ -1615,6 +1708,92 @@ test("une conversation créée depuis un handoff reprend le worktree de sa sourc
   expect(elsewhere.worktree_path).not.toBe(source.worktree_path);
 });
 
+test("@continue fait rédiger le brief dans la source, puis ouvre la suite avec ce brief", async () => {
+  if (!current) throw new Error("serveur de test non démarré");
+  const project = await createProject(tmpdir());
+  const source = await (await postJson("/api/conversations", {
+    projectId: project.id, provider: "claude", model: "haiku", message: "source",
+  })).json() as { id: string; title: string };
+  await waitForRunnerIdle(source.id);
+
+  const navigation: Array<Record<string, unknown>> = [];
+  const socket = new WebSocket(`${current.baseUrl.replace("http", "ws")}/ws?channel=navigation`);
+  cleanups.push(() => socket.close());
+  socket.addEventListener("message", (message) => navigation.push(JSON.parse(String(message.data))));
+  await new Promise((resolve) => socket.addEventListener("open", resolve));
+
+  const stdinFile = join(mkdtempSync(join(tmpdir(), "pupitre-continue-")), "stdin.jsonl");
+  process.env.FAKE_CLAUDE_STDIN_FILE = stdinFile;
+  cleanups.push(() => { delete process.env.FAKE_CLAUDE_STDIN_FILE; });
+  const started = await postJson(`/api/conversations/${source.id}/continue`, { instruction: "fais le bilan et exécute" });
+  expect(started.status).toBe(202);
+  const busy = await postJson(`/api/conversations/${source.id}/continue`, { instruction: "encore" });
+  expect(busy.status).toBe(409);
+
+  expect(await waitFor(() => navigation.length === 1, 3_000)).toBe(true);
+  const continuation = current.deps.conversations.listByProject(project.id)
+    .find((conversation) => conversation.continued_from === source.id);
+  expect(continuation).toBeDefined();
+  expect(navigation[0]).toEqual({
+    type: "open-conversation",
+    projectId: project.id,
+    conversationId: continuation!.id,
+    fromConversationId: source.id,
+  });
+
+  const sourceMessages = current.deps.conversations.listEvents(source.id)
+    .filter((event) => event.type === "user-message");
+  expect(sourceMessages.at(-1)).toEqual(expect.objectContaining({ text: "@continue fais le bilan et exécute" }));
+
+  const briefPrompt = readFileSync(stdinFile, "utf8").split("\n")[0]!;
+  expect(briefPrompt).toContain("[Passation — @continue]");
+  expect(briefPrompt).toContain("« fais le bilan et exécute »");
+
+  const seed = await waitForPersistedEvent(continuation!.id, (event) => event.type === "user-message");
+  const text = (seed as { text: string }).text;
+  expect(text).toContain(`(id : ${source.id})`);
+  expect(text).toContain("Le dossier courant est vide (aucun fichier ni sous-dossier).");
+  expect(text.endsWith("[Demande de l'utilisateur]\nfais le bilan et exécute")).toBe(true);
+  await waitForRunnerIdle(continuation!.id);
+});
+
+test("@continue envoyé pendant un tour attend sa fin, puis transmet les pièces jointes à la suite", async () => {
+  if (!current) throw new Error("serveur de test non démarré");
+  const project = await createProject(tmpdir());
+  const upload = await fetch(`${current.baseUrl}/api/media`, {
+    method: "POST",
+    headers: { "content-type": "image/png" },
+    body: new Uint8Array([0, 137, 80, 78, 71, 255]),
+  });
+  const { name } = await upload.json() as { name: string };
+  const source = await (await postJson("/api/conversations", {
+    projectId: project.id, provider: "claude", model: "haiku", message: "DECONNECTE_WS",
+  })).json() as { id: string };
+  expect(current.runner.isRunning(source.id)).toBe(true);
+
+  const queued = await postJson(`/api/conversations/${source.id}/continue`, { instruction: "reprends", images: [name] });
+  expect(queued.status).toBe(202);
+  expect(await queued.json()).toEqual({ delivery: "queued" });
+  const duplicate = await postJson(`/api/conversations/${source.id}/continue`, { instruction: "doublon" });
+  expect(duplicate.status).toBe(409);
+
+  expect(await waitFor(() => current!.deps.conversations.listByProject(project.id)
+    .some((conversation) => conversation.continued_from === source.id), 4_000)).toBe(true);
+  const continuation = current.deps.conversations.listByProject(project.id)
+    .find((conversation) => conversation.continued_from === source.id)!;
+
+  const events = current.deps.conversations.listEvents(source.id);
+  const firstDone = events.findIndex((event) => event.type === "status" && event.state === "done");
+  const continueAt = events.findIndex((event) => event.type === "user-message" && event.text.startsWith("@continue"));
+  expect(firstDone).toBeGreaterThan(-1);
+  expect(continueAt).toBeGreaterThan(firstDone);
+  expect(events[continueAt]).toEqual(expect.objectContaining({ text: "@continue reprends", images: [name] }));
+
+  const seed = await waitForPersistedEvent(continuation.id, (event) => event.type === "user-message");
+  expect((seed as { images: string[] }).images).toEqual([name]);
+  await waitForRunnerIdle(continuation.id);
+});
+
 test("le changelog projet se consulte et se déclenche sans créer de conversation", async () => {
   if (!current) throw new Error("serveur de test non démarré");
   const project = await createProject(tmpdir());
@@ -1916,9 +2095,22 @@ test("publie, isole, conserve puis supprime un document HTML via l'API", async (
     expect.objectContaining({ id: published.id, matchCount: expect.any(Number) }),
   ]);
 
+  const fakeChrome = join(projectPath, "fake-chrome");
+  writeFileSync(fakeChrome, `#!/usr/bin/env bash
+for argument in "$@"; do case "$argument" in --screenshot=*) out="\${argument#--screenshot=}";; esac; done
+printf '\\x89PNG\\r\\n\\x1a\\n' > "$out"
+head -c 200 /dev/zero >> "$out"
+`);
+  chmodSync(fakeChrome, 0o755);
+  const previousChrome = process.env.PUPITRE_CHROME_BIN;
+  process.env.PUPITRE_CHROME_BIN = fakeChrome;
+  cleanups.push(() => {
+    if (previousChrome === undefined) delete process.env.PUPITRE_CHROME_BIN;
+    else process.env.PUPITRE_CHROME_BIN = previousChrome;
+  });
   const thumbnail = await fetch(`${current.baseUrl}/api/documents/${published.id}/thumbnail`);
   expect(thumbnail.status).toBe(200);
-  expect(thumbnail.headers.get("content-type")).toMatch(/^image\/(png|svg\+xml)$/);
+  expect(thumbnail.headers.get("content-type")).toBe("image/png");
   expect((await thumbnail.arrayBuffer()).byteLength).toBeGreaterThan(100);
 
   const exportedPath = join(projectPath, "audit-export.html");
@@ -2227,90 +2419,117 @@ test("/api/health ne date frontendAt qu'après le premier appel de la fenêtre",
   expect(typeof after.frontendAt).toBe("string");
 });
 
-test("TODO HTTP endpoints preserve prepared configuration and reject protected fields", async () => {
-  const { TodoStore } = await import("../src/stores/todos");
-  const { TodoService } = await import("../src/todos");
-  const root = mkdtempSync(join(tmpdir(), "pupitre-todo-api-"));
+test("note_maison : un fait appris dans un autre projet attend dans wiki/a-ranger.md de la Maison", async () => {
+  const { deps, server } = current!;
+  const root = mkdtempSync(join(tmpdir(), "pupitre-maison-note-"));
   try {
-    for (const args of [["init", "-b", "main"], ["config", "user.email", "test@example.com"], ["config", "user.name", "Test"], ["commit", "--allow-empty", "-m", "base"]]) {
-      const result = Bun.spawnSync(["git", ...args], { cwd: root });
-      expect(result.exitCode).toBe(0);
+    const code = deps.projects.create({ name: "site", path: join(root, "site") });
+    const conversation = deps.conversations.create({ projectId: code.id, provider: "claude", model: "sonnet-5.5", effort: "low", firstMessage: "Refonte du formulaire" });
+    const note = (conversationId: string, fact: string) => postJson("/api/maison/notes", { conversationId, fact });
+    expect((await note(conversation.id, "Préfère les réponses courtes.")).status).toBe(404);
+
+    mkdirSync(join(root, "maison"));
+    const maison = deps.projects.create({ name: "Maison", path: join(root, "maison") });
+    deps.projects.markMaison(maison.id);
+    const mcp = createPupitreServer({ conversationId: conversation.id, port: server.port! });
+    const client = new Client({ name: "maison-note", version: "1" });
+    const [left, right] = InMemoryTransport.createLinkedPair();
+    await Promise.all([mcp.connect(left), client.connect(right)]);
+    try {
+      expect(client.getInstructions()).toContain("note_maison");
+      const result = await client.callTool({ name: "note_maison", arguments: { fact: "Préfère les réponses courtes,\nsans tableau." } });
+      expect(result.isError).not.toBe(true);
+      expect((result.content as Array<{ text: string }>)[0]!.text).toContain("wiki/a-ranger.md");
+    } finally {
+      await client.close();
     }
-    const d = current!.deps;
-    d.todos = new TodoService(new TodoStore(current!.db), d.projects, d.conversations, d.runner, d.git, d.tickets, d.quotas);
-    const project = d.projects.create({ name: "todo-api", path: root });
-    const response = await postJson(`/api/projects/${project.id}/todos`, { message: "Fix later", provider: "codex", model: "model", finish: "commit", images: ["image.png"] });
-    expect(response.status).toBe(201);
-    const item = await response.json() as { id: string; target_branch: string; images: string[] };
-    expect(item.target_branch).toBe("main");
-    expect(item.images).toEqual(["image.png"]);
-    const denied = await fetch(`${current!.baseUrl}/api/todos/${item.id}`, { method: "PATCH", headers: jsonHeaders(), body: JSON.stringify({ status: "done" }) });
-    expect(denied.status).toBe(400);
-    const edited = await fetch(`${current!.baseUrl}/api/todos/${item.id}`, { method: "PATCH", headers: jsonHeaders(), body: JSON.stringify({ message: "Revised", finish: "none" }) });
-    expect(edited.status).toBe(200);
-    const listed = await fetch(`${current!.baseUrl}/api/projects/${project.id}/todos`);
-    expect((await listed.json() as { items: Array<{ message: string }> }).items[0]!.message).toBe("Revised");
-    const removed = await fetch(`${current!.baseUrl}/api/todos/${item.id}`, { method: "DELETE" });
-    expect(removed.status).toBe(204);
+    const inbox = readFileSync(join(root, "maison", "wiki", "a-ranger.md"), "utf8");
+    expect(inbox).toStartWith("# À ranger");
+    expect(inbox).toMatch(/\n- \d{2}\/\d{2}\/\d{4} · site · « .+ » : Préfère les réponses courtes, sans tableau\.\n$/);
+
+    expect((await fetch(`${current!.baseUrl}/api/maison/profile`)).status).toBe(404);
+    writeFileSync(join(root, "maison", "wiki", "moi.md"), "# Camille\n\nDéveloppeuse, préfère le tutoiement.\n");
+    const reader = createPupitreServer({ conversationId: conversation.id, port: server.port! });
+    const readerClient = new Client({ name: "maison-profil", version: "1" });
+    const [readerLeft, readerRight] = InMemoryTransport.createLinkedPair();
+    await Promise.all([reader.connect(readerLeft), readerClient.connect(readerRight)]);
+    try {
+      const profile = await readerClient.callTool({ name: "read_maison_profile", arguments: {} });
+      expect(profile.isError).not.toBe(true);
+      const profileText = (profile.content as Array<{ text: string }>)[0]!.text;
+      expect(profileText).toStartWith("# Camille\n\nDéveloppeuse, préfère le tutoiement.");
+      expect(profileText).toContain("/wiki/README.md");
+    } finally {
+      await readerClient.close();
+    }
+
+    const inMaison = deps.conversations.create({ projectId: maison.id, provider: "claude", model: "sonnet-5.5", effort: "low", firstMessage: "Bonjour" });
+    expect((await note(inMaison.id, "Un fait")).status).toBe(409);
+    expect((await note(conversation.id, "   ")).status).toBe(400);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("la boîte de tâches range un ajout manuel dans le backlog du projet du dossier", async () => {
-  const { TodoStore } = await import("../src/stores/todos");
-  const { TodoService } = await import("../src/todos");
-  const root = mkdtempSync(join(tmpdir(), "pupitre-todo-inbox-"));
-  try {
-    const d = current!.deps;
-    d.todos = new TodoService(new TodoStore(current!.db), d.projects, d.conversations, d.runner, d.git, d.tickets, d.quotas);
-    const project = d.projects.create({ name: "inbox", path: root });
-    const created = await postJson("/api/todo-inbox", { projectPath: `${root}/sous-dossier`, title: "Plus tard", message: "Faire X" });
-    expect(created.status).toBe(201);
-    const items = d.todos.store.list(project.id);
-    expect(items).toHaveLength(1);
-    expect(items[0]!.status).toBe("backlog");
-    expect(items[0]!.proposed).toBeUndefined();
-    expect((await postJson("/api/todo-inbox", { projectPath: "/ailleurs", message: "Y" })).status).toBe(404);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+test("une conversation lancée par Pupitre fait parler l'agent le premier, sans message de l'utilisateur", async () => {
+  if (!current) throw new Error("serveur de test non démarré");
+  const project = await createProject(tmpdir());
+  const created = await postJson("/api/conversations", {
+    projectId: project.id,
+    provider: "claude",
+    model: "haiku",
+    message: "Lance l'interview d'accueil décrite dans le CLAUDE.md.",
+    kickoff: true,
+    title: "Faire connaissance",
+  });
+  expect(created.status).toBe(201);
+  const conversation = await created.json() as { id: string; title: string };
+  expect(conversation.title).toBe("Faire connaissance");
+  const first = await waitForPersistedEvent(conversation.id, (event) => event.type === "user-message");
+  expect(first).toMatchObject({ type: "user-message", text: "Lance l'interview d'accueil décrite dans le CLAUDE.md.", kickoff: true });
+  await waitForRunnerIdle(conversation.id);
 });
 
-test("une piste mise en tâche hérite du ticket, de la branche du worktree et garde sa conversation d'origine", async () => {
-  const { TodoStore } = await import("../src/stores/todos");
-  const { TodoService } = await import("../src/todos");
-  const root = mkdtempSync(join(tmpdir(), "pupitre-todo-follow-up-"));
-  const worktree = join(root, "feature-TECH-9");
+test("ask_maison_questions : la Maison ouvre une conversation où l'agent pose les questions en suspens", async () => {
+  const { deps, server } = current!;
+  const root = mkdtempSync(join(tmpdir(), "pupitre-maison-questions-"));
   try {
-    mkdirSync(worktree);
-    Bun.spawnSync(["git", "init", "-q", "-b", "feature/TECH-9"], { cwd: worktree });
-    const d = current!.deps;
-    d.todos = new TodoService(new TodoStore(current!.db), d.projects, d.conversations, d.runner, d.git, d.tickets, d.quotas);
-    const project = d.projects.create({ name: "suivi", path: root });
-    const ticket = d.tickets.upsert(project.id, { key: "TECH-9", source: "clickup", title: "Match AI", status: "en cours", externalUrl: null });
-    const conversation = d.conversations.create({
-      projectId: project.id, provider: "claude", model: "haiku", firstMessage: "Corrige la carte",
-      worktreePath: worktree, ticketId: ticket.id,
-    });
-    const body = { conversationId: conversation.id, message: "Ajouter un test de non-régression", origin: "follow-up" };
-    const created = await postJson("/api/todo-inbox", body);
-    expect(created.status).toBe(201);
-    expect(await created.json()).toEqual(expect.objectContaining({ ticketKey: "TECH-9", branch: "feature/TECH-9" }));
-    const [item] = d.todos.store.list(project.id);
-    expect(item).toEqual(expect.objectContaining({
-      status: "backlog",
-      title: "Ajouter un test de non-régression",
-      ticket_id: ticket.id,
-      target_branch: "feature/TECH-9",
-      origin: { kind: "follow-up", conversationId: conversation.id },
-    }));
-    expect(item!.message).toContain(`(${conversation.id})`);
+    const code = deps.projects.create({ name: "site", path: join(root, "site") });
+    const source = deps.conversations.create({ projectId: code.id, provider: "claude", model: "haiku", effort: "low", firstMessage: "Revue du soir" });
+    const ask = (conversationId: string, questions: string) => postJson("/api/maison/questions", { conversationId, questions });
+    expect((await ask(source.id, "Le voyage de décembre ?")).status).toBe(404);
 
-    const again = await postJson("/api/todo-inbox", body);
-    expect(again.status).toBe(200);
-    expect(await again.json()).toEqual(expect.objectContaining({ id: item!.id, duplicate: true }));
-    expect(d.todos.store.list(project.id)).toHaveLength(1);
+    mkdirSync(join(root, "maison"));
+    const maison = deps.projects.create({ name: "Maison", path: join(root, "maison") });
+    deps.projects.markMaison(maison.id);
+    expect((await ask(source.id, "   ")).status).toBe(400);
+    expect((await ask("inconnue", "Une question ?")).status).toBe(404);
+
+    const mcp = createPupitreServer({ conversationId: source.id, port: server.port! });
+    const client = new Client({ name: "maison-questions", version: "1" });
+    const [left, right] = InMemoryTransport.createLinkedPair();
+    await Promise.all([mcp.connect(left), client.connect(right)]);
+    try {
+      expect(client.getInstructions()).toContain("ask_maison_questions");
+      const result = await client.callTool({ name: "ask_maison_questions", arguments: { questions: "L'hôtel Paris Nation du 15/12 : voyage en couple ou déplacement de Solenn ?" } });
+      expect(result.isError).not.toBe(true);
+      expect((result.content as Array<{ text: string }>)[0]!.text).toContain("Questions posées");
+    } finally {
+      await client.close();
+    }
+
+    const opened = deps.conversations.listByProject(maison.id);
+    expect(opened).toHaveLength(1);
+    expect(opened[0]).toMatchObject({ title: "Questions de la Maison", provider: "claude", model: "haiku", effort: "low" });
+    const first = await waitForPersistedEvent(opened[0]!.id, (event) => event.type === "user-message");
+    expect(first).toMatchObject({ type: "user-message", kickoff: true });
+    const prompt = (first as { text: string }).text;
+    expect(prompt).toContain("« Revue du soir »");
+    expect(prompt).toContain("L'hôtel Paris Nation du 15/12");
+    expect(prompt).toContain("bloc TODO");
+    await waitForRunnerIdle(opened[0]!.id);
+    expect(await waitFor(() => deps.notifications.listAfter(0).some((notification) =>
+      notification.title === "La Maison a des questions" && notification.conversation_id === opened[0]!.id))).toBe(true);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -2486,4 +2705,307 @@ test("Jarvis répond par le sidecar, avec les en-têtes de Tauri", async () => {
   expect(cancelled.headers.get("access-control-allow-origin")).toBe("tauri://localhost");
   expect((await fetch(`${current!.baseUrl}/api/jarvis/jobs/inconnu`)).status).toBe(404);
   expect((await postJson("/api/jarvis/ask", { question: "" })).status).toBe(400);
+});
+
+test("voix de bout en bout : MCP lance sans confirmation, Opus 5.5 xhigh par défaut jusqu'au CLI", async () => {
+  const { deps, db, server, baseUrl } = current!;
+  const root = mkdtempSync(join(tmpdir(), "voice-launch-e2e-"));
+  mkdirSync(join(root, "maison"));
+  const project = deps.projects.create({ name: "Maison", path: join(root, "maison") });
+  deps.projects.markMaison(project.id);
+  const defaults = { provider: "claude", model: "sonnet-5.5", effort: "low", speed: "standard" } as const;
+  deps.projects.setLaunchConfig(project.id, "default", defaults);
+  deps.voiceDiffere = new VoiceDiffere({
+    conversations: deps.conversations,
+    runner: deps.runner,
+    projects: deps.projects,
+    subscribe: (listener) => deps.events.subscribe(listener),
+    speech: { warm: () => {}, transcribe: async () => { throw new Error("audio non utilisé"); }, speak: async () => { throw new Error("audio non utilisé"); } },
+    agents: new VoiceAgents({
+      store: new VoiceAgentStore(db), conversations: deps.conversations, projects: deps.projects, runner: deps.runner,
+      request: (path, body) => fetch(`${baseUrl}${path}`, { method: "POST", headers: jsonHeaders(), body: JSON.stringify(body) }),
+    }),
+  });
+  const opened = await postJson("/api/voice/turn", { text: "Lance un agent qui vérifie la voix dans Maison" });
+  const opening = (await opened.text()).trim().split("\n").map((line) => JSON.parse(line));
+  const callId = opening[0].conversationId;
+  const mcp = createPupitreServer({ conversationId: callId, port: server.port!, voiceCall: true });
+  const client = new Client({ name: "voice-launch-e2e", version: "1" });
+  const [left, right] = InMemoryTransport.createLinkedPair();
+  await Promise.all([mcp.connect(left), client.connect(right)]);
+  try {
+    const tools = await client.listTools();
+    expect(tools.tools.map((tool) => tool.name)).not.toContain("prepare_agent");
+    const schema = tools.tools.find((tool) => tool.name === "launch_agent")!.inputSchema;
+    expect(Object.keys(schema.properties!)).toEqual(expect.arrayContaining(["provider", "model", "effort", "speed"]));
+    expect(schema.required).toEqual(["project", "title", "instruction"]);
+    const textOf = (result: Awaited<ReturnType<typeof client.callTool>>) => (result.content as Array<{ text: string }>)[0]!.text;
+    const args = { project: "Maison", title: "Vérification voix", instruction: "Réponds uniquement OK." };
+    const argsFile = join(root, "claude-args");
+    process.env.FAKE_CLAUDE_ARGS_FILE = argsFile;
+    try {
+      const launched = await client.callTool({ name: "launch_agent", arguments: args });
+      expect(launched.isError).not.toBe(true);
+      expect(textOf(launched)).toContain("l’agent Vérification voix (Maison)");
+      expect(textOf(launched)).toContain("Réglages : provider claude, modèle opus-5.5, effort xhigh.");
+      expect(textOf(launched)).toContain("sans demander de confirmation");
+      const agentId = textOf(launched).match(/agent_id ([a-f0-9-]+)/)![1]!;
+      await waitForRunnerIdle(agentId);
+      const listed = await (await fetch(`${baseUrl}/api/projects/${project.id}/conversations`)).json() as Array<{ id: string }>;
+      const stored = listed.find((conversation) => conversation.id === agentId);
+      expect(stored).toMatchObject({ project_id: project.id, title: args.title, provider: "claude", model: "opus-5.5", effort: "xhigh", speed: "standard" });
+      expect(readFileSync(argsFile, "utf8")).toContain("--model claude-opus-5-5");
+      expect(readFileSync(argsFile, "utf8")).toContain("--effort xhigh");
+      expect(deps.conversations.listByProject(project.id)).toHaveLength(2);
+      const unread = textOf(await client.callTool({ name: "list_agents", arguments: {} }));
+      expect(unread).toStartWith("Non lue, ");
+      expect(unread).toContain(`: l’agent Vérification voix (Maison), agent_id ${agentId}, Créée par Noémie`);
+      expect(unread.split("\n")).toHaveLength(1);
+      deps.conversations.markRead(agentId);
+      const landing = deps.conversations.create({ projectId: project.id, provider: "claude", model: "sonnet-5.5", firstMessage: "Export" });
+      deps.conversations.rename(landing.id, "Export conversions : landing page de la vente ?");
+      deps.conversations.appendEvent(landing.id, { type: "user-message", text: "Export", images: [] });
+      deps.conversations.appendEvent(landing.id, { type: "text-final", text: "Fini." });
+      deps.conversations.appendEvent(landing.id, { type: "status", state: "done" });
+      deps.conversations.markAnswered(landing.id);
+      expect(textOf(await client.callTool({ name: "list_agents", arguments: {} }))).toBe(`Non lue, terminée : l’agent Landing page, tâche « Export conversions : landing page de la vente ? » (Maison), agent_id ${landing.id} : Fini.`);
+      deps.conversations.markRead(landing.id);
+      expect(textOf(await client.callTool({ name: "list_agents", arguments: {} }))).toBe("Aucune conversation en cours ni non lue dans Pupitre.");
+    } finally {
+      delete process.env.FAKE_CLAUDE_ARGS_FILE;
+    }
+  } finally {
+    await client.close();
+  }
+});
+
+test("voix : message_agent et les POST directs rattachent les conversations existantes au bon appel", async () => {
+  const { deps, db, server, baseUrl } = current!;
+  const root = mkdtempSync(join(tmpdir(), "voice-resume-e2e-"));
+  mkdirSync(join(root, "maison"));
+  const project = deps.projects.create({ name: "Maison", path: join(root, "maison") });
+  deps.projects.markMaison(project.id);
+  deps.voiceDiffere = new VoiceDiffere({
+    conversations: deps.conversations, runner: deps.runner, projects: deps.projects,
+    subscribe: (listener) => deps.events.subscribe(listener),
+    fallback: (id, text) => deps.events.broadcast(id, deps.conversations.appendStoredEvent(id, { type: "text-final", text })),
+    speech: { warm: () => {}, transcribe: async () => { throw new Error("audio non utilisé"); }, speak: async () => { throw new Error("audio non utilisé"); } },
+    agents: new VoiceAgents({
+      store: new VoiceAgentStore(db), conversations: deps.conversations, projects: deps.projects, runner: deps.runner,
+      request: (path, body) => fetch(`${baseUrl}${path}`, { method: "POST", headers: jsonHeaders(), body: JSON.stringify(body) }),
+    }),
+  });
+  const opening = await (await postJson("/api/voice/turn", { text: "Test des reprises" })).text();
+  const callId = JSON.parse(opening.split("\n")[0]!).conversationId;
+  const existing = deps.conversations.create({ projectId: project.id, provider: "claude", model: "sonnet-5.5", firstMessage: "Conversation existante" });
+  const other = deps.conversations.create({ projectId: project.id, provider: "claude", model: "sonnet-5.5", firstMessage: "Seconde conversation" });
+  const mcp = createPupitreServer({ conversationId: callId, port: server.port!, voiceCall: true });
+  const client = new Client({ name: "voice-resume-e2e", version: "1" });
+  const [left, right] = InMemoryTransport.createLinkedPair();
+  await Promise.all([mcp.connect(left), client.connect(right)]);
+  try {
+    const sent = await client.callTool({ name: "message_agent", arguments: { agent_id: existing.id, message: "Continue cette conversation." } });
+    expect(sent.isError).not.toBe(true);
+    expect(JSON.stringify(sent.content)).toContain("Reprise par Noémie");
+    await waitForRunnerIdle(existing.id);
+    expect((await postJson(`/api/conversations/${other.id}/messages`, { message: "Continue aussi.", sourceCallId: callId })).status).toBe(202);
+    await waitForRunnerIdle(other.id);
+    const cards = await (await fetch(`${baseUrl}/api/voice/agents?call=${callId}`)).json() as Array<{ conversationId: string; origin: string }>;
+    expect(cards.map((card) => card.conversationId).sort()).toEqual([existing.id, other.id].sort());
+    expect(cards.every((card) => card.origin === "resumed")).toBe(true);
+    expect(deps.conversations.listByProject(project.id)).toHaveLength(3);
+    const invalid = await postJson(`/api/conversations/${existing.id}/messages`, { message: "Pas transmis", sourceCallId: "absent" });
+    expect(invalid.status).toBe(403);
+    const self = await postJson(`/api/conversations/${callId}/messages`, { message: "Boucle", sourceCallId: callId });
+    expect(self.status).toBe(409);
+  } finally {
+    await client.close();
+  }
+});
+
+test("voix : onze secondes sans texte n’interrompent pas le flux ni sa réponse de repli", async () => {
+  const { deps, db, baseUrl } = current!;
+  const root = mkdtempSync(join(tmpdir(), "voice-timeout-e2e-"));
+  mkdirSync(join(root, "maison"));
+  deps.projects.markMaison(deps.projects.create({ name: "Maison", path: join(root, "maison") }).id);
+  deps.voiceDiffere = new VoiceDiffere({
+    conversations: deps.conversations, projects: deps.projects,
+    runner: { prewarm: () => {}, isRunning: () => false, runTurn: async () => { await Bun.sleep(11_000); return { state: "error", error: "outil annulé" }; } },
+    subscribe: (listener) => deps.events.subscribe(listener),
+    fallback: (id, text) => deps.events.broadcast(id, deps.conversations.appendStoredEvent(id, { type: "text-final", text })),
+    speech: { warm: () => {}, transcribe: async () => { throw new Error("audio non utilisé"); }, speak: async () => { throw new Error("audio non utilisé"); } },
+    agents: new VoiceAgents({ store: new VoiceAgentStore(db), conversations: deps.conversations, projects: deps.projects, runner: deps.runner, request: async () => Response.json({}) }),
+  });
+  const response = await fetch(`${baseUrl}/api/voice/turn`, { method: "POST", headers: jsonHeaders(), body: "{}" });
+  const result = (await response.text()).trim().split("\n").map((line) => JSON.parse(line));
+  expect(result.at(-2).text).toContain("réessayer");
+  expect(result.at(-1)).toEqual({ type: "done", error: "outil annulé", cancelled: false });
+}, 15_000);
+
+async function withFakeClaude(run: () => Promise<void>): Promise<void> {
+  const bin = process.env.PUPITRE_CLAUDE_BIN;
+  process.env.PUPITRE_CLAUDE_BIN = join(import.meta.dir, "fake-bins/fake-claude-btw");
+  try {
+    await run();
+  } finally {
+    claudeSessions.shutdown();
+    if (bin === undefined) delete process.env.PUPITRE_CLAUDE_BIN;
+    else process.env.PUPITRE_CLAUDE_BIN = bin;
+  }
+}
+
+async function startedClaudeConversation(path: string): Promise<string> {
+  const project = await createProject(path);
+  const created = await postJson("/api/conversations", {
+    projectId: project.id, provider: "claude", model: "haiku", message: "salut",
+  });
+  const { id } = await created.json() as { id: string };
+  await waitForPersistedEvent(id, (event) => event.type === "status" && event.state === "done");
+  await waitForRunnerIdle(id);
+  return id;
+}
+
+async function eventsOf(id: string): Promise<StoredEvent[]> {
+  return await (await fetch(`${current!.baseUrl}/api/conversations/${id}/events`)).json() as StoredEvent[];
+}
+
+test("/btw garde la question et la réponse dans le fil, et refuse les conversations sans session Claude", () => withFakeClaude(async () => {
+  const id = await startedClaudeConversation(tmpdir());
+  const before = await eventsOf(id);
+  const controls = join(mkdtempSync(join(tmpdir(), "pupitre-btw-")), "controls");
+  process.env.FAKE_BTW_CONTROLS = controls;
+  claudeSessions.shutdown();
+  try {
+    for (let index = 1; index <= 7; index += 1) {
+      const answered = await postJson(`/api/conversations/${id}/side-question`, { questionId: `q${index}`, question: `question ${index}` });
+      expect(answered.status).toBe(200);
+      expect(await answered.json()).toEqual({ answer: "réponse à part" });
+    }
+  } finally {
+    delete process.env.FAKE_BTW_CONTROLS;
+  }
+
+  const after = await eventsOf(id);
+  expect(after.slice(0, before.length)).toEqual(before);
+  expect(after.slice(before.length).map(({ type, questionId, question, answer }: any) => ({ type, questionId, question, answer }))).toEqual(
+    Array.from({ length: 7 }, (_, index) => ({
+      type: "side-question", questionId: `q${index + 1}`, question: `question ${index + 1}`, answer: "réponse à part",
+    })),
+  );
+  const last = JSON.parse(readFileSync(controls, "utf8").trim().split("\n").at(-1)!) as { request: { history: unknown } };
+  expect(last.request.history).toEqual([2, 3, 4, 5, 6].map((index) => ({ question: `question ${index}`, response: "réponse à part" })));
+
+  expect((await postJson(`/api/conversations/${id}/side-question`, { questionId: "q", question: "  " })).status).toBe(400);
+  expect((await postJson(`/api/conversations/${id}/side-question`, { question: "q" })).status).toBe(400);
+  expect((await postJson("/api/conversations/inconnue/side-question", { questionId: "q", question: "q" })).status).toBe(404);
+}));
+
+test("une réponse /btw en échec ne laisse rien dans le fil", () => withFakeClaude(async () => {
+  const id = await startedClaudeConversation(tmpdir());
+  const before = await eventsOf(id);
+  process.env.FAKE_BTW_ERROR = "1";
+  claudeSessions.shutdown();
+  try {
+    expect((await postJson(`/api/conversations/${id}/side-question`, { questionId: "q", question: "q" })).status).toBe(502);
+  } finally {
+    delete process.env.FAKE_BTW_ERROR;
+  }
+  expect(await eventsOf(id)).toEqual(before);
+}));
+
+test("/fork lance une copie dans son propre worktree et laisse l'original tel quel", () => withFakeClaude(async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pupitre-fork-"));
+  const argsFile = join(dir, "args");
+  const repo = join(dir, "repo");
+  mkdirSync(repo);
+  runGit(repo, "init", "-q", "-b", "main");
+  runGit(repo, "config", "user.email", "git@example.test");
+  runGit(repo, "config", "user.name", "Git Fixture");
+  writeFileSync(join(repo, "README.md"), "base\n");
+  runGit(repo, "add", ".");
+  runGit(repo, "commit", "-qm", "socle");
+  writeFileSync(join(repo, "README.md"), "en cours\n");
+  const id = await startedClaudeConversation(repo);
+  const before = await eventsOf(id);
+
+  process.env.FAKE_PERSISTENT_ARGS = argsFile;
+  const messagesFile = join(dir, "messages");
+  process.env.FAKE_BTW_MESSAGES = messagesFile;
+  const copyPath = () => current!.deps.conversations.get(copyId)!.worktree_path!;
+  let copyId = "";
+  try {
+    const forked = await postJson(`/api/conversations/${id}/fork`, { message: "ajoute les tests" });
+    expect(forked.status).toBe(201);
+    const { conversation } = await forked.json() as { conversation: { id: string; title: string; worktree_path: string; worktree_paths: string[]; created_on_branch: string; continued_from: string | null } };
+    copyId = conversation.id;
+    expect(conversation).toMatchObject({ title: "ajoute les tests", created_on_branch: "main-fork", continued_from: null });
+    expect(conversation.worktree_path).not.toBe(repo);
+    expect(conversation.worktree_paths).toEqual([conversation.worktree_path]);
+    expect(readFileSync(join(conversation.worktree_path, "README.md"), "utf8")).toBe("en cours\n");
+    await waitForPersistedEvent(copyId, (event) => event.type === "status" && event.state === "done");
+    await waitForRunnerIdle(copyId);
+    expect((await postJson(`/api/conversations/${copyId}/messages`, { message: "suite" })).ok).toBe(true);
+    await waitForRunnerIdle(copyId);
+  } finally {
+    delete process.env.FAKE_PERSISTENT_ARGS;
+    delete process.env.FAKE_BTW_MESSAGES;
+  }
+  const [first, second] = readFileSync(messagesFile, "utf8").trim().split("\n")
+    .map((line) => (JSON.parse(line) as { message: { content: Array<{ text: string }> } }).message.content[0]!.text);
+  expect(first).toStartWith("ajoute les tests");
+  expect(first).toContain(`Tu es une copie de la conversation « Nouvelle tâche » (${id})`);
+  expect(first).toContain(`\`${copyPath()}\`, branche \`main-fork\`, copie de \`${repo}\`. Les modifications non commitées de l’original y ont été reprises`);
+  expect(second).toStartWith("suite");
+  expect(second).not.toContain("Tu es une copie");
+
+  const args = readFileSync(argsFile, "utf8").split("\n");
+  expect(args.slice(args.indexOf("-r"), args.indexOf("-r") + 3)).toEqual(["-r", "S-btw", "--fork-session"]);
+
+  const added = (await eventsOf(id)).slice(before.length);
+  expect(added).toHaveLength(1);
+  expect(added[0]).toMatchObject({ type: "fork-ref", role: "copy", conversationId: copyId, label: "ajoute les tests", branch: "main-fork" });
+  const copyEvents = await eventsOf(copyId);
+  expect(copyEvents[0]).toMatchObject({ type: "fork-ref", role: "source", conversationId: id, branch: "main-fork" });
+  expect(copyEvents.find((event) => event.type === "user-message")).toMatchObject({ text: "ajoute les tests" });
+  expect(current!.deps.conversations.get(copyId)).toMatchObject({ cli_session_id: "S-btw", fork_session_id: "S-btw", fork_preamble: null });
+  expect(current!.deps.conversations.get(id)).toMatchObject({ worktree_path: null, fork_session_id: null });
+}));
+
+test("/fork hors dépôt Git travaille dans le même dossier", () => withFakeClaude(async () => {
+  const folder = mkdtempSync(join(tmpdir(), "pupitre-fork-plain-"));
+  const id = await startedClaudeConversation(folder);
+  const forked = await postJson(`/api/conversations/${id}/fork`, { message: "continue ici" });
+  expect(forked.status).toBe(201);
+  const { conversation } = await forked.json() as { conversation: { id: string; worktree_path: string | null } };
+  expect(conversation.worktree_path).toBeNull();
+  expect(current!.deps.conversations.get(conversation.id)!.fork_session_id).toBe("S-btw");
+  await waitForRunnerIdle(conversation.id);
+}));
+
+test("/fork refuse une consigne vide, une conversation inconnue, neuve ou d'un autre agent", () => withFakeClaude(async () => {
+  const id = await startedClaudeConversation(mkdtempSync(join(tmpdir(), "pupitre-fork-refus-")));
+  expect((await postJson(`/api/conversations/${id}/fork`, { message: "  " })).status).toBe(400);
+  expect((await postJson("/api/conversations/inconnue/fork", { message: "x" })).status).toBe(404);
+  const source = current!.deps.conversations.get(id)!;
+  const neuve = current!.deps.conversations.create({ projectId: source.project_id, provider: "claude", model: "haiku", firstMessage: "neuve" });
+  expect((await postJson(`/api/conversations/${neuve.id}/fork`, { message: "x" })).status).toBe(400);
+  const codex = current!.deps.conversations.create({ projectId: source.project_id, provider: "codex", model: "gpt-5.6-luna", firstMessage: "codex" });
+  current!.deps.conversations.setCliSessionId(codex.id, "S-codex");
+  expect((await postJson(`/api/conversations/${codex.id}/fork`, { message: "x" })).status).toBe(400);
+}));
+
+test("la photo de profil est une image du dossier media, effaçable", async () => {
+  const name = current!.deps.media.importBytes(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), "jpg");
+  const saved = await putJson("/api/settings", { userAvatar: name });
+  expect(await saved.json()).toMatchObject({ userAvatar: name });
+  expect((await putJson("/api/settings", { userAvatar: "absente.jpg" })).status).toBe(400);
+  expect((await putJson("/api/settings", { userAvatar: "../pupitre.db" })).status).toBe(400);
+  expect((await putJson("/api/settings", { userAvatar: current!.deps.media.importBytes(new Uint8Array([1]), "pdf") })).status).toBe(400);
+  expect(await (await putJson("/api/settings", { userAvatar: null })).json()).toMatchObject({ userAvatar: null });
+});
+
+test("le chemin des fichiers déposés est un réglage booléen", async () => {
+  const saved = await putJson("/api/settings", { droppedFilePaths: true });
+  expect(await saved.json()).toMatchObject({ droppedFilePaths: true });
+  expect((await putJson("/api/settings", { droppedFilePaths: "oui" })).status).toBe(400);
 });

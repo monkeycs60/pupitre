@@ -44,3 +44,20 @@ test('barre une mention dont la conversation n’existe plus', async () => {
   fireEvent.click(screen.getByRole('button', { name: '@Disparue' }))
   await waitFor(() => expect(screen.getByRole('button', { name: '@Disparue' }).className).toContain('is-missing'))
 })
+
+test('un skill connu, un outil et /btw deviennent des pastilles ; $HOME reste du texte', async () => {
+  globalThis.fetch = (async (input: RequestInfo | URL) => String(input).includes('/api/skills')
+    ? Response.json([{ invocation: 'message-humain', project_id: null }, { invocation: 'deploy', project_id: 'autre' }])
+    : Response.json([])) as unknown as typeof fetch
+  render(createElement(ConversationMentionText, { text: '/btw relis avec $message-humain puis @browser, garde $HOME et $deploy' }))
+  await waitFor(() => expect(document.querySelectorAll('.token.is-skill')).toHaveLength(2))
+  const tokens = [...document.querySelectorAll('.token')].map((token) => [token.className, token.textContent])
+  expect(tokens).toEqual([
+    ['token', 'btw'],
+    ['token is-skill', 'message-humain'],
+    ['token is-tool', 'browser'],
+    ['token is-skill', 'deploy'],
+  ])
+  expect(document.querySelectorAll('.token svg')).toHaveLength(4)
+  expect(document.body.textContent).toContain('garde $HOME et')
+})

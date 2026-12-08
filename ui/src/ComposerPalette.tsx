@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { listConversationReferences, listSkills } from './api'
-import type { ConversationReference, SkillProvenance, SkillSummary } from './types'
+import { Icon } from './Icon'
+import type { ConversationReference, Provider, SkillProvenance, SkillSummary } from './types'
 import { COMPOSER_DIRECTIVES } from './composerDirectives'
+import type { SlashDirective } from './slashDirective'
 
 /**
  * Popover unique du composer, trois déclencheurs : `$` liste les skills,
@@ -23,8 +26,10 @@ export interface ComposerPaletteTrigger {
 
 export type ComposerAction = 'summary' | 'test' | 'switch-model' | 'handoff'
 
+export type ComposerSlashItem = ComposerAction | SlashDirective['kind']
+
 export interface ComposerActionItem {
-  id: ComposerAction
+  id: ComposerSlashItem
   label: string
   detail: string
 }
@@ -41,10 +46,12 @@ export const COMPOSER_TOOLS: ComposerToolItem[] = [
 ]
 
 export const COMPOSER_ACTIONS: ComposerActionItem[] = [
-  { id: 'summary', label: 'Résumé de session', detail: 'Lister les changements et les éléments à terminer' },
-  { id: 'switch-model', label: 'Changer de modèle', detail: 'Provider, modèle ou effort de la conversation' },
-  { id: 'handoff', label: 'Continuer ailleurs', detail: 'Id et consigne dans une nouvelle conversation' },
-  { id: 'test', label: 'Tester', detail: 'Proposer des vérifications ciblées' },
+  { id: 'summary', label: 'résumé', detail: 'Résumé de session : les changements et les éléments à terminer' },
+  { id: 'switch-model', label: 'modèle', detail: 'Changer de provider, de modèle ou d’effort' },
+  { id: 'handoff', label: 'continuer-ailleurs', detail: 'Id et consigne dans une nouvelle conversation' },
+  { id: 'test', label: 'tester', detail: 'Proposer des vérifications ciblées' },
+  { id: 'btw', label: 'btw', detail: 'By the way : une question à part, que l’agent ne garde pas en mémoire' },
+  { id: 'fork', label: 'fork', detail: 'Lancer une copie qui a toute la mémoire, dans son propre worktree' },
 ]
 
 const PROVENANCE_LABELS: Record<SkillProvenance, string> = {
@@ -123,6 +130,7 @@ export function useComposerPaletteItems(
   trigger: ComposerPaletteTrigger | null,
   projectId: string,
   conversationId: string | null,
+  provider: Provider | null = null,
 ): ComposerPaletteItems {
   const hasConversation = conversationId !== null
   const [skills, setSkills] = useState<SkillSummary[]>([])
@@ -167,9 +175,10 @@ export function useComposerPaletteItems(
   )
   const actionItems = useMemo(
     () => trigger?.mode === 'actions' && hasConversation
-      ? COMPOSER_ACTIONS.filter((action) => matches(trigger.query, action.label, action.detail))
+      ? COMPOSER_ACTIONS.filter((action) => ((action.id !== 'btw' && action.id !== 'fork') || provider === 'claude')
+        && matches(trigger.query, action.label, action.detail))
       : [],
-    [trigger?.mode, trigger?.query, hasConversation],
+    [trigger?.mode, trigger?.query, hasConversation, provider],
   )
   const toolItems = useMemo(
     () => trigger?.mode === 'tools'
@@ -197,6 +206,27 @@ export function useComposerPaletteItems(
   }
 }
 
+const TOKEN_ICONS = { action: 'slash-square', skill: 'sparkle', tool: 'wrench' } as const
+
+export type CommandTokenKind = keyof typeof TOKEN_ICONS
+
+/** Pastille d'une commande : action `/`, skill `$` ou outil `@`, chacune avec
+ *  son icône. Le caractère déclencheur ne s'affiche pas : l'icône le porte. */
+export function CommandToken({ kind, children }: { kind: CommandTokenKind; children: ReactNode }) {
+  return (
+    <span className={kind === 'action' ? 'token' : `token is-${kind}`}>
+      <Icon name={TOKEN_ICONS[kind]} size={13} />
+      {children}
+    </span>
+  )
+}
+
+const MODE_LABELS: Record<ComposerPaletteMode, string> = {
+  actions: 'Actions',
+  skills: 'Skills',
+  tools: 'Outils',
+}
+
 interface ComposerPaletteProps {
   trigger: ComposerPaletteTrigger
   items: ComposerPaletteItems
@@ -205,7 +235,7 @@ interface ComposerPaletteProps {
   onSkillPick: (skill: SkillSummary) => void
   onToolPick: (tool: ComposerToolItem) => void
   onConversationPick: (conversation: ConversationReference) => void
-  onAction: (action: ComposerAction) => void
+  onAction: (action: ComposerSlashItem) => void
   hasConversation: boolean
 }
 
@@ -228,9 +258,29 @@ export function ComposerPalette({
       ?.scrollIntoView({ block: 'nearest' })
   }, [selectedIndex])
 
+  function row(key: string, index: number, pick: () => void, content: ReactNode, extraClass = '') {
+    const selected = index === selectedIndex
+    return (
+      <button
+        key={key}
+        type="button"
+        className={`composer-palette-row${extraClass}${selected ? ' is-selected' : ''}`}
+        role="option"
+        aria-selected={selected}
+        onMouseEnter={() => onSelectedIndexChange(index)}
+        // mousedown : le clic ne doit pas voler le focus du textarea.
+        onMouseDown={(event) => { event.preventDefault(); pick() }}
+      >
+        {content}
+        {selected ? <kbd className="composer-palette-key">Tab</kbd> : null}
+      </button>
+    )
+  }
+
   return (
     <div className="composer-palette" role="dialog" aria-label={trigger.mode === 'skills' ? 'Skills disponibles' : trigger.mode === 'tools' ? 'Outils disponibles' : 'Actions de la conversation'}>
       <div className="composer-palette-list" role="listbox" ref={listRef}>
+        <p className="composer-palette-section" role="presentation">{MODE_LABELS[trigger.mode]}</p>
         {items.count === 0 ? (
           <p className="composer-palette-empty">
             {trigger.mode === 'skills'
@@ -240,83 +290,42 @@ export function ComposerPalette({
           </p>
         ) : null}
         {trigger.mode === 'skills' ? items.skills.map((skill, index) => (
-          <button
-            type="button"
-            key={skill.id}
-            className={`composer-palette-row${index === selectedIndex ? ' is-selected' : ''}`}
-            role="option"
-            aria-selected={index === selectedIndex}
-            onMouseEnter={() => onSelectedIndexChange(index)}
-            // mousedown : le clic ne doit pas voler le focus du textarea.
-            onMouseDown={(event) => { event.preventDefault(); onSkillPick(skill) }}
-          >
-            <span className="composer-palette-invocation">${skill.invocation}</span>
+          row(skill.id, index, () => onSkillPick(skill), <>
+            <CommandToken kind="skill">{skill.invocation}</CommandToken>
             <span className="composer-palette-description">{skill.description || skill.name}</span>
             <span className="composer-palette-source">{PROVENANCE_LABELS[skill.provenance]}</span>
-          </button>
+          </>)
         )) : trigger.mode === 'tools' ? (
           <>
             {items.tools.map((tool, index) => (
-              <button
-                type="button"
-                key={tool.id}
-                className={`composer-palette-row${index === selectedIndex ? ' is-selected' : ''}`}
-                role="option"
-                aria-selected={index === selectedIndex}
-                onMouseEnter={() => onSelectedIndexChange(index)}
-                onMouseDown={(event) => { event.preventDefault(); onToolPick(tool) }}
-              >
-                <span className="composer-palette-invocation">@{tool.label}</span>
+              row(tool.id, index, () => onToolPick(tool), <>
+                <CommandToken kind="tool">{tool.label}</CommandToken>
                 <span className="composer-palette-description">{tool.detail}</span>
-              </button>
+              </>)
             ))}
             {items.conversations.length > 0 ? (
               <p className="composer-palette-section" role="presentation">Conversations</p>
             ) : null}
-            {items.conversations.map((conversation, offset) => {
-              const index = items.tools.length + offset
-              return (
-                <button
-                  type="button"
-                  key={conversation.id}
-                  className={`composer-palette-row is-conversation${index === selectedIndex ? ' is-selected' : ''}`}
-                  role="option"
-                  aria-selected={index === selectedIndex}
-                  onMouseEnter={() => onSelectedIndexChange(index)}
-                  onMouseDown={(event) => { event.preventDefault(); onConversationPick(conversation) }}
-                >
-                  <span className="composer-palette-description">{conversation.title}</span>
-                  <span className="composer-palette-source">{conversation.project_name}</span>
-                </button>
-              )
-            })}
+            {items.conversations.map((conversation, offset) => (
+              row(conversation.id, items.tools.length + offset, () => onConversationPick(conversation), <>
+                <Icon name="conversation" size={14} className="composer-palette-glyph" />
+                <span className="composer-palette-description">{conversation.title}</span>
+                <span className="composer-palette-source">{conversation.project_name}</span>
+              </>, ' is-conversation')
+            ))}
           </>
         ) : items.actions.map((action, index) => (
-          <button
-            type="button"
-            key={action.id}
-            className={`composer-palette-row${index === selectedIndex ? ' is-selected' : ''}`}
-            role="option"
-            aria-selected={index === selectedIndex}
-            onMouseEnter={() => onSelectedIndexChange(index)}
-            onMouseDown={(event) => { event.preventDefault(); onAction(action.id) }}
-          >
-            <span className="composer-palette-invocation">/{action.label}</span>
+          row(action.id, index, () => onAction(action.id), <>
+            <CommandToken kind="action">{action.label}</CommandToken>
             <span className="composer-palette-description">{action.detail}</span>
-          </button>
+          </>)
         ))}
       </div>
       <footer className="composer-palette-footer">
-        <span><kbd>↑↓</kbd> naviguer</span>
-        <span><kbd>⏎</kbd> {trigger.mode === 'actions' ? 'lancer' : 'insérer'}</span>
-        <span><kbd>Échap</kbd> fermer</span>
-        <span className="composer-palette-count">
-          {trigger.mode === 'skills'
-            ? `${items.count} / ${items.totalSkills} skills`
-            : trigger.mode === 'tools'
-              ? `${items.tools.length} outil${items.tools.length > 1 ? 's' : ''} · ${items.conversations.length} conversation${items.conversations.length > 1 ? 's' : ''}`
-              : `${items.count} action${items.count > 1 ? 's' : ''}`}
-        </span>
+        {trigger.mode !== 'actions' ? <span><b className="composer-palette-sigil">/</b> actions</span> : null}
+        {trigger.mode !== 'skills' ? <span><b className="composer-palette-sigil is-skill">$</b> skills</span> : null}
+        {trigger.mode !== 'tools' ? <span><b className="composer-palette-sigil is-tool">@</b> outils</span> : null}
+        <span className="composer-palette-hint">↑ ↓ pour choisir</span>
       </footer>
     </div>
   )

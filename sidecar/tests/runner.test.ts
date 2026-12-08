@@ -71,11 +71,17 @@ cat "${fixture}"
   process.env.PUPITRE_CLAUDE_BIN = fake;
   process.env.FAKE_REPO = repo;
   const gitView = new GitProjectService(db, projects);
+  const linkedOf = () => gitView.snapshot(project.id).commits.filter(
+    (commit) => commit.conversations.some((item) => item.id === conversation.id),
+  ).length;
+  let linkedWhenDone = null as number | null;
   const trackedRunner = new ConversationRunner(
     convs,
     projects,
     new MediaStore(dataDir),
-    () => {},
+    (_conversationId, event) => {
+      if (event.type === "status" && event.state !== "running") linkedWhenDone = linkedOf();
+    },
     new QuotaTracker(db),
     () => 4321,
     gitView,
@@ -90,6 +96,7 @@ cat "${fixture}"
     expect(linked.every((commit) =>
       commit.conversations.some((item) => item.id === conversation.id),
     )).toBe(true);
+    expect(linkedWhenDone).toBe(2);
   } finally {
     delete process.env.FAKE_REPO;
   }
@@ -644,4 +651,163 @@ test("un préambule rapide n'affiche aucune phase", async () => {
     preamblePhase: "ticket_context",
   });
   expect(broadcast.some((event) => event.type === "turn-phase" && event.phase === "ticket_context")).toBe(false);
+});
+
+test("un message tapé sur claude.ai devient un tour persisté qui commence par lui", async () => {
+  process.env.PUPITRE_CLAUDE_BIN = join(import.meta.dir, "fake-bins/fake-claude-remote");
+  process.env.FAKE_REMOTE_PHONE = "1";
+  const c = convs.create({ projectId, provider: "claude", model: "haiku", firstMessage: "x" });
+  convs.setCliSessionId(c.id, "S-distant");
+  try {
+    const status = await runner.setRemoteControl(c.id, true);
+    expect(status).toEqual({ enabled: true, url: "https://claude.ai/code/session_faux", live: true });
+    expect(convs.get(c.id)?.remote_control_url).toBe("https://claude.ai/code/session_faux");
+
+    const limite = performance.now() + 3_000;
+    while (!convs.listEvents(c.id).some((event) => event.type === "status" && event.state === "done")
+      && performance.now() < limite) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+
+    const events = convs.listEvents(c.id);
+    expect(events[0]).toMatchObject({ type: "user-message", text: "depuis le téléphone", remote: true });
+    expect(events[0]).not.toHaveProperty("steering");
+    expect(events.map((event) => event.type === "status" ? `status:${event.state}` : event.type)).toEqual([
+      "user-message",
+      "turn-timing",
+      "status:running",
+      "turn-timing",
+      "text-final",
+      "turn-timing",
+      "status:done",
+    ]);
+    expect(runner.isRunning(c.id)).toBe(false);
+
+    expect(await runner.setRemoteControl(c.id, false)).toEqual({
+      enabled: false,
+      url: "https://claude.ai/code/session_faux",
+      live: false,
+    });
+  } finally {
+    delete process.env.FAKE_REMOTE_PHONE;
+    claudeSessions.shutdown();
+  }
+});
+
+test("une conversation suivie demande l'inscription à chaque tour Claude", async () => {
+  process.env.PUPITRE_CLAUDE_BIN = join(import.meta.dir, "fake-bins/fake-claude-remote");
+  const c = convs.create({ projectId, provider: "claude", model: "haiku", firstMessage: "x" });
+  try {
+    const status = await runner.setRemoteControl(c.id, true);
+    expect(status).toEqual({ enabled: true, url: null, live: false });
+
+    expect((await runner.runTurn(c.id, "salut", [])).state).toBe("done");
+    const limite = performance.now() + 3_000;
+    while (!runner.remoteControlStatus(c.id)?.live && performance.now() < limite) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(runner.remoteControlStatus(c.id)).toEqual({
+      enabled: true,
+      url: "https://claude.ai/code/session_faux",
+      live: true,
+    });
+    expect(convs.listEvents(c.id).filter((event) => event.type === "user-message")).toHaveLength(1);
+  } finally {
+    claudeSessions.shutdown();
+  }
+});
+
+test("archiver une conversation suivie coupe le suivi et arrête son process", async () => {
+  process.env.PUPITRE_CLAUDE_BIN = join(import.meta.dir, "fake-bins/fake-claude-remote");
+  const c = convs.create({ projectId, provider: "claude", model: "haiku", firstMessage: "x" });
+  convs.setCliSessionId(c.id, "S-distant");
+  try {
+    expect((await runner.setRemoteControl(c.id, true))?.live).toBe(true);
+    expect(claudeSessions.size()).toBe(1);
+
+    runner.retireConversation(c.id);
+
+    expect(runner.remoteControlStatus(c.id)).toMatchObject({ enabled: false, live: false });
+    expect(claudeSessions.size()).toBe(0);
+  } finally {
+    claudeSessions.shutdown();
+  }
+});
+
+test("la demande ouvre le message envoyé au CLI, avant le contexte et la consigne de format", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pupitre-ordre-"));
+  const received = join(dir, "stdin.jsonl");
+  const fake = join(dir, "fake-claude-stdin");
+  writeFileSync(fake, `#!/usr/bin/env bash
+printf '{"type":"system","subtype":"init","session_id":"S-ordre","model":"faux"}\\n'
+while IFS= read -r ligne; do
+  printf '%s\\n' "$ligne" >> "${received}"
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}\\n'
+  printf '{"type":"result","subtype":"success","result":"ok"}\\n'
+done
+`);
+  chmodSync(fake, 0o755);
+  process.env.PUPITRE_CLAUDE_BIN = fake;
+  const c = convs.create({ projectId, provider: "claude", model: "haiku", firstMessage: "x" });
+  try {
+    const outcome = await runner.runTurn(c.id, "Corrige le bouton", [], [], {
+      preamble: Promise.resolve("# Reprise du ticket TECH-1"),
+    });
+    expect(outcome.state).toBe("done");
+
+    const line = JSON.parse(readFileSync(received, "utf8").trim().split("\n")[0]!);
+    const text: string = line.message.content[0].text;
+    expect(text.startsWith("Corrige le bouton\n\n---\n\n# Reprise du ticket TECH-1")).toBe(true);
+    expect(text.indexOf("# Reprise du ticket TECH-1")).toBeLessThan(text.indexOf("[Format de réponse — Pupitre]"));
+  } finally {
+    claudeSessions.shutdown();
+  }
+});
+
+test("un process lancé d'avance sert le premier tour de la conversation créée sous son identifiant", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pupitre-prewarm-"));
+  const pids = join(dir, "pids");
+  const fake = join(dir, "fake-claude-persistant");
+  writeFileSync(fake, `#!/usr/bin/env bash
+echo "$$ $*" >> "${pids}"
+while read -r _; do
+  cat "${join(import.meta.dir, "fixtures/claude-basic.jsonl")}"
+done
+`);
+  chmodSync(fake, 0o755);
+  process.env.PUPITRE_CLAUDE_BIN = fake;
+  const launches = () => readFileSync(pids, "utf8").trim().split("\n");
+  try {
+    const id = crypto.randomUUID();
+    runner.prewarm(id, { projectId, model: "opus-5.5", effort: "low", title: "Appel vocal" });
+    for (let i = 0; i < 100 && !(await Bun.file(pids).exists()); i++) await Bun.sleep(20);
+
+    const conversation = convs.create({ id, projectId, provider: "claude", model: "opus-5.5", effort: "low", firstMessage: "Appel vocal" });
+    expect(conversation.id).toBe(id);
+    const outcome = await runner.runTurn(id, "Appel vocal", [], [], { responseFormat: false });
+
+    expect(outcome.state).toBe("done");
+    expect(launches()).toHaveLength(1);
+    expect(launches()[0]).toContain("--name Appel vocal");
+  } finally {
+    claudeSessions.shutdown();
+  }
+});
+
+test("un tour autonome importe les captures locales citées par l'agent", () => {
+  const root = mkdtempSync(join(tmpdir(), "pupitre-autonome-"));
+  const capture = join(root, "apres.png");
+  writeFileSync(capture, new Uint8Array([137, 80, 78, 71]));
+  const project = projects.create({ name: "autonome", path: root });
+  const conversation = convs.create({ projectId: project.id, provider: "claude", model: "haiku", firstMessage: "lance un fork" });
+  const open = (runner as unknown as {
+    openAutonomousTurn(id: string, controls: { steer: () => Promise<void>; cancel: () => void }): (event: AppEvent) => void;
+  }).openAutonomousTurn.bind(runner);
+
+  const emit = open(conversation.id, { steer: async () => {}, cancel: () => {} });
+  emit({ type: "text-final", text: `![Après](${capture} "Le fil après le fork")` });
+  emit({ type: "status", state: "done" });
+
+  const final = convs.listEvents(conversation.id).find((event) => event.type === "text-final");
+  expect(final?.type === "text-final" ? final.text : "").toMatch(/^!\[Après\]\(\/media\/[\w-]+\.png "Le fil après le fork"\)$/u);
 });

@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { createClaudeLineParser } from "./claude-parser";
-import { claudeSessions, persistenceEnabled } from "./claude-session";
+import { claudeSessions, persistenceEnabled, resumeArgs, type AttachRequest } from "./claude-session";
 import { spawnJsonl } from "./spawn-jsonl";
-import type { TurnOptions, EmitFn } from "./types";
+import type { TurnOptions, EmitFn, RemoteControlHooks, RemoteControlState, SideExchange } from "./types";
 import { claudeMcpConfigArg } from "../pupitre";
 import { aiRoots } from "../access";
 import { mcpHub } from "../mcp-hub";
@@ -16,9 +16,8 @@ const CLAUDE_MODEL_IDS: Record<string, string> = {
   "haiku-5.5": "claude-haiku-5-5",
 };
 
-export function runClaudeTurn(opts: TurnOptions, emit: EmitFn): Promise<void> {
-  const bin = process.env.PUPITRE_CLAUDE_BIN ?? "claude";
-  const userMessage = (prompt: string, images: string[]) => ({
+function claudeUserMessage(prompt: string, images: string[]) {
+  return {
     type: "user",
     uuid: randomUUID(),
     message: {
@@ -32,10 +31,14 @@ export function runClaudeTurn(opts: TurnOptions, emit: EmitFn): Promise<void> {
           : prompt,
       }],
     },
-  });
+  };
+}
+
+export function runClaudeTurn(opts: TurnOptions, emit: EmitFn): Promise<void> {
+  const bin = process.env.PUPITRE_CLAUDE_BIN ?? "claude";
   const args = claudeTurnArgs(opts);
   const line = (prompt: string, images: string[]) =>
-    JSON.stringify(userMessage(prompt, images));
+    JSON.stringify(claudeUserMessage(prompt, images));
 
   if (persistenceEnabled()) {
     // `-r` reste hors des args : il ne sert qu'au démarrage d'un process neuf,
@@ -45,6 +48,7 @@ export function runClaudeTurn(opts: TurnOptions, emit: EmitFn): Promise<void> {
       args,
       cwd: opts.cwd,
       cliSessionId: opts.cliSessionId,
+      ...(opts.forkFrom ? { forkFrom: opts.forkFrom } : {}),
       line: line(opts.prompt, opts.images),
       steerLine: line,
       emit,
@@ -52,10 +56,13 @@ export function runClaudeTurn(opts: TurnOptions, emit: EmitFn): Promise<void> {
       registerSteer: opts.registerSteer,
       openAutonomousTurn: opts.openAutonomousTurn,
       oneShot: opts.oneShot,
+      env: mcpHub.claudeEnv(opts.pupitre?.conversationId),
+      ...(opts.remoteControl ? { remoteControl: opts.remoteControl } : {}),
+      ...(opts.sessionName ? { name: opts.sessionName } : {}),
     });
   }
 
-  if (opts.cliSessionId) args.push("-r", opts.cliSessionId);
+  args.push(...resumeArgs(opts));
 
   return spawnJsonl({
     bin,
@@ -98,6 +105,9 @@ function claudeTurnArgs(opts: TurnOptions): string[] {
     // Sans ce flag, les thinking_delta du stream-json arrivent vides.
     "--thinking-display", "summarized",
     "--verbose", "--model", model, "--permission-mode", permissionMode,
+    // Seul moyen de lire dans le flux les messages tapés sur claude.ai ou
+    // l'app mobile quand la conversation y est suivie.
+    "--replay-user-messages",
     // Le cwd reste le projet, mais les instructions globales et la mémoire
     // sont aussi des surfaces de travail légitimes pour Pupitre.
     "--add-dir", ...accessDirs,
@@ -106,10 +116,11 @@ function claudeTurnArgs(opts: TurnOptions): string[] {
   if (permissionMode === "bypassPermissions") args.push("--dangerously-skip-permissions");
   if (opts.effort) args.push("--effort", opts.effort);
   if (opts.oneShot) args.push("--tools", "", "--no-session-persistence");
+  else if (opts.persistSession === false) args.push("--no-session-persistence");
   // `--mcp-config` accepte un chemin de fichier OU un JSON inline (cf.
   // `claude --help`). Sans sélection de projet, pas de `--strict-mcp-config` :
   // les serveurs MCP que l'utilisateur a configurés lui-même restent chargés.
-  const mcpServers = mcpHub.claudeServers(opts.cwd, opts.mcpServers ?? null);
+  const mcpServers = mcpHub.claudeServers(opts.cwd, opts.mcpServers ?? null, opts.pupitre?.conversationId);
   const sharedPupitre = opts.pupitre ? mcpHub.pupitreServer(opts.pupitre) : null;
   if (opts.pupitre || opts.mcpServers || Object.keys(mcpServers).length > 0) {
     args.push(
@@ -133,8 +144,57 @@ function claudeTurnArgs(opts: TurnOptions): string[] {
   return args;
 }
 
+type StartedSessionOptions = Omit<TurnOptions, "prompt" | "images" | "cliSessionId"> & { cliSessionId: string };
+
+/**
+ * `opts` doit produire les mêmes arguments que le prochain tour, sinon ce tour
+ * relance le process.
+ */
+function attachRequest(opts: StartedSessionOptions): AttachRequest {
+  return {
+    bin: process.env.PUPITRE_CLAUDE_BIN ?? "claude",
+    args: claudeTurnArgs({ ...opts, prompt: "", images: [] }),
+    cwd: opts.cwd,
+    cliSessionId: opts.cliSessionId,
+    env: mcpHub.claudeEnv(opts.pupitre?.conversationId),
+    ...(opts.sessionName ? { name: opts.sessionName } : {}),
+    openAutonomousTurn: opts.openAutonomousTurn,
+    steerLine: (prompt, images) => JSON.stringify(claudeUserMessage(prompt, images)),
+  };
+}
+
+/** Inscrit une conversation déjà commencée sur claude.ai, sans attendre de tour. */
+export function enableClaudeRemoteControl(
+  opts: StartedSessionOptions,
+  hooks: RemoteControlHooks,
+): Promise<RemoteControlState> {
+  return claudeSessions.enableRemoteControl({ ...attachRequest(opts), hooks });
+}
+
+export function askClaudeSideQuestion(
+  opts: StartedSessionOptions,
+  question: string,
+  history: SideExchange[],
+): Promise<string> {
+  return claudeSessions.askSideQuestion(attachRequest(opts), question, history);
+}
+
+export function disableClaudeRemoteControl(cliSessionId: string): void {
+  claudeSessions.disableRemoteControl(cliSessionId);
+}
+
+export function retireClaudeSession(cliSessionId: string): void {
+  claudeSessions.retire(cliSessionId);
+}
+
 /** Lance d'avance le process d'un premier tour sans reprise ; le tour suivant de même forme le reprend. */
 export function prewarmClaudeTurn(opts: TurnOptions): void {
   if (!persistenceEnabled() || opts.cliSessionId) return;
-  claudeSessions.warm({ bin: process.env.PUPITRE_CLAUDE_BIN ?? "claude", args: claudeTurnArgs(opts), cwd: opts.cwd });
+  claudeSessions.warm({
+    bin: process.env.PUPITRE_CLAUDE_BIN ?? "claude",
+    args: claudeTurnArgs(opts),
+    cwd: opts.cwd,
+    env: mcpHub.claudeEnv(opts.pupitre?.conversationId),
+    ...(opts.sessionName ? { name: opts.sessionName } : {}),
+  });
 }

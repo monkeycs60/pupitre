@@ -4,7 +4,10 @@ import { configuredByteLimit, DEFAULT_MEDIA_MAX_BYTES, type MediaStore } from ".
 import { aiRoots, type FilesystemScope } from "./access";
 
 const IMAGE_EXTENSIONS = new Set([".gif", ".jpeg", ".jpg", ".png", ".svg", ".webp"]);
-const MARKDOWN_IMAGE = /(!\[[^\]]*\]\()(?:<(\/[^>\n]+)>|(\/(?:\\.|[^()\n]|\([^()\n]*\))+))(\))/gu;
+const MARKDOWN_IMAGE = /(!\[[^\]]*\]\()(?:<(\/[^>\n]+)>([ \t]+"[^"\n]*")?|(\/(?:\\.|[^()\n]|\([^()\n]*\))+))(\))/gu;
+const TRAILING_TITLE = /^(.+?)([ \t]+"[^"\n]*")$/u;
+const PUPITRE_UI_BLOCK = /```pupitre-ui[^\n]*\n[\s\S]*?```/gu;
+const JSON_PATH = /"\/(?:[^"\\\n]|\\.)*"/gu;
 const ATTACHMENT_IMAGE = /(!\[[^\]]*\]\()attachment(\))/gu;
 const INLINE_IMAGE_EXTENSIONS: Record<string, string> = {
   "image/gif": "gif",
@@ -43,25 +46,17 @@ export function importLocalMarkdownImages(
     try { return [realpathSync(root)]; } catch { return []; }
   });
 
-  return markdown.replace(MARKDOWN_IMAGE, (match, prefix: string, angledPath: string | undefined, plainPath: string | undefined, suffix: string) => {
-    const matchedPath = angledPath ?? plainPath;
-    if (!matchedPath) return match;
-    let rawPath: string;
-    try {
-      rawPath = decodeURIComponent(matchedPath.replace(/\\([\\()])/gu, "$1"));
-    } catch {
-      return match;
-    }
+  const importPath = (rawPath: string): string | null => {
     const candidate = resolve(rawPath);
-    if (!IMAGE_EXTENSIONS.has(extname(candidate).toLowerCase()) || !existsSync(candidate)) return match;
+    if (!IMAGE_EXTENSIONS.has(extname(candidate).toLowerCase()) || !existsSync(candidate)) return null;
 
     let realPath: string;
     try {
       realPath = realpathSync(candidate);
       const stat = statSync(realPath);
-      if (!stat.isFile() || stat.size === 0 || stat.size > maxBytes || !roots.some((root) => isInside(realPath, root))) return match;
+      if (!stat.isFile() || stat.size === 0 || stat.size > maxBytes || !roots.some((root) => isInside(realPath, root))) return null;
     } catch {
-      return match;
+      return null;
     }
 
     let name = imported.get(realPath);
@@ -69,8 +64,48 @@ export function importLocalMarkdownImages(
       name = media.importFile(realPath);
       imported.set(realPath, name);
     }
-    return `${prefix}/media/${name}${suffix}`;
+    return `/media/${name}`;
+  };
+
+  const importMarkdownPath = (matchedPath: string): string | null => {
+    try {
+      return importPath(decodeURIComponent(matchedPath.replace(/\\([\\()])/gu, "$1")));
+    } catch {
+      return null;
+    }
+  };
+
+  const withImages = markdown.replace(MARKDOWN_IMAGE, (
+    match,
+    prefix: string,
+    angledPath: string | undefined,
+    angledTitle: string | undefined,
+    plainPath: string | undefined,
+    suffix: string,
+  ) => {
+    if (angledPath) {
+      const source = importMarkdownPath(angledPath);
+      return source ? `${prefix}${source}${angledTitle ?? ""}${suffix}` : match;
+    }
+    if (!plainPath) return match;
+    const source = importMarkdownPath(plainPath);
+    if (source) return `${prefix}${source}${suffix}`;
+    const titled = TRAILING_TITLE.exec(plainPath);
+    const titledSource = titled ? importMarkdownPath(titled[1]!) : null;
+    return titledSource ? `${prefix}${titledSource}${titled![2]}${suffix}` : match;
   });
+
+  return withImages.replace(PUPITRE_UI_BLOCK, (block) => block.replace(JSON_PATH, (literal) => {
+    let rawPath: unknown;
+    try {
+      rawPath = JSON.parse(literal);
+    } catch {
+      return literal;
+    }
+    if (typeof rawPath !== "string" || rawPath.startsWith("/media/")) return literal;
+    const source = importPath(rawPath);
+    return source ? JSON.stringify(source) : literal;
+  }));
 }
 
 export function importInlineImages(

@@ -8,10 +8,15 @@ import {
   useState,
 } from 'react'
 import { EventStream } from './EventStream'
+import { usePendingSideQuestionEvents } from './sideQuestions'
 import { track } from './analytics'
 import { useGroupedEvents } from './useGroupedEvents'
 import { retryCountdownSeconds } from './backoff'
 import { Lightbox } from './Lightbox'
+import { isVoiceProject, VoiceAgentCards } from './VoiceAgentCards'
+import { callConversationId, useVoiceCall } from './voiceCall'
+import { VoiceCallBar } from './VoiceCallBar'
+import { VoiceSetup } from './VoiceSetup'
 import { Composer, providerCanSteer } from './Composer'
 import type { ConversationConfig } from './ConfigPanel'
 import { modelLabel } from './modelOptions'
@@ -31,17 +36,15 @@ import type { ConnectionState } from './useConversationEvents'
 import { useNow } from './useNow'
 import { appendDebriefQuestionPrompt } from './debriefQuestion'
 import type { DebriefBlock } from './groupEvents'
-import { HighlightedEventsContext, highlightedBlockEvents } from './highlightedEvents'
-import { TaskSelectionContext, TaskStashContext, TaskToggleContext, stashKey } from './taskToggle'
-import type { StashState, TaskAction, TaskStash } from './taskToggle'
-import { addConversationTodo } from './todos'
+import { ActionSendContext, TaskSelectionContext, TaskToggleContext } from './taskToggle'
+import type { TaskAction } from './taskToggle'
+import { parseSlashDirective } from './slashDirective'
 import { toggleAction, withTaskActions } from './taskDraft'
 import { newConversationDraftStorageKey } from './conversationDraft'
 import { ThreadSearch } from './ThreadSearch'
-import { PushTimeline } from './PushTimeline'
-import { ConversationWorkspaceCard } from './ConversationWorkspaceCard'
+import { sentMessages } from './composerHistory'
+import { ConversationWork } from './ConversationWork'
 import { collectConversationAssets } from './conversationAssets'
-import type { TodoFinish, TodoItem } from './todos'
 import { ConversationAssetsDrawer } from './ConversationAssetsDrawer'
 import { readingZoomShortcut, setReadingZoom, stepReadingZoom, useReadingPrefs } from './readingPrefs'
 import { Icon } from './Icon'
@@ -51,18 +54,17 @@ export interface ThreadTools {
   assetCount: number
   openAssets: () => void
   openSearch: () => void
+  /** Début du tour en cours (ISO, vide si inconnu) ; null au repos. */
+  liveSince: string | null
 }
 
 interface ChatProps {
-  /** Tâches suggérées par la récolte à partir de cette conversation. */
-  todoMode?: boolean
-  onTodoModeChange?: (todoMode: boolean) => void
-  onTodoCreated?: (todo: TodoItem) => void
-  editingTodoId?: string | null
-  initialFinish?: TodoFinish
   /** Événement à faire défiler et surligner à l’ouverture (retour depuis un fichier partagé). */
   focusEventId?: number | null
-  /** Passages trouvés par Jarvis : surlignés jusqu'à ce que l'utilisateur ferme la barre. */
+  /**
+   * Passages trouvés par Jarvis : surlignés jusqu'à ce que l'utilisateur ferme la barre.
+   * Chaque nouveau tableau recentre le fil sur le premier passage : un tableau recréé à chaque rendu le recentre à chaque frappe.
+   */
   highlightEventIds?: number[] | null
   onClearHighlight?: () => void
   events: AppEvent[]
@@ -72,6 +74,8 @@ interface ChatProps {
   project: Project
   quotas: QuotaSnapshot
   onConversationCreated: (conversation: Conversation) => void
+  onMessageSent?: () => void
+  onOpenConversation: (projectId: string, conversationId: string) => void
   onConversationRead?: () => void
   /** Nombre de sous-tâches en cours dans ce fil (indicateur sidebar). */
   onRunningSubtasksChange?: (count: number) => void
@@ -82,7 +86,7 @@ interface ChatProps {
   initialConfig?: Partial<ConversationConfig>
   ticketId?: string | null
   continuation?: ConversationContinuation | null
-  originType?: 'sentry' | 'problem' | null
+  originType?: 'problem' | null
   originKey?: string | null
   problemPlanIndex?: number | null
   problemIds?: string[]
@@ -109,12 +113,61 @@ function contentOffset(viewport: HTMLElement, element: Element): number {
   return element.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop
 }
 
+const READABLE_SELECTOR = 'p, li, pre, tr, h1, h2, h3, h4, blockquote, .tool-activity, .tool-activity-summary, .turn-meta'
+
+type ReadingPosition = { eventId: number; rowOffset: number; text: string | null; textOffset: number }
+
+const readingPositions = new Map<string, ReadingPosition>()
+
+function eventRows(viewport: HTMLElement): HTMLElement[] {
+  return [...viewport.querySelectorAll<HTMLElement>('[data-event-id]')]
+    .filter((row) => Number.isFinite(Number(row.dataset.eventId)))
+}
+
+function readableText(element: Element): string {
+  return (element.textContent ?? '').trim().slice(0, 120)
+}
+
+function readingPositionOf(viewport: HTMLElement): ReadingPosition | null {
+  const rows = eventRows(viewport)
+  const top = viewport.getBoundingClientRect().top
+  let low = 0
+  let high = rows.length - 1
+  let first = rows.length
+  while (low <= high) {
+    const middle = (low + high) >> 1
+    if (rows[middle]!.getBoundingClientRect().bottom > top) {
+      first = middle
+      high = middle - 1
+    } else {
+      low = middle + 1
+    }
+  }
+  const row = rows[first]
+  if (row === undefined) return null
+  const rowOffset = row.getBoundingClientRect().top - top
+  const readable = [...row.querySelectorAll(READABLE_SELECTOR)]
+    .find((element) => element.getBoundingClientRect().top >= top && readableText(element) !== '')
+  return readable === undefined
+    ? { eventId: Number(row.dataset.eventId), rowOffset, text: null, textOffset: 0 }
+    : { eventId: Number(row.dataset.eventId), rowOffset, text: readableText(readable), textOffset: readable.getBoundingClientRect().top - top }
+}
+
 function lastStatusIsRunning(events: AppEvent[]): boolean {
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index]
     if (event.type === 'status') return event.state === 'running'
   }
   return false
+}
+
+function runningTurnStart(events: AppEvent[]): string {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]
+    if (event.type === 'turn-timing') return event.startedAt
+    if (event.type === 'status' && event.state !== 'running') return ''
+  }
+  return ''
 }
 
 /** Des réponses sont arrivées depuis le dernier résumé de session. */
@@ -153,12 +206,7 @@ function SessionSummaryAction({ conversationId, unsummarized }: {
       disabled={isCreating}
       title="Résumer la session dans le fil"
     >
-      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <g stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M4 2.5h6.5L13 5v8.5H4v-11Z" />
-          <path d="M6 7h5M6 9.5h5" />
-        </g>
-      </svg>
+      <Icon name="file" size={15} />
       {isCreating ? 'Résumé en cours…' : 'Résumé de session'}
       </button>
     </span>
@@ -176,6 +224,8 @@ function ReconnectBanner({ retryAt }: { retryAt: number | null }) {
   )
 }
 
+const THREAD_ENTER_MS = 700
+
 export function Chat({
   events,
   connection,
@@ -184,14 +234,11 @@ export function Chat({
   project,
   quotas,
   onConversationCreated,
+  onMessageSent,
+  onOpenConversation,
   focusEventId = null,
   highlightEventIds = null,
   onClearHighlight,
-  todoMode = false,
-  onTodoModeChange,
-  onTodoCreated,
-  editingTodoId = null,
-  initialFinish,
   onConversationRead,
   onRunningSubtasksChange,
   onThreadToolsChange,
@@ -212,11 +259,29 @@ export function Chat({
   const draftStorageKey = conversation === null
     ? newConversationDraftStorageKey(project.id, ticketId, originType, originKey, problemPlanIndex, problemIds)
     : `pupitre:draft:${conversation.id}`
-  const blocks = useGroupedEvents(conversation?.id ?? null, events)
+  const pendingSideQuestions = usePendingSideQuestionEvents(conversation?.id ?? null, events, jumpToBottom)
+  const streamEvents = useMemo(
+    () => pendingSideQuestions.length === 0 ? events : [...events, ...pendingSideQuestions],
+    [events, pendingSideQuestions],
+  )
+  const blocks = useGroupedEvents(conversation?.id ?? null, streamEvents)
   const isRunning = lastStatusIsRunning(events)
+  const liveSince = isRunning ? runningTurnStart(events) : null
+  const inCall = useVoiceCall(callConversationId) === (conversation?.id ?? '')
   const unsummarized = useMemo(() => hasUnsummarizedWork(events), [events])
+  const history = useMemo(() => sentMessages(events), [events])
   const viewportRef = useRef<HTMLDivElement>(null)
-  const followsBottomRef = useRef(true)
+  // Chat est remonté à chaque changement de conversation (clé dans App) : le
+  // fil monte en place pendant un court instant, puis plus rien ne s'anime.
+  const [entering, setEntering] = useState(true)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setEntering(false), THREAD_ENTER_MS)
+    return () => window.clearTimeout(timer)
+  }, [])
+  const pendingPositionRef = useRef(conversation === null || focusEventId !== null
+    ? undefined
+    : readingPositions.get(conversation.id))
+  const followsBottomRef = useRef(pendingPositionRef.current === undefined)
   const manualScrollIntentRef = useRef(false)
   const scrollFrameRef = useRef<number | null>(null)
   const onConversationReadRef = useRef(onConversationRead)
@@ -226,12 +291,12 @@ export function Chat({
 
   function addReviewToComposer(review: string) {
     setMessage((draft) => (draft.trim().length > 0 ? `${draft.trimEnd()}\n\n${review}` : review))
-    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.composer-area textarea')?.focus())
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('.composer-area .composer-field')?.focus())
   }
   const [searchOpen, setSearchOpen] = useState(false)
   const [assetsOpen, setAssetsOpen] = useState(false)
   const [conversationDocuments, setConversationDocuments] = useState<import('./types').HtmlDocument[]>([])
-  const [atBottom, setAtBottom] = useState(true)
+  const [atBottom, setAtBottom] = useState(pendingPositionRef.current === undefined)
   const reading = useReadingPrefs()
   const [hudZoom, setHudZoom] = useState(reading.zoom)
   const [zoomTouched, setZoomTouched] = useState(false)
@@ -253,8 +318,9 @@ export function Chat({
   }, [focusEventId, blocks])
   const [hitIndex, setHitIndex] = useState(0)
   const [hitCount, setHitCount] = useState(0)
-  const hitKey = highlightEventIds?.join(',') ?? ''
-  const highlightedEvents = useMemo(() => highlightedBlockEvents(blocks, highlightEventIds ?? []), [blocks, highlightEventIds])
+  const hitIndexRef = useRef(0)
+  hitIndexRef.current = hitIndex
+  const centeredHitsRef = useRef<number[] | null>(null)
   useEffect(() => {
     const viewport = viewportRef.current
     if (viewport === null) return
@@ -276,14 +342,17 @@ export function Chat({
     const ordered = rows.filter((row) => targets.has(row.element)).map((row) => row.element)
     ordered.forEach((element) => element.classList.add('is-jarvis-hit'))
     setHitCount(ordered.length)
-    setHitIndex(0)
-    const first = ordered[0]
-    if (first) {
-      followsBottomRef.current = false
-      first.classList.add('is-jarvis-current')
-      first.scrollIntoView({ block: 'center' })
+    if (ordered.length === 0) return
+    if (centeredHitsRef.current === highlightEventIds) {
+      ordered[Math.min(hitIndexRef.current, ordered.length - 1)]!.classList.add('is-jarvis-current')
+      return
     }
-  }, [hitKey, blocks])
+    centeredHitsRef.current = highlightEventIds
+    setHitIndex(0)
+    followsBottomRef.current = false
+    ordered[0]!.classList.add('is-jarvis-current')
+    ordered[0]!.scrollIntoView({ block: 'center' })
+  }, [highlightEventIds, blocks])
 
   function moveHit(direction: 1 | -1) {
     const viewport = viewportRef.current
@@ -296,12 +365,13 @@ export function Chat({
     setHitIndex(next)
   }
   const [focusRequest, setFocusRequest] = useState(0)
+  const [sendRequest, setSendRequest] = useState(0)
+  const sendSelection = useCallback(() => setSendRequest((current) => current + 1), [])
   /** Actions *DO THIS* cochées dans le fil, source de la consigne composée. */
   const [selectedActions, setSelectedActions] = useState<TaskAction[]>([])
   // Le premier rendu ne doit rien recomposer : il effacerait le bloc d'un
   // brouillon restauré depuis le stockage local.
   const actionsSynced = useRef(false)
-  const [stashStates, setStashStates] = useState<Record<string, StashState>>({})
   const [subtaskStatuses, setSubtaskStatuses] = useState<
     Record<string, SubtaskStatus>
   >({})
@@ -386,9 +456,10 @@ export function Chat({
       assetCount: conversationAssets.length,
       openAssets: () => setAssetsOpen(true),
       openSearch: () => setSearchOpen(true),
+      liveSince,
     })
     return () => onThreadToolsChange?.(null)
-  }, [conversationAssets.length, onThreadToolsChange])
+  }, [conversationAssets.length, liveSince, onThreadToolsChange])
 
   /**
    * WebKitGTK n'ancre pas le défilement : quand un bloc au-dessus de l'écran
@@ -410,6 +481,24 @@ export function Chat({
     viewport.scrollTop += drift
     anchor.offset = offset
   }, [])
+
+  useLayoutEffect(() => {
+    const pending = pendingPositionRef.current
+    const viewport = viewportRef.current
+    if (pending === undefined || viewport === null) return
+    const row = eventRows(viewport).findLast((element) => Number(element.dataset.eventId) <= pending.eventId)
+    if (row === undefined) return
+    pendingPositionRef.current = undefined
+    const exact = Number(row.dataset.eventId) === pending.eventId
+    const readable = exact && pending.text !== null
+      ? [...row.querySelectorAll(READABLE_SELECTOR)].find((element) => readableText(element) === pending.text)
+      : undefined
+    viewport.scrollTop = readable !== undefined
+      ? contentOffset(viewport, readable) - pending.textOffset
+      : contentOffset(viewport, row) - (exact ? pending.rowOffset : 0)
+    captureReadingAnchor()
+    readingAnchorRef.current ??= { element: row, offset: contentOffset(viewport, row) }
+  }, [blocks])
 
   useLayoutEffect(keepReadingPosition, [blocks, keepReadingPosition])
 
@@ -446,7 +535,7 @@ export function Chat({
     for (let y = box.top + 16; y < box.top + Math.min(box.height, 320); y += 16) {
       const hit = document.elementFromPoint(box.left + box.width / 2, y)
       if (hit === null || !viewport.contains(hit)) continue
-      const element = hit.closest('p, li, pre, tr, h1, h2, h3, h4, blockquote, .tool-activity, .tool-activity-summary, .turn-meta')
+      const element = hit.closest(READABLE_SELECTOR)
       if (element !== null && element.getBoundingClientRect().top >= box.top) {
         readingAnchorRef.current = { element, offset: contentOffset(viewport, element) }
         return
@@ -486,6 +575,11 @@ export function Chat({
       }
       manualScrollIntentRef.current = false
       if (followsBottom) onConversationReadRef.current?.()
+      if (conversation !== null && pendingPositionRef.current === undefined) {
+        const position = followsBottomRef.current ? null : readingPositionOf(viewport)
+        if (position === null) readingPositions.delete(conversation.id)
+        else readingPositions.set(conversation.id, position)
+      }
     })
   }
 
@@ -523,6 +617,11 @@ export function Chat({
     setFocusRequest((current) => current + 1)
   }, [])
 
+  const handleAskAgain = useCallback(() => {
+    setMessage((current) => parseSlashDirective(current)?.kind === 'btw' ? current : `/btw ${current}`)
+    setFocusRequest((current) => current + 1)
+  }, [])
+
   const handleSteer = useCallback(() => setFocusRequest((current) => current + 1), [])
 
   function jumpToBottom() {
@@ -540,23 +639,6 @@ export function Chat({
     setSelectedActions((current) => toggleAction(current, action, checked))
     onConversationReadRef.current?.()
   }, [])
-
-  const conversationId = conversation?.id ?? null
-  const handleStash = useCallback((action: TaskAction) => {
-    if (conversationId === null) return
-    const key = stashKey(action)
-    setStashStates((current) => ({ ...current, [key]: 'busy' }))
-    setSelectedActions((current) => toggleAction(current, action, false))
-    addConversationTodo(conversationId, action.label.replace(/^★\s*/u, ''), 'follow-up')
-      .then(() => setStashStates((current) => ({ ...current, [key]: 'done' })))
-      .catch((reason: unknown) => setStashStates((current) => ({
-        ...current,
-        [key]: { error: reason instanceof Error ? reason.message : 'Ajout impossible' },
-      })))
-  }, [conversationId])
-  const taskStash = useMemo<TaskStash | null>(() => (
-    conversationId === null ? null : { stash: handleStash, states: stashStates }
-  ), [conversationId, handleStash, stashStates])
 
   function handleMessageChange(next: string) {
     setMessage(next)
@@ -655,7 +737,7 @@ export function Chat({
                 <button type="button" onClick={() => onClearHighlight?.()} aria-label="Retirer le surlignage"><Icon name="close" size={13} /></button>
               </div>
             ) : null}
-            <div className="events-list" aria-live="polite">
+            <div className={`events-list${entering ? ' is-entering' : ''}`} aria-live="polite">
               {blocks.length === 0 ? (
                 <p className="events-empty">
                   {conversation === null
@@ -664,47 +746,43 @@ export function Chat({
                 </p>
               ) : (
                 <TaskToggleContext.Provider value={handleTaskToggle}>
-                  <TaskStashContext.Provider value={taskStash}>
                   <TaskSelectionContext.Provider value={selectedActions}>
-                    <HighlightedEventsContext.Provider value={highlightedEvents}>
-                      <EventStream
-                        blocks={blocks}
-                        onImageOpen={handleImageOpen}
-                        onImageLoad={keepReadingPosition}
-                        onSubtaskStatusChange={handleSubtaskStatusChange}
-                        onDebriefQuestion={handleDebriefQuestion}
-                        turnFooterAction={turnFooterAction}
-                        conversationId={conversation?.id}
-                        onSteer={providerCanSteer(conversation?.provider) ? handleSteer : undefined}
-                      />
-                    </HighlightedEventsContext.Provider>
-                    {conversation ? <PushTimeline projectId={project.id} conversationId={conversation.id} /> : null}
-                    {conversation ? <ConversationWorkspaceCard projectId={project.id} conversationId={conversation.id} onSendReview={addReviewToComposer} /> : null}
+                  <ActionSendContext.Provider value={isRunning ? null : sendSelection}>
+                    <EventStream
+                      blocks={blocks}
+                      onImageOpen={handleImageOpen}
+                      onImageLoad={keepReadingPosition}
+                      onSubtaskStatusChange={handleSubtaskStatusChange}
+                      onDebriefQuestion={handleDebriefQuestion}
+                      turnFooterAction={turnFooterAction}
+                      conversationId={conversation?.id}
+                      onSteer={providerCanSteer(conversation?.provider) ? handleSteer : undefined}
+                      onAskAgain={conversation?.provider === 'claude' ? handleAskAgain : undefined}
+                      provider={conversation?.provider}
+                    />
+                    {conversation ? <ConversationWork projectId={project.id} conversationId={conversation.id} onSendReview={addReviewToComposer} turnRunning={isRunning} /> : null}
+                  </ActionSendContext.Provider>
                   </TaskSelectionContext.Provider>
-                  </TaskStashContext.Provider>
                 </TaskToggleContext.Provider>
               )}
+              {conversation && isVoiceProject(project.path) ? <VoiceAgentCards key={conversation.id} callId={conversation.id} onOpen={onOpenConversation} /> : null}
+              {inCall ? <VoiceCallBar /> : null}
             </div>
           </div>
           </div>
 
-          <Composer
+          <VoiceSetup onOpenConversation={onOpenConversation} />
+          {inCall ? null : <Composer
             conversationId={conversation?.id ?? null}
             project={project}
             quotas={quotas}
             isRunning={isRunning}
             onConversationCreated={handleConversationCreated}
-            todoMode={todoMode}
-            onTodoModeChange={onTodoModeChange}
-            onTodoCreated={(todo) => {
-              try { localStorage.removeItem(draftStorageKey) } catch { /* stockage indisponible */ }
-              onTodoCreated?.(todo)
-            }}
-            editingTodoId={editingTodoId}
-            initialFinish={initialFinish}
+            onMessageSent={onMessageSent}
             message={message}
             onMessageChange={handleMessageChange}
             focusRequest={focusRequest}
+            sendRequest={sendRequest}
             providerLabel={conversation
               ? `${modelLabel(conversation.model)} · ${conversation.effort ?? 'default'}${conversation.speed === 'fast' ? ' · rapide' : ''}`
               : null}
@@ -721,10 +799,11 @@ export function Chat({
             missionTitle={missionTitle}
             onAction={(action) => void handleComposerAction(action)}
             onImageOpen={handleImageOpen}
+            history={history}
             contextGauge={conversation
               ? <ContextGauge conversation={conversation} events={events} onContinueElsewhere={onHandoff} />
               : null}
-          />
+          />}
         </div>
       </div>
 

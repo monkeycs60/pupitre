@@ -11,9 +11,9 @@ export interface ProjectLaunchConfig {
   speed: "standard" | "fast";
 }
 
-export type ProjectLaunchSlot = "default" | "scout" | "todo";
+export type ProjectLaunchSlot = "default";
 
-export const PROJECT_LAUNCH_SLOTS: readonly ProjectLaunchSlot[] = ["default", "scout", "todo"];
+export const PROJECT_LAUNCH_SLOTS: readonly ProjectLaunchSlot[] = ["default"];
 
 export const FALLBACK_PROJECT_LAUNCH_CONFIG: ProjectLaunchConfig = {
   provider: "codex",
@@ -58,10 +58,6 @@ export interface Project {
   default_todo_preset_id: string | null;
   /** Réglage des nouvelles conversations ; `null` = réglage du provider. */
   default_launch_config: ProjectLaunchConfig | null;
-  /** Réglage des Scouts Sentry ; `null` = suivre `default_launch_config`. */
-  scout_launch_config: ProjectLaunchConfig | null;
-  /** Réglage des TODO lancées par Pupitre ; `null` = suivre `default_launch_config`. */
-  todo_launch_config: ProjectLaunchConfig | null;
   filesystem_scope: FilesystemScope;
   auto_rescan: boolean;
   /**
@@ -76,6 +72,8 @@ export interface Project {
   group_id: string | null;
   /** Change à chaque modification d'apparence : sert à invalider l'image en cache. */
   appearance_version: number;
+  /** Le projet Maison : point de départ des conversations transverses et mémoire de l'utilisateur. */
+  maison: boolean;
 }
 
 /** Colonne stockée en JSON : une valeur illisible vaut « aucun filtre ». */
@@ -124,19 +122,17 @@ function hydrate(row: any): Project {
     appearance_version: row.appearance_version ?? 0,
     detected_trunk: trunkOf(row.path, row.trunk_branch),
     pinned: !!row.pinned,
+    maison: !!row.maison,
     auto_rescan: !!row.auto_rescan,
     filesystem_scope: normalizeFilesystemScope(row.filesystem_scope),
     mcp_servers: parseMcpServers(row.mcp_servers),
     default_launch_config: parseLaunchConfig(row.default_launch_config),
-    scout_launch_config: parseLaunchConfig(row.scout_launch_config),
-    todo_launch_config: parseLaunchConfig(row.todo_launch_config),
   };
 }
 
 /** Réglage effectif d'un usage du projet, replié sur le défaut du projet puis sur Pupitre. */
-export function projectLaunchConfig(project: Project, slot: ProjectLaunchSlot): ProjectLaunchConfig {
-  const own = slot === "scout" ? project.scout_launch_config : slot === "todo" ? project.todo_launch_config : null;
-  return own ?? project.default_launch_config ?? FALLBACK_PROJECT_LAUNCH_CONFIG;
+export function projectLaunchConfig(project: Project): ProjectLaunchConfig {
+  return project.default_launch_config ?? FALLBACK_PROJECT_LAUNCH_CONFIG;
 }
 
 export interface ProjectGroup { id: string; name: string; color: string; created_at: string }
@@ -216,6 +212,27 @@ export class ProjectStore {
     const row = this.db.query("SELECT icon FROM projects WHERE id = ? AND removed_at IS NULL").get(id) as { icon: string | null } | null;
     const match = row?.icon?.match(/^data:([^;]+);base64,(.+)$/);
     return match ? { mimeType: match[1]!, bytes: Buffer.from(match[2]!, "base64") } : null;
+  }
+
+  maison(): Project | null {
+    const row = this.db.query("SELECT * FROM projects WHERE maison = 1 AND removed_at IS NULL LIMIT 1").get() as any;
+    return row ? hydrate(row) : null;
+  }
+
+  markMaison(id: string): void {
+    this.db.transaction(() => {
+      this.db.query("UPDATE projects SET maison = 0 WHERE maison = 1").run();
+      this.db.query("UPDATE projects SET maison = 1 WHERE id = ?").run(id);
+    })();
+  }
+
+  wasRemoved(path: string): boolean {
+    return this.db.query("SELECT 1 FROM projects WHERE path = ? AND removed_at IS NOT NULL").get(path) !== null;
+  }
+
+  moveToTop(id: string): void {
+    const row = this.db.query("SELECT MIN(sort_order) AS first FROM projects WHERE removed_at IS NULL AND id != ?").get(id) as { first: number | null };
+    this.db.query("UPDATE projects SET sort_order = ? WHERE id = ?").run(row.first === null ? 0 : row.first - 1, id);
   }
 
   remove(id: string): void {

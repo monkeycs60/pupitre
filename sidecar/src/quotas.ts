@@ -10,7 +10,8 @@ import type { AppEvent, Provider } from "./events";
 //   {five_hour:{utilization, resets_at}, limits:[{kind, percent, resets_at,
 //    scope}], …} — avec de vrais pourcentages, dont une fenêtre hebdo par modèle.
 // - claude, source de repli : `rate_limit_event.rate_limit_info`
-//   {status, resetsAt: <epoch s>, rateLimitType: "five_hour", …} — pas de %.
+//   {status, resetsAt: <epoch s>, rateLimitType: "five_hour",
+//    unifiedWindows: {five_hour: {utilization: 0.13, resetsAt}, …}, …}.
 // - codex  : `account/rateLimits/updated` → params.rateLimits
 //   {primary:{usedPercent, windowDurationMins, resetsAt}, secondary:…|null, …}.
 // - grok   : `GET …/v1/billing?format=credits`
@@ -49,6 +50,8 @@ const CLAUDE_WINDOW_MINS: Record<string, number> = {
   opus_weekly: 10_080,
   seven_day_opus: 10_080,
 };
+
+const SAME_WINDOW_TOLERANCE_MS = 60_000;
 
 export class QuotaTracker {
   private states = new Map<Provider, QuotaState>();
@@ -118,14 +121,12 @@ export class QuotaTracker {
     const replace = isFullSnapshot && parsed.isComplete;
     if (parsed.windows.length === 0 && !replace) return null;
 
-    const merged = new Map<string, QuotaWindow>();
-    if (!replace) {
-      for (const window of this.get(provider)?.windows ?? []) {
-        merged.set(window.label, window);
-      }
-    }
+    const previous = new Map(
+      (this.get(provider)?.windows ?? []).map((window) => [window.label, window]),
+    );
+    const merged = new Map<string, QuotaWindow>(replace ? [] : previous);
     for (const window of parsed.windows) {
-      merged.set(window.label, mergeWindow(merged.get(window.label), window));
+      merged.set(window.label, mergeWindow(previous.get(window.label), window));
     }
 
     const state: QuotaState = {
@@ -170,10 +171,11 @@ function toIsoDate(value: unknown): string | null {
 }
 
 /**
- * Deux relevés décrivent-ils la même fenêtre ? Les sources ne datent pas avec
- * la même précision — l'endpoint OAuth va à la milliseconde, le flux d'un tour
- * arrondit à la seconde. Une comparaison stricte verrait une fenêtre neuve à
- * chaque tour et perdrait le pourcentage à chaque fois.
+ * Deux relevés décrivent-ils la même fenêtre ? L'endpoint OAuth fait varier
+ * l'heure de reset d'une même fenêtre d'un relevé à l'autre (11:59:59.639 puis
+ * 12:00:00.252), et le flux d'un tour l'arrondit à la seconde. Une comparaison
+ * serrée verrait une fenêtre neuve et perdrait le pourcentage. La fenêtre
+ * suivante, elle, se réinitialise au moins 5 h plus tard.
  */
 function sameWindow(left: QuotaWindow, right: QuotaWindow): boolean {
   if (left.resetsAt === null || right.resetsAt === null) {
@@ -182,15 +184,16 @@ function sameWindow(left: QuotaWindow, right: QuotaWindow): boolean {
   const from = Date.parse(left.resetsAt);
   const to = Date.parse(right.resetsAt);
   if (Number.isNaN(from) || Number.isNaN(to)) return left.resetsAt === right.resetsAt;
-  return Math.abs(from - to) < 1_000;
+  return Math.abs(from - to) < SAME_WINDOW_TOLERANCE_MS;
 }
 
 /**
- * Un update clairsemé ne doit jamais dégrader ce qu'on sait déjà. Le
- * `rate_limit_event` du flux ne porte pas de pourcentage : reçu après un relevé
- * OAuth, il effacerait l'usage de la même fenêtre s'il l'écrasait tel quel. En
- * revanche, un `resetsAt` qui a bougé annonce la fenêtre SUIVANTE : là, l'usage
- * précédent ne la décrit plus et doit disparaître.
+ * Un relevé, complet ou clairsemé, ne dégrade jamais ce qu'on sait déjà d'une
+ * fenêtre. Le `rate_limit_event` du flux omet parfois le pourcentage, et
+ * `/api/oauth/usage` en rend parfois un nul : écrasé tel quel, l'usage de la
+ * même fenêtre deviendrait « non publié ». En revanche, un `resetsAt` qui a
+ * bougé annonce la fenêtre SUIVANTE : là, l'usage précédent ne la décrit plus
+ * et doit disparaître.
  */
 function mergeWindow(
   existing: QuotaWindow | undefined,
@@ -258,21 +261,33 @@ function claudeQuota(payload: unknown): ParsedQuota {
     return { windows: oauthUsageWindows(root.limits), isComplete: true };
   }
 
-  // Repli : `rate_limit_event`, qui ne décrit qu'une fenêtre à la fois.
+  // Repli : `rate_limit_event`, qui ne décrit que les fenêtres actives.
   // Tolérant — payload = rate_limit_info, ou l'event entier qui le contient.
   const info = asRecord(root.rate_limit_info) ?? root;
-  const label = typeof info.rateLimitType === "string" ? info.rateLimitType : null;
-  if (!label) return { windows: [], isComplete: false };
-  return {
-    isComplete: false,
-    windows: [{
+  const windows = new Map<string, QuotaWindow>();
+  // `unifiedWindows` : {seven_day: {utilization: 0.29, resetsAt: <epoch s>}, …},
+  // utilization étant une fraction et non un pourcentage.
+  for (const [label, value] of Object.entries(asRecord(info.unifiedWindows) ?? {})) {
+    const window = asRecord(value);
+    if (!window) continue;
+    const utilization = optionalNumber(window.utilization);
+    windows.set(label, {
       label,
-      // Le flux ne publie pas de pourcentage : on le lit s'il apparaît un jour.
+      usedPercent: utilization === null ? null : Math.round(utilization * 1000) / 10,
+      resetsAt: toIsoDate(window.resetsAt ?? window.resets_at),
+      windowDurationMins: CLAUDE_WINDOW_MINS[label] ?? null,
+    });
+  }
+  const label = typeof info.rateLimitType === "string" ? info.rateLimitType : null;
+  if (label !== null && !windows.has(label)) {
+    windows.set(label, {
+      label,
       usedPercent: optionalNumber(info.usedPercent) ?? optionalNumber(info.used_percent),
       resetsAt: toIsoDate(info.resetsAt ?? info.resets_at),
       windowDurationMins: CLAUDE_WINDOW_MINS[label] ?? null,
-    }],
-  };
+    });
+  }
+  return { isComplete: false, windows: [...windows.values()] };
 }
 
 function codexQuota(payload: unknown): ParsedQuota {

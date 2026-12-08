@@ -84,8 +84,7 @@ recherche.
 ## Limites
 
 Cette vue couvre **Mes tickets**, **Problématiques**, **À relire**, les notes
-locales, le groupement des conversations par ticket, l'inbox **Sentry** et les
-**domaines**.
+locales, le groupement des conversations par ticket et les **domaines**.
 
 Le **backlog Notion** et les **Répétitions** arriveront ensuite. Le périmètre
 visé est détaillé dans [le design validé](../plans/2026-08-19-tableau-de-bord-design.md).

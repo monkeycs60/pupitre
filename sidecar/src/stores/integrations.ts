@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { compileBranchPattern } from "../ticket-key";
 
-export type IntegrationType = "clickup" | "gitlab" | "github" | "notion" | "sentry";
+export type IntegrationType = "clickup" | "gitlab" | "github" | "notion";
 export type IntegrationStatus = "ok" | "dégradée" | "hors ligne" | "non configurée" | "à reconfigurer";
 
 export interface ProjectIntegration {
@@ -41,12 +41,12 @@ export class IntegrationStore {
   }
 
   listByProject(projectId: string): ProjectIntegration[] {
-    const rows = this.db.query("SELECT * FROM project_integrations WHERE project_id = ? AND type != 'telegram' ORDER BY type").all(projectId) as Record<string, unknown>[];
+    const rows = this.db.query("SELECT * FROM project_integrations WHERE project_id = ? AND type NOT IN ('telegram', 'sentry') ORDER BY type").all(projectId) as Record<string, unknown>[];
     return rows.map(hydrate);
   }
 
   listAll(): ProjectIntegration[] {
-    const rows = this.db.query("SELECT * FROM project_integrations WHERE type != 'telegram' ORDER BY project_id, type").all() as Record<string, unknown>[];
+    const rows = this.db.query("SELECT * FROM project_integrations WHERE type NOT IN ('telegram', 'sentry') ORDER BY project_id, type").all() as Record<string, unknown>[];
     return rows.map(hydrate);
   }
 

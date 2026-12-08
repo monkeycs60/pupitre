@@ -5,6 +5,9 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { defaultPort, readInstance } from "./instance";
+import { PUPITRE_UI_CATALOG } from "./pupitre-ui-catalog";
+import { registerVoiceTools } from "./voice-mcp";
+import { describeImages, findImages } from "./image-search";
 
 function numberFromEnv(key: string, fallback: number): number {
   const value = Number(process.env[key]);
@@ -38,21 +41,44 @@ interface ConversationBrief {
   title: string;
   summary: string;
   debrief: string | null;
-  exchanges: Array<{ role: string; text: string }>;
+  exchanges: Array<{ role: string; text: string; attachments?: string[] }>;
 }
 
-function renderConversationBrief(brief: ConversationBrief): string {
+function renderConversationBrief(brief: ConversationBrief, origin?: string): string {
   const lines = [`# ${brief.title}`, ""];
+  if (origin) lines.push(`Conversation lue sur ${origin}.`, "");
   if (brief.summary.trim()) lines.push(brief.summary, "");
   if (brief.debrief) lines.push("## Dernier débrief", brief.debrief, "");
   lines.push("## Derniers échanges");
   for (const exchange of brief.exchanges) {
-    lines.push(`**${exchange.role}** : ${exchange.text}`, "");
+    const attachments = exchange.attachments?.length ? ` (pièces jointes : ${exchange.attachments.join(", ")})` : "";
+    lines.push(`**${exchange.role}** : ${exchange.text}${attachments}`, "");
   }
   return lines.join("\n").trim();
 }
 
+interface ConversationMatch {
+  id: string;
+  title: string;
+  project_name: string;
+  updated_at: string;
+  origin?: string;
+}
+
+interface ConversationSource {
+  prefix: string;
+  origin?: string;
+}
+
 const FULL_DISCUSSION_MAX = 120_000;
+
+function truncatedDiscussion(contentMd: string, origin?: string): string {
+  const body = contentMd.length > FULL_DISCUSSION_MAX
+    ? `[Début tronqué : ${contentMd.length - FULL_DISCUSSION_MAX} caractères omis]\n\n${contentMd.slice(-FULL_DISCUSSION_MAX)}`
+    : contentMd;
+  return origin ? `Conversation lue sur ${origin}.\n\n${body}` : body;
+}
+
 
 const run = promisify(execFile);
 
@@ -80,7 +106,16 @@ export async function commitPaths(args: {
 const DESCRIPTION =
   "Publie dans le fil Pupitre un document que tu as créé. Formats : HTML, PDF, CSV, TSV, XLSX, DOCX, Markdown, TXT et JSON. "
   + "Utilise cet outil pour livrer un plan, un audit, un brainstorming, une approche "
-  + "ou tout contenu visuel riche qui serait pénible en long Markdown. Le fichier doit "
+  + "ou tout contenu visuel riche qui serait pénible en long Markdown. "
+  + "Un rapport se publie en Markdown (.md), rendu nativement par Pupitre au thème de l'app : "
+  + "titre `#` qui dit le résultat, une phrase de contexte, le verdict en encadré `> [!TIP] Verdict` "
+  + "(TIP bon, WARNING mitigé, CAUTION mauvais, NOTE neutre), puis les preuves en blocs ```pupitre-ui "
+  + "(stats, chart, compare, list), tableaux et schémas Mermaid, une section `##` par idée, la méthode et les données brutes "
+  + "repliées dans <details><summary>Méthode</summary> … </details> (lignes vides autour du contenu). "
+  + "Captures PNG, JPEG, WebP et vidéos MP4 ou WebM : `![Après](media/apres.mp4 \"légende\")`, chemin relatif au .md ou absolu, "
+  + "dans le projet ou le dossier temporaire ; Pupitre les importe à la publication (10 Mo par image, 40 Mo par vidéo). "
+  + "Deux médias seuls sur une ligne s'affichent côte à côte, l'avant à gauche. "
+  + "Le HTML autonome reste pour une mise en page que le Markdown ne permet pas. Le fichier doit "
   + "respecter une limite de 2 Mio pour les formats texte et 10 Mio pour PDF/Office, et être situé dans le projet courant ou dans le dossier "
   + "temporaire de l’OS. Pupitre l’affiche dans un aperçu "
   + "sandboxé, l’indexe, génère sa miniature et le conserve jusqu’à suppression explicite. "
@@ -90,9 +125,17 @@ const DESCRIPTION =
   + "Pupitre l’agrandit au clic et fait défiler tous les médias du document. L’aperçu bloque les médias chargés depuis une URL ; "
   + "une vidéo blob: ou un dessin dans un <canvas> ne s’agrandit pas.";
 
+export const MAISON_INSTRUCTION =
+  "Mémoire de l'utilisateur, sa Maison : read_maison_profile lit sa fiche (prénom, travail, outils, préférences) quand une préférence personnelle compte pour la tâche. "
+  + "Hors de la Maison, un fait durable sur lui appris dans la conversation et qui dépasse ce projet "
+  + "(préférence générale, personne, échéance, outil, décision) se confie à la Maison avec l'outil note_maison, "
+  + "puis se signale en une ligne dans la réponse, avant les blocs TODO et FOLLOW-UP. Jamais un fait sur le code du projet, jamais un secret. "
+  + "Pendant un travail sans l'utilisateur (routine, revue), un fait douteux de sa mémoire devient une question avec ask_maison_questions.";
+
 export interface PupitreServerContext {
   conversationId: string;
   port: number;
+  voiceCall?: boolean;
 }
 
 export function createPupitreServer(context: PupitreServerContext | null = null): McpServer {
@@ -100,8 +143,9 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
   const baseUrl = () => context ? `http://127.0.0.1:${context.port}` : envBaseUrl();
   const server = new McpServer(
     { name: "pupitre", version: "0.1.0" },
-    { instructions: "Publie les documents et les passages de code expliqués comme artefacts natifs de la conversation." },
+    { instructions: `Publie les documents et les passages de code expliqués comme artefacts natifs de la conversation.\n\n${MAISON_INSTRUCTION}\n\n${PUPITRE_UI_CATALOG}` },
   );
+  if (context?.voiceCall) registerVoiceTools(server, { callId: () => conversationId(), baseUrl });
   const inputSchema = {
     path: z.string().describe("Chemin absolu du fichier à publier."),
     title: z.string().min(1).max(160).describe("Titre court affiché dans le fil."),
@@ -147,6 +191,20 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
     description: DESCRIPTION,
     inputSchema,
   }, publish);
+  server.registerTool("find_image", {
+    title: "Trouver une image vérifiée",
+    description: "Cherche des images réelles pour un composant ```pupitre-ui : couvertures de livres (Goodreads, Apple Livres, Open Library), affiches de films et séries (IMDb), jaquettes et captures de jeux (Steam), boîtes de jeux de société, lieux (Wikipédia, OpenStreetMap), objets (iFixit, codes-barres), aperçus de dépôts GitHub, vignettes Wikipédia pour le reste. Chaque URL rendue a répondu en image : reprends-la telle quelle, ne l'invente jamais. Un appel par élément ; sans résultat, omets l'image.",
+    inputSchema: {
+      query: z.string().min(2).max(200).describe("Titre et auteur, nom du jeu, ISBN ou sujet Wikipédia."),
+      kind: z.enum(["book", "film", "game", "boardgame", "place", "product", "repo", "any"]).optional().default("any").describe("book : couverture, édition française d'abord ; film : affiche d'un film ou d'une série ; game : jaquette ; boardgame : boîte d'un jeu de société ; place : photo d'un lieu ; product : photo d'un objet, marque et modèle dans la requête ; repo : aperçu GitHub d'un dépôt (owner/nom) pour une bibliothèque ou un framework ; any : Wikipédia seul."),
+      lang: z.enum(["fr", "en"]).optional().default("fr"),
+      limit: z.number().int().min(1).max(5).optional().default(3),
+      screenshots: z.boolean().optional().default(false).describe("Pour un jeu Steam : ajoute jusqu'à six captures, pour une gallery."),
+    },
+  }, async (args: { query: string; kind?: "book" | "film" | "game" | "boardgame" | "place" | "product" | "repo" | "any"; lang?: "fr" | "en"; limit?: number; screenshots?: boolean }) => {
+    const found = await findImages(args.query, args);
+    return text(describeImages(args.query, found), found.results.length === 0 && found.errors.length > 0);
+  });
   server.registerTool("publish_code", {
     title: "Citer et expliquer un passage de code",
     description: "Publie un lecteur de code natif dans la conversation : fichier complet conservé, numéros de ligne, coloration syntaxique, passage ciblé et surligné. "
@@ -215,6 +273,7 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
   server.registerTool("read_conversation", {
     title: "Lire une conversation Pupitre",
     description: "Lit n’importe quelle conversation Pupitre, tous projets confondus, désignée par son id ou par son titre (celui de la barre latérale). "
+      + "Cherche aussi sur l’instance jumelle quand elle est configurée (le Pupitre du VPS, utilisé depuis le téléphone, ou celui du PC). "
       + "Par défaut : titre, résumé, dernier débrief et derniers échanges. `full: true` rend la discussion complète. "
       + "Utilise-le quand l’utilisateur cite une conversation (« @[Titre] », un id ou un nom).",
     inputSchema: {
@@ -224,64 +283,124 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
   }, async (args: { conversation: string; full?: boolean }) => {
     try {
       const reference = args.conversation.trim();
-      let target = reference;
-      const direct = await fetch(`${baseUrl()}/api/conversations/${encodeURIComponent(reference)}/brief`);
-      if (direct.status === 404) {
-        const url = new URL(`${baseUrl()}/api/conversation-references`);
+      const local: ConversationSource = { prefix: "/api" };
+      const sources: ConversationSource[] = [local];
+      const remoteInfo = await fetch(`${baseUrl()}/api/remote/info`).catch(() => null);
+      if (remoteInfo?.ok) {
+        const { label } = await remoteInfo.json() as { label: string };
+        sources.push({ prefix: "/api/remote", origin: label });
+      }
+      const unreachable: string[] = [];
+
+      const read = async (source: ConversationSource, id: string): Promise<string> => {
+        if (args.full) {
+          const response = await fetch(`${baseUrl()}${source.prefix}/conversations/${encodeURIComponent(id)}/discussion-document`);
+          if (!response.ok) throw new Error(await errorMessage(response));
+          const { contentMd } = await response.json() as { contentMd: string };
+          return truncatedDiscussion(contentMd, source.origin);
+        }
+        const response = await fetch(`${baseUrl()}${source.prefix}/conversations/${encodeURIComponent(id)}/brief`);
+        if (!response.ok) throw new Error(await errorMessage(response));
+        return renderConversationBrief(await response.json() as ConversationBrief, source.origin);
+      };
+
+      for (const source of sources) {
+        const direct = await fetch(`${baseUrl()}${source.prefix}/conversations/${encodeURIComponent(reference)}/brief`);
+        if (direct.ok) {
+          if (args.full) return text(await read(source, reference));
+          return text(renderConversationBrief(await direct.json() as ConversationBrief, source.origin));
+        }
+        if (direct.status === 502) unreachable.push(await errorMessage(direct));
+        else if (direct.status !== 404) throw new Error(await errorMessage(direct));
+      }
+
+      const matches: Array<ConversationMatch & { source: ConversationSource }> = [];
+      for (const source of sources) {
+        if (source.origin && unreachable.length > 0) continue;
+        const url = new URL(`${baseUrl()}${source.prefix}/conversation-references`);
         url.searchParams.set("q", reference);
         url.searchParams.set("limit", "8");
         const search = await fetch(url);
-        if (!search.ok) throw new Error(await errorMessage(search));
-        const matches = await search.json() as Array<{ id: string; title: string; project_name: string; updated_at: string }>;
-        const exact = matches.filter((item) => item.title.trim().toLowerCase() === reference.toLowerCase());
-        const chosen = exact.length === 1 ? exact[0] : matches.length === 1 ? matches[0] : null;
-        if (!chosen) {
-          if (matches.length === 0) return text(`Aucune conversation Pupitre ne correspond à « ${reference} ».`, true);
-          return text([
-            `Plusieurs conversations correspondent à « ${reference} » ; relance avec l’id voulu :`,
-            ...matches.map((item) => `- ${item.id} · « ${item.title} » (projet ${item.project_name}, ${item.updated_at})`),
-          ].join("\n"));
+        if (search.status === 502) {
+          unreachable.push(await errorMessage(search));
+          continue;
         }
-        target = chosen.id;
-      } else if (!direct.ok) {
-        throw new Error(await errorMessage(direct));
-      } else if (!args.full) {
-        return text(renderConversationBrief(await direct.json() as ConversationBrief));
+        if (!search.ok) throw new Error(await errorMessage(search));
+        const found = await search.json() as ConversationMatch[];
+        matches.push(...found.map((item) => ({ ...item, origin: source.origin, source })));
       }
-      if (args.full) {
-        const response = await fetch(`${baseUrl()}/api/conversations/${encodeURIComponent(target)}/discussion-document`);
-        if (!response.ok) throw new Error(await errorMessage(response));
-        const { contentMd } = await response.json() as { contentMd: string };
-        return text(contentMd.length > FULL_DISCUSSION_MAX
-          ? `[Début tronqué : ${contentMd.length - FULL_DISCUSSION_MAX} caractères omis]\n\n${contentMd.slice(-FULL_DISCUSSION_MAX)}`
-          : contentMd);
-      }
-      const response = await fetch(`${baseUrl()}/api/conversations/${encodeURIComponent(target)}/brief`);
-      if (!response.ok) throw new Error(await errorMessage(response));
-      return text(renderConversationBrief(await response.json() as ConversationBrief));
+
+      const exact = matches.filter((item) => item.title.trim().toLowerCase() === reference.toLowerCase());
+      const chosen = exact.length === 1 ? exact[0] : matches.length === 1 ? matches[0] : null;
+      if (chosen) return text(await read(chosen.source, chosen.id));
+      const warning = unreachable.length > 0 ? `\n\nRecherche incomplète : ${unreachable.join(" ; ")}.` : "";
+      if (matches.length === 0) return text(`Aucune conversation Pupitre ne correspond à « ${reference} ».${warning}`, true);
+      return text([
+        `Plusieurs conversations correspondent à « ${reference} » ; relance avec l’id voulu :`,
+        ...matches.map((item) => `- ${item.id} · « ${item.title} » (projet ${item.project_name}, ${item.updated_at}${item.origin ? `, sur ${item.origin}` : ""})`),
+      ].join("\n") + warning);
     } catch (error) {
       return text(`Lecture impossible : ${error instanceof Error ? error.message : String(error)}`, true);
     }
   });
-  server.registerTool("add_todo", {
-    title: "Ajouter une tâche à la pile Pupitre",
-    description: "Ajoute une tâche au backlog du projet de cette conversation. À n’utiliser que si l’utilisateur le demande explicitement : n’ajoute jamais de tâche de ta propre initiative.",
-    inputSchema: {
-      title: z.string().min(1).describe("Titre court de la tâche."),
-      message: z.string().min(1).describe("Consigne complète que l’agent recevra pour réaliser la tâche."),
-    },
-  }, async (args: { title: string; message: string }) => {
+  server.registerTool("read_maison_profile", {
+    title: "Lire la fiche de l'utilisateur",
+    description: "Lit la fiche de l'utilisateur dans sa Maison (wiki/moi.md) : prénom, travail, outils, préférences. "
+      + "À lire quand une préférence personnelle compte pour la tâche ; les consignes du projet restent prioritaires. "
+      + "Contenu personnel : ne le recopie ni dans le code, ni dans un commit, ni dans un message adressé à quelqu'un d'autre.",
+    inputSchema: {},
+  }, async () => {
     try {
-      const response = await fetch(`${baseUrl()}/api/todo-inbox`, {
+      const response = await fetch(`${baseUrl()}/api/maison/profile`);
+      if (!response.ok) throw new Error(await errorMessage(response));
+      const read = await response.json() as { maison: string; profile: string; truncated: boolean };
+      return text(`${read.profile}${read.truncated ? "\n\n[Fiche tronquée.]" : ""}\n\nAutres pages : index dans ${read.maison}/wiki/README.md.`);
+    } catch (error) {
+      return text(`Lecture impossible : ${error instanceof Error ? error.message : String(error)}`, true);
+    }
+  });
+  server.registerTool("note_maison", {
+    title: "Confier un fait à la Maison",
+    description: "Confie à la Maison, la mémoire de l'utilisateur, un fait durable sur lui appris dans cette conversation : une préférence générale, une personne, une échéance, un outil, une décision qui dépasse ce projet. "
+      + "Seulement ce qu'il a dit ou confirmé. Jamais un fait sur le code de ce projet, jamais un mot de passe, un code ou un numéro sensible. "
+      + "Une idée par note. La Maison la rangera à sa place dans son wiki. Signale la note en une ligne dans ta réponse, avant les blocs TODO et FOLLOW-UP : « Noté pour la Maison : … ».",
+    inputSchema: {
+      fact: z.string().min(1).max(600).describe("Le fait, en une phrase compréhensible sans la conversation, avec le nom des personnes et les dates exactes."),
+    },
+  }, async (args: { fact: string }) => {
+    try {
+      const response = await fetch(`${baseUrl()}/api/maison/notes`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ conversationId: conversationId(), ...args }),
+        body: JSON.stringify({ conversationId: conversationId(), fact: args.fact }),
       });
       if (!response.ok) throw new Error(await errorMessage(response));
-      const created = await response.json() as { title: string; project: string };
-      return text(`Tâche ajoutée au backlog de ${created.project} : ${created.title}`);
+      const noted = await response.json() as { maison: string; file: string };
+      return text(`Noté dans ${noted.file} de la Maison (${noted.maison}). Elle le rangera à sa place.`);
     } catch (error) {
-      return text(`Ajout impossible : ${error instanceof Error ? error.message : String(error)}`, true);
+      return text(`Note impossible : ${error instanceof Error ? error.message : String(error)}`, true);
+    }
+  });
+  server.registerTool("ask_maison_questions", {
+    title: "Poser des questions à l'utilisateur depuis la Maison",
+    description: "Ouvre une conversation de la Maison où l'agent pose lui-même ces questions à l'utilisateur ; il y répondra quand il voudra, et la Maison rangera ses réponses dans son wiki. "
+      + "Pour un travail mené sans lui (routine, revue, rangement du wiki) qui bute sur un fait douteux, contradictoire ou périmé : ne devine pas, demande. "
+      + "Toutes les questions d'une même passe en un seul appel, chacune compréhensible seule, avec ce que tu sais déjà et les réponses probables. En conversation avec lui, pose la question dans ta réponse plutôt qu'avec cet outil.",
+    inputSchema: {
+      questions: z.string().min(1).max(4000).describe("Une question par ligne, chacune avec son contexte (date, source, réponses probables)."),
+    },
+  }, async (args: { questions: string }) => {
+    try {
+      const response = await fetch(`${baseUrl()}/api/maison/questions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ conversationId: conversationId(), questions: args.questions }),
+      });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      const opened = await response.json() as { conversationId: string };
+      return text(`Questions posées dans une conversation de la Maison (${opened.conversationId}). L'utilisateur y répondra ; ne les repose pas ailleurs.`);
+    } catch (error) {
+      return text(`Questions impossibles à poser : ${error instanceof Error ? error.message : String(error)}`, true);
     }
   });
   server.registerTool("report_incident_triage", {
@@ -294,29 +413,6 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
       if(!response.ok)throw new Error(await errorMessage(response));
       return text("Triage enregistré dans l’inbox d’incidents du projet.");
     }catch(error){return text(String(error),true);}
-  });
-  server.registerTool("report_sentry_triage", {
-    title: "Rendre le verdict Scout Sentry",
-    description: "Enregistre le verdict structuré du Scout pour l'issue Sentry liée à cette conversation.",
-    inputSchema: {
-      verdict: z.enum(["real_fixable", "real_investigate", "noise", "uncertain"]),
-      summary: z.string().min(1),
-      evidence: z.array(z.string()).default([]),
-      proposed_fix: z.string().optional(),
-    },
-  }, async (args: { verdict: "real_fixable" | "real_investigate" | "noise" | "uncertain"; summary: string; evidence: string[]; proposed_fix?: string }) => {
-    try {
-      const id = conversationId();
-      const response = await fetch(`${baseUrl()}/api/sentry/triages/report`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ conversationId: id, verdict: args.verdict, report: args }),
-      });
-      if (!response.ok) throw new Error(await errorMessage(response));
-      return text("Verdict Scout enregistré dans l'inbox Sentry.");
-    } catch (error) {
-      return text(`Verdict impossible à enregistrer : ${error instanceof Error ? error.message : String(error)}`, true);
-    }
   });
   server.registerTool("git_commit", {
     title: "Committer des fichiers précis",

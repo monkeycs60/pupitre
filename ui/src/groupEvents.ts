@@ -1,5 +1,6 @@
 import type { EventBlock } from './eventBlocks'
 import { toolDiff } from './toolDiff'
+import { WORK_KINDS } from './turnWork'
 import type { AppEvent, Provider, TestScope } from './types'
 
 export interface SubtaskBlock {
@@ -53,6 +54,26 @@ export interface HtmlDocumentBlock {
   expiresAt: string | null
 }
 
+export interface SideQuestionBlock {
+  kind: 'side-question'
+  id: string
+  questionId: string
+  question: string
+  answer: string
+  state?: 'pending' | 'failed'
+  /** Posée pendant un tour : la bulle le signale. */
+  duringTurn?: boolean
+}
+
+export interface ForkBlock {
+  kind: 'fork'
+  id: string
+  role: 'source' | 'copy'
+  conversationId: string
+  label: string
+  branch: string | null
+}
+
 export type CodeExcerptBlock = Omit<Extract<AppEvent, { type: 'code-excerpt' }>, 'type'> & { kind: 'code-excerpt'; id: string }
 
 export type StreamBlock =
@@ -63,6 +84,8 @@ export type StreamBlock =
   | TestInventoryBlock
   | HtmlDocumentBlock
   | CodeExcerptBlock
+  | SideQuestionBlock
+  | ForkBlock
 
 function lineCount(text: string): number {
   return text.length === 0 ? 0 : text.split('\n').length
@@ -208,17 +231,20 @@ function shellApplyPatchEdits(
 
 /** Regroupe les événements bruts d'une conversation en blocs affichables. */
 export function groupEvents(
-  events: ReadonlyArray<AppEvent & { id?: number }>,
+  events: ReadonlyArray<AppEvent & { id?: number; createdAt?: string }>,
   initialTurnNumber = 0,
 ): StreamBlock[] {
   const blocks: StreamBlock[] = []
   const tools = new Map<string, Extract<EventBlock, { kind: 'tool' }>>()
   const testInventories = new Map<string, TestInventoryBlock>()
   let assistant: Extract<EventBlock, { kind: 'assistant' }> | null = null
+  let lastReply: Extract<EventBlock, { kind: 'assistant' }> | null = null
   let turnNumber = initialTurnNumber
   let turnFooter: Extract<EventBlock, { kind: 'turn-footer' }> | null = null
   let turnFooterId: string | null = null
   let turnFiles = new Map<string, { added: number; removed: number }>()
+  let asides: Array<SideQuestionBlock | ForkBlock> = []
+  let turnStart: number | null = null
   let turnPrompt: Extract<EventBlock, { kind: 'turn-footer' }>['prompt'] | null = null
 
   function ensureTurnFooter() {
@@ -233,32 +259,58 @@ export function groupEvents(
   function flushTurnFooter() {
     if (turnFooter !== null) blocks.push(turnFooter)
     turnFooter = null
+    blocks.push(...asides)
+    asides = []
   }
+
+  function placeAboveWork(block: StreamBlock) {
+    const start = turnStart
+    const firstWork = start === null ? -1 : blocks.findIndex((item, index) => index >= start && WORK_KINDS.has(item.kind))
+    blocks.splice(firstWork === -1 ? blocks.length : firstWork, 0, block)
+  }
+
+  function placeAside(aside: SideQuestionBlock | ForkBlock, duringTurn: boolean) {
+    if (turnStart === null || !duringTurn) asides.push(aside)
+    else placeAboveWork(aside)
+  }
+
+  const turnOpen = () => turnFooter?.status === undefined || turnFooter.status.state === 'running'
 
   events.forEach((event, index) => {
     const eventKey = event.id ?? index
     switch (event.type) {
       case 'session':
         break
-      case 'user-message':
+      case 'user-message': {
         if (!event.steering) {
           flushTurnFooter()
           turnNumber += 1
           turnFooterId = null
           turnFiles = new Map()
-          turnPrompt = { text: event.text, images: event.images, attachments: event.attachments ?? [] }
+          turnPrompt = event.kickoff ? null : { text: event.text, images: event.images, attachments: event.attachments ?? [] }
         }
         assistant = null
-        blocks.push({
+        lastReply = null
+        const userBlock: Extract<EventBlock, { kind: 'user' }> = {
           kind: 'user',
           id: `user-${eventKey}`,
           text: event.text,
           images: event.images,
           attachments: event.attachments ?? [],
+          ...(event.createdAt ? { createdAt: event.createdAt } : {}),
           ...(event.steering ? { steering: true } : {}),
           ...(event.queued ? { queued: true } : {}),
-        })
+          ...(event.remote ? { remote: true } : {}),
+          ...(event.kickoff ? { kickoff: true } : {}),
+        }
+        if (event.steering) {
+          placeAboveWork(userBlock)
+        } else {
+          blocks.push(userBlock)
+          turnStart = blocks.length
+        }
         break
+      }
       case 'reasoning-delta': {
         ensureTurnFooter().activity = 'thinking'
         assistant = null
@@ -289,6 +341,7 @@ export function groupEvents(
             streaming: true,
           }
           blocks.push(assistant)
+          lastReply = assistant
         }
         assistant.text += event.text
         assistant.streaming = true
@@ -302,12 +355,18 @@ export function groupEvents(
             streaming: false,
           }
           blocks.push(assistant)
+          lastReply = assistant
         } else {
           assistant.text = event.text
           assistant.streaming = false
         }
         assistant = null
         break
+      case 'reply-superseded': {
+        assistant = null
+        if (lastReply !== null) lastReply.supersededReason = event.reason
+        break
+      }
       case 'tool-start': {
         assistant = null
         ensureTurnFooter().activity = 'tool'
@@ -365,6 +424,29 @@ export function groupEvents(
         })
         break
       }
+      case 'side-question': {
+        const duringTurn = event.duringTurn ?? turnOpen()
+        placeAside({
+          kind: 'side-question',
+          id: `side-question-${event.questionId}`,
+          questionId: event.questionId,
+          question: event.question,
+          answer: event.answer,
+          ...(event.state === undefined ? {} : { state: event.state }),
+          ...(duringTurn && turnStart !== null ? { duringTurn: true } : {}),
+        }, duringTurn)
+        break
+      }
+      case 'fork-ref':
+        placeAside({
+          kind: 'fork',
+          id: `fork-${eventKey}`,
+          role: event.role,
+          conversationId: event.conversationId,
+          label: event.label,
+          branch: event.branch,
+        }, turnOpen())
+        break
       case 'debrief-ref':
         assistant = null
         blocks.push({
@@ -465,6 +547,7 @@ export function groupEvents(
         // pour clore le tour précédent.
         if (event.phase === 'started' && turnFooter?.status && turnFooter.status.state !== 'running') {
           flushTurnFooter()
+          turnStart = blocks.length
           assistant = null
           turnFooterId = `turn-footer-${turnNumber}-${eventKey}`
           turnFiles = new Map()

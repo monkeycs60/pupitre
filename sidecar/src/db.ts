@@ -300,17 +300,19 @@ export function openDb(dir: string = dataDir()): Database {
     );
     CREATE INDEX IF NOT EXISTS idx_attention_items_open
       ON attention_items(project_id, resolved_at, updated_at DESC);
-    CREATE TABLE IF NOT EXISTS conversation_links (
-      id TEXT PRIMARY KEY,
-      kind TEXT NOT NULL CHECK (kind IN ('sidequest')),
-      source_conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-      source_event_id INTEGER NULL,
-      target_conversation_id TEXT NOT NULL UNIQUE REFERENCES conversations(id) ON DELETE CASCADE,
-      label TEXT NOT NULL,
+    CREATE TABLE IF NOT EXISTS voice_calls (
+      conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
       created_at TEXT NOT NULL
     );
-    CREATE INDEX IF NOT EXISTS idx_conversation_links_source
-      ON conversation_links(source_conversation_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS voice_agents (
+      conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+      call_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+      origin TEXT NOT NULL CHECK (origin IN ('created', 'resumed', 'followed')),
+      reported_event_id INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (call_id, conversation_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_voice_agents_call ON voice_agents(call_id, created_at);
     CREATE TABLE IF NOT EXISTS changelog_reviews (
       id TEXT PRIMARY KEY,
       conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -614,7 +616,40 @@ export function openDb(dir: string = dataDir()): Database {
       props TEXT NULL CHECK (props IS NULL OR json_valid(props))
     );
     CREATE INDEX IF NOT EXISTS idx_ui_events_name_at ON ui_events(name, at);
+    CREATE TABLE IF NOT EXISTS jarvis_costs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      job_id TEXT NOT NULL,
+      at TEXT NOT NULL,
+      label TEXT NOT NULL,
+      billing TEXT NOT NULL CHECK (billing IN ('api', 'subscription')),
+      input_tokens INTEGER NOT NULL,
+      output_tokens INTEGER NOT NULL,
+      usd REAL NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_jarvis_costs_at ON jarvis_costs(at);
   `);
+  const voiceAgentColumns = db.query("PRAGMA table_info(voice_agents)").all() as { name: string }[];
+  const voiceAgentsTable = db.query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'voice_agents'").get() as { sql: string } | null;
+  if (!voiceAgentsTable?.sql.includes("'followed'")) {
+    const origin = voiceAgentColumns.some((column) => column.name === "origin") ? "origin" : "'created'";
+    db.transaction(() => {
+      db.exec(`
+        ALTER TABLE voice_agents RENAME TO voice_agents_legacy;
+        DROP INDEX IF EXISTS idx_voice_agents_call;
+        CREATE TABLE voice_agents (
+          conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+          call_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+          origin TEXT NOT NULL CHECK (origin IN ('created', 'resumed', 'followed')),
+          reported_event_id INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (call_id, conversation_id)
+        );
+        INSERT INTO voice_agents SELECT conversation_id, call_id, ${origin}, reported_event_id, created_at FROM voice_agents_legacy;
+        DROP TABLE voice_agents_legacy;
+        CREATE INDEX idx_voice_agents_call ON voice_agents(call_id, created_at);
+      `);
+    })();
+  }
   migrateProjectChangelogEntries(db);
   dropEventsForeignKey(db);
   migrateDocuments(db);
@@ -633,6 +668,8 @@ export function openDb(dir: string = dataDir()): Database {
   addColumn(db, "conversations", "archived INTEGER NOT NULL DEFAULT 0");
   addColumn(db, "conversations", "deleted_at TEXT NULL");
   addColumn(db, "conversations", "continued_from TEXT NULL");
+  addColumn(db, "conversations", "fork_session_id TEXT NULL");
+  addColumn(db, "conversations", "fork_preamble TEXT NULL");
   addColumn(db, "conversations", "handoff_pending INTEGER NOT NULL DEFAULT 0");
   addColumn(db, "conversations", "routine_id TEXT NULL");
   // Worktree dédié à la conversation ; NULL = dossier principal du projet, donc
@@ -656,6 +693,7 @@ export function openDb(dir: string = dataDir()): Database {
   addColumn(db, "projects", "icon TEXT NULL");
   addColumn(db, "projects", "archived_at TEXT NULL");
   addColumn(db, "projects", "appearance_version INTEGER NOT NULL DEFAULT 0");
+  addColumn(db, "projects", "maison INTEGER NOT NULL DEFAULT 0");
   if (addColumn(db, "projects", "color TEXT NULL")) assignMissingProjectColors(db);
   db.exec(`CREATE TABLE IF NOT EXISTS project_groups (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, created_at TEXT NOT NULL
@@ -685,11 +723,20 @@ export function openDb(dir: string = dataDir()): Database {
   addColumn(db, "conversations", "message_count INTEGER NOT NULL DEFAULT 0");
   addColumn(db, "conversations", "last_read_turn INTEGER NOT NULL DEFAULT 0");
   addColumn(db, "conversations", "answered_turn INTEGER NOT NULL DEFAULT 0");
+  db.exec(`CREATE TABLE IF NOT EXISTS conversation_views (
+    conversation_id TEXT PRIMARY KEY,
+    viewed_at TEXT NOT NULL
+  )`);
+  db.exec("CREATE INDEX IF NOT EXISTS idx_conversation_views_at ON conversation_views(viewed_at DESC)");
   db.exec(`CREATE INDEX IF NOT EXISTS idx_conversations_project_state
     ON conversations(project_id, archived, deleted_at, pinned, updated_at DESC)`);
   addColumn(db, "conversations", "created_on_branch TEXT NULL");
   addColumn(db, "conversations", "origin_type TEXT NULL");
   addColumn(db, "conversations", "origin_key TEXT NULL");
+  addColumn(db, "conversations", "remote_control INTEGER NOT NULL DEFAULT 0");
+  addColumn(db, "conversations", "remote_control_url TEXT NULL");
+  addColumn(db, "conversations", "archived_at TEXT NULL");
+  addColumn(db, "conversations", "archived_by TEXT NULL");
   migrateConversationMessageCounts(db);
   addColumn(db, "projects", "default_preset_id TEXT NULL");
   const addedDefaultScoutPreset = addColumn(db, "projects", "default_scout_preset_id TEXT NULL");

@@ -1,5 +1,7 @@
 import { track } from './analytics'
-import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type Ref } from 'react'
+import { createPortal } from 'react-dom'
+import { dollars } from './dollars'
 import { Icon, type IconName } from './Icon'
 import {
   actionEffect,
@@ -8,36 +10,25 @@ import {
   cancelJarvisJob,
   executeJarvisAction,
   getJarvisJob,
-  pillClearance,
   warmJarvis,
   type JarvisActionContext,
-} from './jarvis.ts'
-import type { JarvisAction, JarvisJob, JarvisMode, JarvisResult, JarvisRoute, JarvisShortcut } from './types'
+} from './jarvisActions'
+import type { JarvisAction, JarvisCost, JarvisJob, JarvisMode, JarvisPreview, JarvisResult } from './types'
+import { morphFromTrigger } from './morph'
 
 const POLL_MS = 500
-/** Jev et les raccourcis répondent en une fraction de seconde : le premier relevé ne doit pas les retarder. */
-const FAST_POLL_MS = 100
-const FAST_POLL_WINDOW_MS = 2_000
 
 const MODES: Array<{ id: JarvisMode; label: string; hint: string }> = [
-  { id: 'auto', label: 'Auto', hint: 'Jev retrouve seul une conversation en une fraction de seconde. Pour le reste, Haiku 5.5 répond et Opus 5.5 prend la main dès qu’un plan s’impose.' },
-  { id: 'fast', label: 'Rapide', hint: 'Haiku 5.5 seul : une dizaine de secondes, pour une réponse rédigée.' },
+  { id: 'auto', label: 'Auto', hint: 'Qwen 3.8 sur Cerebras répond en deux secondes ; Opus 5.5 prend la main dès qu’un plan s’impose.' },
+  { id: 'fast', label: 'Rapide', hint: 'Qwen 3.8 seul, sans passage à Opus : pour retrouver ou faire le point.' },
   { id: 'orchestrate', label: 'Orchestrer', hint: 'Opus 5.5 directement : pour préparer plusieurs actions sur tes agents.' },
 ]
 
-const SHORTCUTS: Array<{ id: JarvisShortcut; label: string }> = [
-  { id: 'waiting', label: 'Qui m’attend ?' },
-  { id: 'running', label: 'Qu’est-ce qui tourne ?' },
+const SUGGESTIONS = [
+  'Qui m’attend ?',
+  'Qu’est-ce qui tourne en ce moment ?',
+  'Où est l’agent qui travaille sur ',
 ]
-
-const SUGGESTION = 'Où est l’agent qui travaille sur '
-
-const ROUTE_LOOKS: Record<JarvisRoute['model'], { tone: string; icon: IconName }> = {
-  'haiku-5.5': { tone: 'haiku', icon: 'bolt' },
-  'opus-5.5': { tone: 'opus', icon: 'orchestrate' },
-  jev: { tone: 'jev', icon: 'bolt' },
-  local: { tone: 'local', icon: 'check' },
-}
 
 const ACTION_ICONS: Record<JarvisAction['kind'], IconName> = {
   open: 'arrow-right',
@@ -54,7 +45,6 @@ const STATUS_LABELS: Record<JarvisResult['status'], string> = {
   running: 'en cours',
   unread: 'à lire',
   idle: 'au repos',
-  archived: 'archivée',
 }
 
 type ActionState = { status: 'idle' | 'confirm' | 'running' | 'done' | 'error' | 'skipped'; message?: string }
@@ -70,80 +60,105 @@ interface Exchange {
   edits: Record<string, { message?: string; prompt?: string }>
 }
 
+export interface JarvisHandle {
+  ask: (question: string) => void
+}
+
 interface JarvisProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   projectId: string | null
   conversationId: string | null
   context: JarvisActionContext
+  ref?: Ref<JarvisHandle>
 }
 
-function usePillClearance(pillRef: RefObject<HTMLButtonElement | null>) {
-  useEffect(() => {
-    const root = document.documentElement
-    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => place())
-    let composer: Element | null = null
-    let applied: number | null = null
-    function place() {
-      const pill = pillRef.current
-      if (!pill) return
-      const current = document.querySelector('.composer-area .composer')
-      if (current !== composer) {
-        if (composer) resize?.unobserve(composer)
-        if (current) resize?.observe(current)
-        composer = current
-      }
-      const boxes = composer ? [composer, ...composer.querySelectorAll('.context-gauge')].map((element) => element.getBoundingClientRect()) : []
-      const bottom = pillClearance(boxes, pill.getBoundingClientRect(), window.innerHeight)
-      if (bottom === applied) return
-      applied = bottom
-      if (bottom === null) root.style.removeProperty('--jarvis-pill-bottom')
-      else root.style.setProperty('--jarvis-pill-bottom', `${bottom}px`)
-    }
-    place()
-    const timer = window.setInterval(place, 1000)
-    window.addEventListener('resize', place)
-    return () => {
-      window.clearInterval(timer)
-      window.removeEventListener('resize', place)
-      resize?.disconnect()
-      root.style.removeProperty('--jarvis-pill-bottom')
-    }
-  }, [pillRef])
-}
+type Phase = 'closed' | 'open' | 'closing'
 
 function formatTime(value: string): string {
   return new Date(value).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
 }
 
 function seconds(ms: number): string {
-  if (ms < 100) return 'moins de 0,1 s'
   return `${(ms / 1000).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} s`
 }
 
-export function Jarvis({ open, onOpenChange, projectId, conversationId, context }: JarvisProps) {
+function billed(costs: JarvisCost[]): number {
+  return costs.reduce((total, cost) => cost.billing === 'api' ? total + cost.usd : total, 0)
+}
+
+function CostList({ costs }: { costs: JarvisCost[] }) {
+  return (
+    <div className="jarvis-costs" aria-label="Coût de la demande">
+      <p className="jarvis-costs-head">Coût · {dollars(billed(costs))} facturés</p>
+      <ul>
+        {costs.map((cost, index) => (
+          <li key={index} className={`is-${cost.billing}`}>
+            <span className="jarvis-cost-label">{cost.label}</span>
+            <span className="jarvis-cost-usd">
+              {cost.billing === 'subscription' ? `≈ ${dollars(cost.usd)} · abonnement` : dollars(cost.usd)}
+            </span>
+            <span className="jarvis-cost-tokens">
+              {cost.inputTokens.toLocaleString('fr-FR')} jetons lus · {cost.outputTokens.toLocaleString('fr-FR')} écrits
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+export function Jarvis({ open, onOpenChange, projectId, conversationId, context, ref }: JarvisProps) {
   const [exchanges, setExchanges] = useState<Exchange[]>([])
   const [draft, setDraft] = useState('')
   const [mode, setMode] = useState<JarvisMode>('auto')
   const [unseen, setUnseen] = useState(false)
+  const [phase, setPhase] = useState<Phase>(open ? 'open' : 'closed')
+  if (open && phase !== 'open') setPhase('open')
+  if (!open && phase === 'open') setPhase('closing')
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
-  const pillRef = useRef<HTMLButtonElement>(null)
-  usePillClearance(pillRef)
+  const bubbleRef = useRef<HTMLButtonElement>(null)
+  const panelRef = useRef<HTMLElement>(null)
   const running = exchanges.some((exchange) => exchange.job === null ? exchange.error === null : exchange.job.status === 'running')
+  useImperativeHandle(ref, () => ({
+    ask(question: string) {
+      if (running) setDraft(question)
+      else void ask(question)
+    },
+  }))
 
   function patch(id: string, update: (exchange: Exchange) => Exchange) {
     setExchanges((current) => current.map((exchange) => exchange.id === id ? update(exchange) : exchange))
   }
 
   useEffect(() => {
-    if (open) {
-      setUnseen(false)
-      window.setTimeout(() => inputRef.current?.focus(), 0)
-    }
-    document.documentElement.classList.toggle('jarvis-open', open)
-    return () => document.documentElement.classList.remove('jarvis-open')
+    if (!open) return
+    setUnseen(false)
+    window.setTimeout(() => inputRef.current?.focus(), 0)
   }, [open])
+
+  useLayoutEffect(() => {
+    const panel = panelRef.current
+    const bubble = bubbleRef.current
+    if (phase === 'closed' || !panel || !bubble) return
+    // La bulle vit au centre de la barre du haut, à côté de l'île : le
+    // panneau s'ouvre juste dessous, centré sur elle (le mobile le pose en
+    // pleine largeur dans mobile.css).
+    const anchor = () => anchorPanelUnderBubble(panel, bubble)
+    anchor()
+    window.addEventListener('resize', anchor)
+    const centered = window.innerWidth > 700
+    const animation = morphFromTrigger(panel, bubble, phase === 'open' ? 'in' : 'out', centered ? 0.5 : 1)
+    if (phase === 'closing') {
+      if (animation) animation.addEventListener('finish', () => setPhase('closed'))
+      else setPhase('closed')
+    }
+    return () => {
+      window.removeEventListener('resize', anchor)
+      animation?.cancel()
+    }
+  }, [phase])
 
   const lastExchange = exchanges.at(-1)
   const lastSettled = lastExchange?.job?.status !== undefined && lastExchange.job.status !== 'running'
@@ -160,7 +175,6 @@ export function Jarvis({ open, onOpenChange, projectId, conversationId, context 
   useEffect(() => {
     const pending = exchanges.filter((exchange) => exchange.jobId !== null && (exchange.job === null || exchange.job.status === 'running'))
     if (pending.length === 0) return
-    const justAsked = pending.some((exchange) => exchange.job === null || Date.now() - Date.parse(exchange.job.startedAt) < FAST_POLL_WINDOW_MS)
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
       for (const exchange of pending) {
@@ -186,26 +200,25 @@ export function Jarvis({ open, onOpenChange, projectId, conversationId, context 
             patch(exchange.id, (current) => ({ ...current, error: error instanceof Error ? error.message : String(error) }))
           })
       }
-    }, justAsked ? FAST_POLL_MS : POLL_MS)
+    }, POLL_MS)
     return () => {
       controller.abort()
       window.clearTimeout(timer)
     }
   }, [exchanges, open])
 
-  async function ask(question: string, options: { mode?: JarvisMode; shortcut?: JarvisShortcut; retrying?: string } = {}) {
+  async function ask(question: string) {
     const text = question.trim()
     if (text === '' || running) return
     const id = `${Date.now()}`
-    const askedMode = options.mode ?? mode
-    const history = exchanges.filter((exchange) => exchange.id !== options.retrying).slice(-3).flatMap((exchange) => [
+    const history = exchanges.slice(-3).flatMap((exchange) => [
       { role: 'user' as const, text: exchange.question },
       ...(exchange.job?.answer ? [{ role: 'jarvis' as const, text: exchange.job.answer.text }] : []),
     ])
-    setExchanges((current) => [...current, { id, question: text, mode: askedMode, jobId: null, job: null, error: null, actions: {}, edits: {} }])
-    if (options.shortcut === undefined && options.retrying === undefined) setDraft('')
+    setExchanges((current) => [...current, { id, question: text, mode, jobId: null, job: null, error: null, actions: {}, edits: {} }])
+    setDraft('')
     try {
-      const { jobId } = await askJarvis({ question: text, projectId, conversationId, history, mode: askedMode, ...(options.shortcut ? { shortcut: options.shortcut } : {}) })
+      const { jobId } = await askJarvis({ question: text, projectId, conversationId, history, mode })
       patch(id, (current) => ({ ...current, jobId }))
     } catch (error) {
       patch(id, (current) => ({ ...current, error: error instanceof Error ? error.message : String(error) }))
@@ -253,18 +266,27 @@ export function Jarvis({ open, onOpenChange, projectId, conversationId, context 
     }
   }
 
-  if (!open) {
-    return (
-      <button ref={pillRef} type="button" className={`jarvis-pill${running ? ' is-running' : ''}`} onClick={() => onOpenChange(true)} title="Demander à Jarvis · Ctrl J">
-        <Icon name="spark" size={14} className="jarvis-spark" />
-        <span className="jarvis-pill-label">{running ? <>Jarvis cherche<span className="conv-row-dots" aria-hidden="true"><i /><i /><i /></span></> : 'Jarvis'}</span>
-        {unseen ? <span className="jarvis-pill-dot" aria-label="Réponse prête" /> : <kbd>Ctrl J</kbd>}
-      </button>
-    )
-  }
+  const bubble = (
+    <button
+      ref={bubbleRef}
+      type="button"
+      className={`jarvis-bubble${running ? ' is-running' : ''}${unseen ? ' has-answer' : ''}${open ? ' is-open' : ''}`}
+      onClick={() => onOpenChange(!open)}
+      aria-expanded={open}
+      aria-label={running ? 'Jarvis cherche' : unseen ? 'Jarvis a répondu' : 'Jarvis'}
+      title={`${running ? 'Jarvis cherche…' : 'Demander à Jarvis'} · Ctrl J`}
+    >
+      <Icon name="spark" size={15} className="jarvis-spark" />
+      {unseen && !open ? <span className="jarvis-bubble-note">Réponse prête</span> : null}
+    </button>
+  )
+
+  if (phase === 'closed') return bubble
 
   return (
-    <section className="jarvis-panel" aria-label="Jarvis" role="dialog">
+    <>
+    {bubble}
+    {createPortal(<section ref={panelRef} className={`jarvis-panel${exchanges.length > 0 ? ' has-exchanges' : ''}${phase === 'closing' ? ' is-closing' : ''}`} aria-label="Jarvis" role="dialog">
       <header className="jarvis-top">
         <Icon name="spark" size={15} className="jarvis-spark" />
         <strong>Jarvis</strong>
@@ -293,35 +315,27 @@ export function Jarvis({ open, onOpenChange, projectId, conversationId, context 
           <div className="jarvis-empty">
             <p>Demande où est un agent, qui t’attend ou ce qui tourne. Jarvis cherche dans tous les projets, explique ce qu’il a trouvé et te propose des actions : <strong>rien ne part sans ton clic.</strong></p>
             <div className="jarvis-suggestions">
-              <button type="button" onClick={() => { setDraft(SUGGESTION); inputRef.current?.focus() }}>
-                {SUGGESTION.trim()}…
-              </button>
+              {SUGGESTIONS.map((suggestion) => (
+                <button key={suggestion} type="button" onClick={() => suggestion.endsWith(' ') ? (setDraft(suggestion), inputRef.current?.focus()) : void ask(suggestion)}>
+                  {suggestion.trim()}{suggestion.endsWith(' ') ? '…' : ''}
+                </button>
+              ))}
             </div>
           </div>
         ) : exchanges.map((exchange) => (
           <ExchangeView
             key={exchange.id}
             exchange={exchange}
-            busy={running}
-            onAskHaiku={() => void ask(exchange.question, { mode: 'fast', retrying: exchange.id })}
             onCancel={() => void cancel(exchange)}
             onOpenResult={(result) => {
               track('jarvis.action', { kind: 'open', result: 'fait' }, result.projectId)
               onOpenChange(false)
-              void context.openConversation(result.projectId, result.conversationId, result.events.map((event) => event.id))
+              void context.openConversation(result.projectId, result.conversationId, 'events' in result ? result.events.map((event) => event.id) : [])
             }}
             onRun={(action) => void run(exchange, action)}
             onState={(actionId, state) => setActionState(exchange, actionId, state)}
             onEdit={(actionId, edit) => editAction(exchange, actionId, edit)}
           />
-        ))}
-      </div>
-
-      <div className="jarvis-shortcuts" role="group" aria-label="Raccourcis sans modèle">
-        {SHORTCUTS.map((shortcut) => (
-          <button key={shortcut.id} type="button" disabled={running} title="Réponse immédiate, tirée de l’état de Pupitre" onClick={() => void ask(shortcut.label, { shortcut: shortcut.id })}>
-            {shortcut.label}
-          </button>
         ))}
       </div>
 
@@ -340,16 +354,36 @@ export function Jarvis({ open, onOpenChange, projectId, conversationId, context 
           <Icon name="arrow-up" size={15} />
         </button>
       </footer>
-    </section>
+    </section>, document.body)}
+    </>
   )
 }
 
-function ExchangeView({ exchange, busy, onAskHaiku, onCancel, onOpenResult, onRun, onState, onEdit }: {
+const PANEL_MARGIN = 12
+
+/** Centre le panneau sous la bulle sans qu'il sorte de la fenêtre. */
+function anchorPanelUnderBubble(panel: HTMLElement, bubble: HTMLElement) {
+  const box = bubble.getBoundingClientRect()
+  const width = panel.getBoundingClientRect().width
+  const centered = box.left + box.width / 2 - width / 2
+  const left = Math.max(PANEL_MARGIN, Math.min(centered, window.innerWidth - width - PANEL_MARGIN))
+  panel.style.setProperty('--jarvis-left', `${Math.round(left)}px`)
+  panel.style.setProperty('--jarvis-top', `${Math.round(box.bottom + 8)}px`)
+}
+
+function Certainty({ score }: { score: number | null }) {
+  if (score === null) return null
+  return (
+    <span className={`jarvis-certainty is-${score >= 80 ? 'high' : score >= 60 ? 'mid' : 'low'}`} title="Certitude de la recherche sémantique">
+      {score} %
+    </span>
+  )
+}
+
+function ExchangeView({ exchange, onCancel, onOpenResult, onRun, onState, onEdit }: {
   exchange: Exchange
-  busy: boolean
-  onAskHaiku: () => void
   onCancel: () => void
-  onOpenResult: (result: JarvisResult) => void
+  onOpenResult: (result: JarvisResult | JarvisPreview) => void
   onRun: (action: JarvisAction) => void
   onState: (actionId: string, state: ActionState) => void
   onEdit: (actionId: string, edit: { message?: string; prompt?: string }) => void
@@ -357,7 +391,10 @@ function ExchangeView({ exchange, busy, onAskHaiku, onCancel, onOpenResult, onRu
   const job = exchange.job
   const isRunning = exchange.error === null && (job === null || job.status === 'running')
   const answer = job?.answer ?? null
+  const costs = job?.costs ?? []
   const [traceOpen, setTraceOpen] = useState(false)
+  const previewing = isRunning && (job?.preview.length ?? 0) > 0
+  const stepsShown = traceOpen || (isRunning && !previewing)
   const pending = (answer?.actions ?? []).filter((action) => !actionIsHarmless(action)
     && (exchange.actions[action.id]?.status ?? 'idle') === 'idle')
 
@@ -366,22 +403,24 @@ function ExchangeView({ exchange, busy, onAskHaiku, onCancel, onOpenResult, onRu
       <p className="jarvis-question">{exchange.question}</p>
 
       {job?.route ? (
-        <div className={`jarvis-route is-${ROUTE_LOOKS[job.route.model].tone}`} title={job.route.reason}>
-          <Icon name={ROUTE_LOOKS[job.route.model].icon} size={13} />
+        <div className={`jarvis-route is-${job.route.model === 'opus-5.5' ? 'opus' : 'fast'}`} title={job.route.reason}>
+          <Icon name={job.route.model === 'opus-5.5' ? 'orchestrate' : 'bolt'} size={13} />
           <strong>{job.route.label}</strong>
-          <span>{job.route.escalated && job.route.by === 'haiku' ? `Haiku a passé la main : ${job.route.reason}` : job.route.reason}</span>
+          <span>{job.route.escalated && job.route.by === 'fast' ? `Le modèle rapide a passé la main : ${job.route.reason}` : job.route.reason}</span>
         </div>
       ) : null}
 
       {job && job.steps.length > 0 ? (
-        <div className={`jarvis-trace${isRunning || traceOpen ? ' is-open' : ''}`}>
-          {!isRunning ? (
+        <div className={`jarvis-trace${stepsShown ? ' is-open' : ''}`}>
+          {!isRunning || previewing ? (
             <button type="button" className="jarvis-trace-toggle" aria-expanded={traceOpen} onClick={() => setTraceOpen(!traceOpen)}>
               <Icon name={traceOpen ? 'chevron-down' : 'chevron-right'} size={12} />
-              Ce que j’ai fait · {job.steps.length} étape{job.steps.length > 1 ? 's' : ''}{answer ? ` · ${seconds(answer.durationMs)}` : ''}
+              {isRunning
+                ? <>{job.steps.at(-1)!.label}<span className="conv-row-dots" aria-hidden="true"><i /><i /><i /></span></>
+                : <>Ce que j’ai fait · {job.steps.length} étape{job.steps.length > 1 ? 's' : ''}{answer ? ` · ${seconds(answer.durationMs)}` : ''}{costs.length > 0 ? ` · ${dollars(billed(costs))}` : ''}</>}
             </button>
           ) : null}
-          {isRunning || traceOpen ? (
+          {stepsShown ? (
             <ol className="jarvis-steps">
               {job.steps.map((step) => (
                 <li key={step.id} className={`is-${step.state}`}>
@@ -394,9 +433,27 @@ function ExchangeView({ exchange, busy, onAskHaiku, onCancel, onOpenResult, onRu
               ))}
             </ol>
           ) : null}
+          {traceOpen && !isRunning && costs.length > 0 ? <CostList costs={costs} /> : null}
         </div>
       ) : isRunning ? (
         <p className="jarvis-waiting"><span className="jarvis-spinner" aria-hidden="true" />Jarvis prépare la recherche…</p>
+      ) : null}
+
+      {isRunning && job && job.preview.length > 0 ? (
+        <div className="jarvis-preview" aria-label="Conversations proches">
+          <p className="jarvis-preview-head">Conversations proches, par certitude · la réponse arrive</p>
+          {job.preview.map((hit) => (
+            <button key={hit.conversationId} type="button" className="jarvis-result is-preview" onClick={() => onOpenResult(hit)}>
+              <span className="jarvis-result-head">
+                <strong>{hit.title}</strong>
+                <Certainty score={hit.score} />
+              </span>
+              <span className="jarvis-result-meta">{hit.projectName}</span>
+              {hit.reason ? <span className="jarvis-result-reason">{hit.reason}</span> : null}
+              <span className="jarvis-result-go">Ouvrir la conversation<Icon name="arrow-right" size={13} /></span>
+            </button>
+          ))}
+        </div>
       ) : null}
 
       {isRunning && exchange.jobId !== null ? (
@@ -415,7 +472,9 @@ function ExchangeView({ exchange, busy, onAskHaiku, onCancel, onOpenResult, onRu
             <button key={result.conversationId} type="button" className="jarvis-result" onClick={() => onOpenResult(result)}>
               <span className="jarvis-result-head">
                 <strong>{result.title}</strong>
+                <Certainty score={result.score} />
                 <span className={`jarvis-status is-${result.status}`}>{STATUS_LABELS[result.status]}</span>
+                {result.archived ? <span className="jarvis-archived"><Icon name="archive" size={11} />Archivée</span> : null}
               </span>
               <span className="jarvis-result-meta">
                 {[result.projectName, result.ticketKey, result.branch].filter(Boolean).join(' · ')}
@@ -433,10 +492,6 @@ function ExchangeView({ exchange, busy, onAskHaiku, onCancel, onOpenResult, onRu
               </span>
             </button>
           ))}
-
-          {job?.route && (job.route.model === 'jev' || (job.route.model === 'local' && job.route.by === 'router')) ? (
-            <button type="button" className="jarvis-ghost" disabled={busy} onClick={onAskHaiku}>Demander à Haiku 5.5</button>
-          ) : null}
 
           {answer.actions.length > 0 ? (
             <div className="jarvis-actions">

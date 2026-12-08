@@ -166,7 +166,6 @@ export function retroPrompt(
       conversations,
       commits,
       tickets: project.tickets.map((ticket) => ({ id: ticket.id, key: ticket.key, title: ticket.title })),
-      todosDone: project.todosDone.map((todo) => todo.title),
       openProblems: problems.map((problem) => ({ id: problem.id, publicId: problem.public_id, title: problem.title })),
     })}`,
   ].join("\n");

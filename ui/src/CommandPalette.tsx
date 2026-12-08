@@ -15,6 +15,7 @@ import type {
   Project,
   SearchResult,
   SkillSummary,
+  ViewedConversation,
   Workflow,
 } from './types'
 import { useDesignPanelSuspend } from './useDesignPanelSuspend'
@@ -35,6 +36,7 @@ interface CommandPaletteProps {
   onAction: (action: PaletteAction) => void | Promise<void>
   instance?: InstanceHealth | null
   onPromotionSelect?: () => void
+  recentConversations?: ViewedConversation[]
 }
 
 interface PaletteItem {
@@ -75,6 +77,7 @@ export function CommandPalette({
   onAction,
   instance,
   onPromotionSelect,
+  recentConversations = [],
 }: CommandPaletteProps) {
   // La palette est globale, donc elle peut s'ouvrir par-dessus le panneau Claude
   // Design. Ce panneau est une webview, une surface de l'OS : sans ce masquage,
@@ -155,6 +158,18 @@ export function CommandPalette({
   const items = useMemo<PaletteItem[]>(() => {
     const next: PaletteItem[] = []
     const add = (item: PaletteItem) => next.push(item)
+    const recentlyViewed = recentConversations
+      .filter((conversation) => matches(query, conversation.title, conversation.project_name, conversation.summary))
+    for (const conversation of recentlyViewed) {
+      add({
+        id: `viewed-${conversation.id}`,
+        group: 'Lues récemment',
+        label: conversation.title,
+        detail: `${conversation.project_name} · ${conversation.summary || 'Sans résumé'}`,
+        run: () => onConversationSelect(conversation.project_id, conversation.id),
+      })
+    }
+    const shownConversationIds = new Set(recentlyViewed.map((conversation) => conversation.id))
     if (instance?.instance === 'dev' && onPromotionSelect && matches(query, 'Promouvoir cette version', 'Instance stable')) {
       add({
         id: 'action-promote',
@@ -165,11 +180,11 @@ export function CommandPalette({
       })
     }
     const views: Array<readonly [PaletteView, string, string]> = [
-      ['dashboard', 'Projet', 'Tickets, tâches, Sentry'],
+      ['dashboard', 'Projet', 'Tickets du projet'],
       ['report', 'Rapport', 'Rapport d’activité, usage des fonctions'],
       ['settings', 'Réglages', 'Apparence, taille du texte, modèles, intégrations'],
       ...(window.__TAURI__ ? [['design', 'Claude Design', 'claude.ai/design dans la fenêtre'] as const] : []),
-      ['fleet', 'Activité', 'En cours et à lire, tous projets'],
+      ['fleet', 'Activité', 'En cours, à lire et lues récemment, tous projets'],
       ['routines', 'Automatisations', 'Planifiées et à la demande'],
       ['library', 'Skills', 'Compétences et prompts disponibles'],
       ['memory', 'Mémoire', 'Fichiers de mémoire persistante Claude'],
@@ -198,18 +213,6 @@ export function CommandPalette({
     for (const project of projects.filter((item) => matches(query, item.name, item.path)).slice(0, 8)) {
       add({ id: `project-${project.id}`, group: 'Projet', label: project.name, detail: project.path, run: () => onProjectSelect(project) })
     }
-    if (!query.trim()) {
-      for (const conversation of conversations.slice(0, 10)) {
-        const project = projects.find((item) => item.id === conversation.project_id)
-        add({
-          id: `conversation-${conversation.id}`,
-          group: 'Conversation récente',
-          label: conversation.title,
-          detail: `${conversation.summary || 'Sans résumé'} · ${project?.name ?? 'Projet'} · ${conversation.provider} ${conversation.model}`,
-          run: () => onConversationSelect(conversation.project_id, conversation.id),
-        })
-      }
-    }
     const groupedResults = new Map<string, SearchResult[]>()
     for (const result of results) {
       const group = groupedResults.get(result.conversationId) ?? []
@@ -218,7 +221,7 @@ export function CommandPalette({
     }
     for (const resultGroup of groupedResults.values()) {
       const firstResult = resultGroup[0]
-      if (!firstResult) continue
+      if (!firstResult || shownConversationIds.has(firstResult.conversationId)) continue
       const project = projects.find((item) => item.id === firstResult.projectId)
       const conversation = conversations.find((item) => item.id === firstResult.conversationId)
       const kinds = [...new Set(resultGroup.map((result) => result.kind))]
@@ -261,7 +264,7 @@ export function CommandPalette({
       }
     }
     return next
-  }, [conversations, currentConversation, currentProject, instance, onAction, onConversationSelect, onProjectSelect, onPromotionSelect, onSkillLaunch, onViewSelect, projects, query, results, skills, workflows])
+  }, [conversations, currentConversation, currentProject, instance, onAction, onConversationSelect, onProjectSelect, onPromotionSelect, onSkillLaunch, onViewSelect, projects, query, recentConversations, results, skills, workflows])
 
   async function execute(item: PaletteItem) {
     if (busyId) return

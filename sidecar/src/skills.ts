@@ -435,12 +435,11 @@ export class SkillInventory {
       `--- FIN SKILL ${skill.name} ---`,
     ].join("\n"));
     return [
+      prompt,
       "[Skills demandés explicitement via Pupitre]",
-      "Applique les instructions des SKILL.md ci-dessous à la demande utilisateur.",
+      "Applique les instructions des SKILL.md ci-dessous à la demande de l'utilisateur, en tête de ce message.",
       "Le pont v1 ne joint volontairement ni scripts, ni références, ni assets.",
       ...contexts,
-      "[Demande utilisateur]",
-      prompt,
     ].join("\n\n");
   }
 

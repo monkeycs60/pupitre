@@ -1,9 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import type { FleetItem, UnreadConversation } from './types'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import type { FleetItem, UnreadConversation, ViewedConversation } from './types'
 import { ProviderMark } from './ProviderMark'
 import { useNow } from './useNow'
+import { useWindowActive } from './idleLoops'
+import { morphFromTrigger } from './morph'
 import { formatShortDuration } from './formatActiveDuration'
-import { toolPresentation, type ToolPresentation } from './toolPresentation'
+import { toolPresentation, type ToolCategory, type ToolPresentation } from './toolPresentation'
+import { Icon, type IconName } from './Icon'
 
 const KIND_LABELS: Record<FleetItem['kind'], string> = {
   turn: 'Tour',
@@ -11,17 +14,27 @@ const KIND_LABELS: Record<FleetItem['kind'], string> = {
   routine: 'Routine',
 }
 
-const BOARD_WIDTH = 440
+const TOOL_ICONS: Record<ToolCategory, IconName> = {
+  command: 'terminal',
+  read: 'file',
+  search: 'search',
+  edit: 'code',
+  web: 'external',
+  agent: 'orchestrate',
+  other: 'bolt',
+}
+
+const BOARD_MIN_WIDTH = 480
+const BOARD_PILL_INSET = 30
+const BOARD_HEAD_HEIGHT = 36
+const BOARD_MARGIN = 8
+const CASCADE_STEPS = 8
+
+type BoardTab = 'activity' | 'viewed'
 
 function since(value: string, now: number): string {
   const at = Date.parse(value)
   return Number.isNaN(at) ? '' : formatShortDuration(now - at)
-}
-
-function byProject<T>(items: T[], projectOf: (item: T) => string): Array<[string, T[]]> {
-  const groups = new Map<string, T[]>()
-  for (const item of items) groups.set(projectOf(item), [...groups.get(projectOf(item)) ?? [], item])
-  return [...groups]
 }
 
 function toolLine(item: FleetItem): ToolPresentation | null {
@@ -29,29 +42,140 @@ function toolLine(item: FleetItem): ToolPresentation | null {
   return toolPresentation({ kind: 'tool', id: item.id, toolId: item.id, toolName: item.lastTool.toolName, input: item.lastTool.input, images: [] })
 }
 
-export function FleetIsland({ items, unread, open, onOpenChange, onOpenRunning, onOpenUnread, onReadAll }: {
+function latestOf(unread: UnreadConversation[]): UnreadConversation | undefined {
+  return unread.reduce<UnreadConversation | undefined>(
+    (latest, item) => latest === undefined || item.updated_at > latest.updated_at ? item : latest,
+    undefined,
+  )
+}
+
+function activityLabel(running: number, unread: number): string {
+  const parts = [running > 0 ? `${running} en cours` : null, unread > 0 ? `${unread} à lire` : null].filter(Boolean)
+  return `Activité : ${parts.length > 0 ? parts.join(', ') : 'lues récemment'}`
+}
+
+function moveRowFocus(root: HTMLElement | null, event: ReactKeyboardEvent) {
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+  const rows = [...root?.querySelectorAll<HTMLButtonElement>('.activity-board-target') ?? []]
+  if (rows.length === 0) return
+  event.preventDefault()
+  const index = rows.indexOf(document.activeElement as HTMLButtonElement)
+  const next = event.key === 'ArrowDown'
+    ? (index < 0 ? 0 : Math.min(index + 1, rows.length - 1))
+    : (index < 0 ? rows.length - 1 : Math.max(index - 1, 0))
+  rows[next]!.focus()
+}
+
+const UNREAD_PING_MS = 15_000
+const UNREAD_BUMP_MS = 1_500
+
+export function FleetIsland({ items, unread, recent, recentError = false, open, shortcutPresses = 0, switchIndex = null, onOpenChange, onRecentRefresh, onOpenRunning, onOpenUnread, onOpenViewed, onRead, onReadAll }: {
   items: FleetItem[]
   unread: UnreadConversation[]
+  recent: ViewedConversation[] | null
+  recentError?: boolean
   open: boolean
+  shortcutPresses?: number
+  switchIndex?: number | null
   onOpenChange: (open: boolean) => void
+  onRecentRefresh?: () => void
   onOpenRunning: (item: FleetItem) => void
   onOpenUnread: (item: UnreadConversation) => void
+  onOpenViewed: (item: ViewedConversation) => void
+  onRead?: (item: UnreadConversation) => Promise<void>
   onReadAll: () => Promise<void>
 }) {
   const [readingAll, setReadingAll] = useState(false)
+  const [readingId, setReadingId] = useState<string | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const pillRef = useRef<HTMLButtonElement>(null)
   const [position, setPosition] = useState<CSSProperties | null>(null)
+  const [chosenTab, setChosenTab] = useState<BoardTab>('activity')
+  const [seen, setSeen] = useState({ open, presses: shortcutPresses })
+  const [focusFirstRow, setFocusFirstRow] = useState(false)
   const now = useNow(1000)
+  const windowActive = useWindowActive()
+  const [unreadSeen, setUnreadSeen] = useState({ count: unread.length, bumps: 0, bumpedAt: -Infinity })
+  if (unreadSeen.count !== unread.length) {
+    setUnreadSeen(unread.length > unreadSeen.count
+      ? { count: unread.length, bumps: unreadSeen.bumps + 1, bumpedAt: Date.now() }
+      : { ...unreadSeen, count: unread.length })
+  }
+  const bumped = now - unreadSeen.bumpedAt < UNREAD_BUMP_MS
   const lead = items[0]
-  const visible = items.length > 0 || unread.length > 0
+  const latestUnread = lead ? undefined : latestOf(unread)
+  const busy = items.length > 0 || unread.length > 0
+  const switching = switchIndex !== null
+  const boardOpen = open || switching
+  const tab = switching ? 'viewed' : chosenTab
+  const label = activityLabel(items.length, unread.length)
+
+  if (seen.open !== open || seen.presses !== shortcutPresses) {
+    const pressed = seen.presses !== shortcutPresses
+    setSeen({ open, presses: shortcutPresses })
+    if (open && !seen.open) {
+      setChosenTab(busy ? 'activity' : 'viewed')
+      setFocusFirstRow(pressed)
+    } else if (open && pressed) {
+      setChosenTab(chosenTab === 'activity' ? 'viewed' : 'activity')
+      setFocusFirstRow(true)
+    }
+  }
+
+  const boardRef = useRef<HTMLDivElement>(null)
+  const [boardWasOpen, setBoardWasOpen] = useState(boardOpen)
+  const [boardClosing, setBoardClosing] = useState(false)
+  if (boardWasOpen !== boardOpen) {
+    setBoardWasOpen(boardOpen)
+    setBoardClosing(!boardOpen && position !== null)
+  }
+  const boardShown = (boardOpen || boardClosing) && position !== null
 
   useLayoutEffect(() => {
-    if (!open || pillRef.current === null) return setPosition(null)
+    const board = boardRef.current
+    const pill = pillRef.current
+    if (!board || !pill || !boardShown) return
+    const animation = morphFromTrigger(board, pill, boardClosing ? 'out' : 'in', 0.5, false)
+    if (boardClosing) {
+      const close = () => {
+        setBoardClosing(false)
+        setPosition(null)
+      }
+      if (!animation) close()
+      else animation.finished.then(close, () => {})
+    }
+    return () => animation?.cancel()
+  }, [boardShown, boardClosing])
+
+  useLayoutEffect(() => {
+    if (!boardOpen) return
+    if (pillRef.current === null) return setPosition(null)
     const box = pillRef.current.getBoundingClientRect()
-    const centered = box.left + box.width / 2 - BOARD_WIDTH / 2
-    setPosition({ left: Math.max(8, Math.min(centered, window.innerWidth - BOARD_WIDTH - 8)), top: box.bottom + 8 })
-  }, [open, visible])
+    const width = Math.min(Math.max(BOARD_MIN_WIDTH, box.width + 2 * BOARD_PILL_INSET), window.innerWidth - 2 * BOARD_MARGIN)
+    const centered = box.left + box.width / 2 - width / 2
+    const top = Math.round(box.top + box.height / 2 - BOARD_HEAD_HEIGHT / 2)
+    setPosition({
+      left: Math.max(BOARD_MARGIN, Math.min(centered, window.innerWidth - width - BOARD_MARGIN)),
+      top,
+      width,
+      '--activity-board-max-height': `${window.innerHeight - top - 2 * BOARD_MARGIN}px`,
+    } as CSSProperties)
+  }, [boardOpen, busy])
+
+  useEffect(() => {
+    if (boardOpen && tab === 'viewed') onRecentRefresh?.()
+  }, [boardOpen, tab, onRecentRefresh])
+
+  useEffect(() => {
+    if (!open || !focusFirstRow) return
+    const root = rootRef.current
+    const loading = tab === 'viewed' && recent === null
+    const target = root?.querySelector<HTMLButtonElement>('.activity-board-target')
+      ?? (loading ? null : root?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]'))
+    if (!target) return
+    setFocusFirstRow(false)
+    target.focus()
+  }, [open, focusFirstRow, position, recent, tab])
 
   useEffect(() => {
     if (!open) return
@@ -69,90 +193,176 @@ export function FleetIsland({ items, unread, open, onOpenChange, onOpenRunning, 
     }
   }, [open, onOpenChange])
 
-  if (!visible) return null
+  const runningIds = new Set(items.map((item) => item.conversationId))
+  const unreadIds = new Set(unread.map((item) => item.id))
+  let cascadeStep = 0
+  const cascade = () => ({ '--cascade-step': Math.min(cascadeStep++, CASCADE_STEPS) } as CSSProperties)
+
+  const summary: ReactNode = (
+    <>
+      {lead ? <span className="live-dot" aria-hidden="true" /> : null}
+      {lead || latestUnread ? (
+        <>
+          <span className="fleet-island-project">{lead?.projectName ?? latestUnread?.project_name}</span>
+          <span className="fleet-island-title">{lead?.title ?? latestUnread?.title}</span>
+        </>
+      ) : (
+        <>
+          <Icon name="history" size={14} className="fleet-island-history" />
+          <span className="fleet-island-title">Lues récemment</span>
+        </>
+      )}
+      {lead ? <span className="fleet-island-time">{since(lead.startedAt, now)}</span> : null}
+      {items.length > 1 ? <span className="fleet-island-more" title={`${items.length} en cours`}>+{items.length - 1}</span> : null}
+      {unread.length > 0 ? (
+        <span key={`unread-${unreadSeen.bumps}`} className={`fleet-island-badge${bumped ? ' is-bumped' : ''}`}>
+          <i aria-hidden="true" />
+          {unread.length} à lire
+          {windowActive ? <span className="fleet-island-ping" key={Math.floor(now / UNREAD_PING_MS)} aria-hidden="true" /> : null}
+        </span>
+      ) : null}
+    </>
+  )
+
+  function readOne(item: UnreadConversation) {
+    if (!onRead) return
+    setReadingId(item.id)
+    void onRead(item).finally(() => setReadingId(null))
+  }
 
   return (
-    <div className="fleet-island-wrap" ref={rootRef}>
-      <button
-        ref={pillRef}
-        type="button"
-        className={`fleet-island${lead ? '' : ' is-idle'}`}
-        onClick={() => onOpenChange(!open)}
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        title="Activité : en cours et à lire"
-      >
-        {lead ? (
-          <>
-            <span className="fleet-island-dot" aria-hidden="true" />
-            <ProviderMark provider={lead.provider} className="fleet-island-provider" />
-            <span className="fleet-island-title"><strong>{lead.projectName}</strong> · {lead.title}</span>
-            <span className="fleet-island-time">{since(lead.startedAt, now)}</span>
-          </>
-        ) : <span className="fleet-island-title">Réponses à lire</span>}
-        {items.length > 1 ? <span className="fleet-island-badge is-running" title={`${items.length} en cours`}>{items.length}</span> : null}
-        {unread.length > 0 ? <span className="fleet-island-badge is-unread" title={`${unread.length} à lire`}>{unread.length}</span> : null}
-      </button>
-      {open && position ? (
-        <div className="activity-board" role="dialog" aria-label="Activité" style={position}>
-          <section className="activity-board-section">
-            <header>
-              <span className="activity-board-dot is-running" aria-hidden="true" />
-              <h2>En cours</h2>
-              <span className="activity-board-count is-running">{items.length}</span>
-            </header>
-            {items.length === 0 ? <p className="activity-board-empty">Aucun agent ne travaille.</p> : byProject(items, (item) => item.projectName).map(([project, group]) => (
-              <div key={project} className="activity-board-group">
-                <span className="activity-board-project">{project}{group.length > 1 ? <span className="activity-board-project-count">{group.length}</span> : null}</span>
-                {group.map((item) => {
-                  const tool = toolLine(item)
-                  return (
-                    <button key={item.id} type="button" className="activity-board-row" onClick={() => { onOpenChange(false); onOpenRunning(item) }}>
-                      <ProviderMark provider={item.provider} className="activity-board-provider" />
-                      <span className="activity-board-text">
-                        <strong>{item.title}</strong>
-                        {tool ? (
-                          <span className={`activity-board-tool is-${tool.category}`} title={tool.detail}>
-                            <span className="activity-board-tool-label">{tool.label}</span>
-                            {tool.detail ? <span className="activity-board-tool-detail">{tool.detail}</span> : null}
+    <div className="fleet-island-wrap" ref={rootRef} onKeyDown={open && !switching ? (event) => moveRowFocus(rootRef.current, event) : undefined}>
+      <span className={`fleet-island-shell${boardShown ? ' is-covered' : lead ? ' comet is-ink' : ''}`}>
+        <button
+          ref={pillRef}
+          type="button"
+          className={`fleet-island${lead ? ' is-running' : latestUnread ? ' is-unread' : ' is-quiet'}`}
+          onClick={() => onOpenChange(!open)}
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          aria-label={label}
+          title="Activité : en cours, à lire et lues récemment (Ctrl Maj L, puis Ctrl Maj L pour changer d'onglet) · Ctrl Tab : conversation précédente, Ctrl maintenu pour parcourir"
+        >
+          {summary}
+        </button>
+      </span>
+      {boardShown ? (
+        <div className="activity-board-frame" style={position ?? undefined}>
+          <div ref={boardRef} className={`activity-board${boardClosing ? ' is-closing' : ''}`} role="dialog" aria-label="Activité">
+            <button type="button" className="activity-board-head" aria-expanded="true" aria-label={label} onClick={() => onOpenChange(false)}>
+              {summary}
+              <Icon name="chevron-up" size={14} className="activity-board-chevron" />
+            </button>
+            <div className="activity-board-bar activity-board-cascade" style={cascade()}>
+              <div className="activity-board-tabs" role="tablist" aria-label="Afficher">
+                <button type="button" role="tab" aria-selected={tab === 'activity'} onClick={() => setChosenTab('activity')}>
+                  Activité{busy ? <> <span>{items.length + unread.length}</span></> : null}
+                </button>
+                <button type="button" role="tab" aria-selected={tab === 'viewed'} onClick={() => setChosenTab('viewed')}>
+                  Lues récemment
+                </button>
+              </div>
+              <kbd className="activity-board-shortcut" title="Passer d'un onglet à l'autre">Ctrl Maj L</kbd>
+            </div>
+            <div className="activity-board-scroll">
+              {tab === 'viewed' ? (
+                <section className="activity-board-recent" aria-label="Lues récemment">
+                  {recent === null ? <p className="activity-board-empty activity-board-cascade" style={cascade()}>{recentError ? 'Historique indisponible.' : 'Chargement…'}</p>
+                    : recent.length === 0 ? <p className="activity-board-empty activity-board-cascade" style={cascade()}>Aucune autre conversation lue.</p>
+                    : recent.map((item, index) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className={`activity-recent activity-board-target activity-board-cascade${index === switchIndex ? ' is-switch-target' : ''}`}
+                        style={cascade()}
+                        aria-current={index === switchIndex ? 'true' : undefined}
+                        onClick={() => { onOpenChange(false); onOpenViewed(item) }}
+                      >
+                        <ProviderMark provider={item.provider} className="activity-recent-provider" />
+                        <span className="activity-recent-text">
+                          <strong>{item.title}</strong>
+                          <span className="activity-recent-meta">
+                            {item.project_name ? <span className="activity-recent-project">{item.project_name}</span> : null}
+                            {runningIds.has(item.id) ? <span className="activity-board-viewed-state is-running">en cours</span>
+                              : unreadIds.has(item.id) ? <span className="activity-board-viewed-state is-unread">nouvelle réponse</span> : null}
+                            {item.summary && item.summary !== item.title ? <> · {item.summary}</> : null}
                           </span>
-                        ) : <span className="activity-board-meta">{KIND_LABELS[item.kind]} · {item.lastEvent}</span>}
+                        </span>
+                        <span className="activity-recent-time">il y a {since(item.viewed_at, now)}</span>
+                      </button>
+                    ))}
+                </section>
+              ) : (
+                <>
+                  <div className="activity-board-label is-running activity-board-cascade" style={cascade()}>
+                    <span className="live-dot" aria-hidden="true" />
+                    En cours
+                  </div>
+                  {items.length === 0 ? <p className="activity-board-empty activity-board-cascade" style={cascade()}>Aucun agent ne travaille.</p> : items.map((item) => {
+                    const tool = toolLine(item)
+                    return (
+                      <div key={item.id} className="activity-card-shell comet is-ink no-glow activity-board-cascade" style={cascade()}>
+                        <button type="button" className="activity-card is-running activity-board-target" onClick={() => { onOpenChange(false); onOpenRunning(item) }}>
+                          <span className="activity-card-meta">
+                            <span className="activity-card-project">{item.projectName}</span>
+                            <ProviderMark provider={item.provider} className="activity-card-provider" />
+                            <span className="activity-card-time">{since(item.startedAt, now)}</span>
+                          </span>
+                          <span className="activity-card-title">{item.title}</span>
+                          <span className="activity-card-tool" title={tool?.detail}>
+                            <Icon name={tool ? TOOL_ICONS[tool.category] : 'terminal'} size={14} />
+                            <span className="activity-card-tool-text">
+                              {tool ? <>{tool.label}{tool.detail ? <span className="activity-card-tool-detail">{tool.detail}</span> : null}</>
+                                : `${KIND_LABELS[item.kind]} · ${item.lastEvent}`}
+                            </span>
+                          </span>
+                        </button>
+                      </div>
+                    )
+                  })}
+                  <div className="activity-board-label is-unread activity-board-cascade" style={cascade()}>
+                    <i className="activity-board-dot" aria-hidden="true" />
+                    Terminé, à lire
+                    {unread.length > 1 ? (
+                      <button type="button" className="activity-board-read-all" disabled={readingAll} onClick={() => {
+                        setReadingAll(true)
+                        void onReadAll().finally(() => setReadingAll(false))
+                      }}>Tout marquer comme lu</button>
+                    ) : null}
+                  </div>
+                  {unread.length === 0 ? <p className="activity-board-empty activity-board-cascade" style={cascade()}>Tout est lu.</p> : unread.map((item) => (
+                    <article key={item.id} className="activity-card is-unread activity-board-cascade" style={cascade()}>
+                      <span className="activity-card-meta">
+                        <span className="activity-card-project">{item.project_name}</span>
+                        <ProviderMark provider={item.provider} className="activity-card-provider" />
+                        <span className="activity-card-time">il y a {since(item.updated_at, now)}</span>
                       </span>
-                      <span className="activity-board-time">{since(item.startedAt, now)}</span>
-                    </button>
-                  )
-                })}
-              </div>
-            ))}
-          </section>
-          <section className="activity-board-section">
-            <header>
-              <span className="activity-board-dot is-unread" aria-hidden="true" />
-              <h2>Terminé, à lire</h2>
-              {unread.length > 1 ? (
-                <button type="button" className="activity-board-read-all" disabled={readingAll} onClick={() => {
-                  setReadingAll(true)
-                  void onReadAll().finally(() => setReadingAll(false))
-                }}>Tout marquer comme lu</button>
-              ) : null}
-              <span className="activity-board-count is-unread">{unread.length}</span>
-            </header>
-            {unread.length === 0 ? <p className="activity-board-empty">Tout est lu.</p> : byProject(unread, (item) => item.project_name).map(([project, group]) => (
-              <div key={project} className="activity-board-group">
-                <span className="activity-board-project">{project}{group.length > 1 ? <span className="activity-board-project-count">{group.length}</span> : null}</span>
-                {group.map((item) => (
-                  <button key={item.id} type="button" className="activity-board-row" onClick={() => { onOpenChange(false); onOpenUnread(item) }}>
-                    <ProviderMark provider={item.provider} className="activity-board-provider" />
-                    <span className="activity-board-text">
-                      <strong>{item.title}</strong>
-                      {item.summary ? <span className="activity-board-meta">{item.summary}</span> : null}
-                    </span>
-                    <span className="activity-board-time">il y a {since(item.updated_at, now)}</span>
-                  </button>
-                ))}
-              </div>
-            ))}
-          </section>
+                      <button type="button" className="activity-card-title activity-board-target" onClick={() => { onOpenChange(false); onOpenUnread(item) }}>
+                        {item.title}
+                      </button>
+                      {item.summary ? <p className="activity-card-summary">{item.summary}</p> : null}
+                      <div className="activity-card-actions">
+                        <button type="button" className="activity-card-open" onClick={() => { onOpenChange(false); onOpenUnread(item) }}>Lire</button>
+                        {onRead ? (
+                          <button type="button" className="activity-card-dismiss" disabled={readingId === item.id} onClick={() => readOne(item)}>Marquer lu</button>
+                        ) : null}
+                      </div>
+                    </article>
+                  ))}
+                </>
+              )}
+            </div>
+            {switching ? (
+              <p className="activity-board-foot activity-board-cascade" style={cascade()}>
+                <span><kbd>Tab</kbd> suivante · relâcher <kbd>Ctrl</kbd> pour ouvrir · <kbd>Échap</kbd> annuler</span>
+              </p>
+            ) : (
+              <p className="activity-board-foot activity-board-cascade" style={cascade()}>
+                <span><kbd>Ctrl Tab</kbd> conversation précédente</span>
+                <span>Ctrl maintenu pour parcourir</span>
+              </p>
+            )}
+          </div>
         </div>
       ) : null}
     </div>

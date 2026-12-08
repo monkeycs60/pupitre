@@ -1,8 +1,10 @@
 import { CitedFilesAction } from './FileCitation'
-import { memo, useState, type ReactNode } from 'react'
+import { memo, useContext, useState, type ReactNode } from 'react'
+import { ActionFormatContext } from './actionHeadings'
 import Markdown from './Markdown'
 import { ConversationMentionText } from './ConversationMentionText'
 import { eventIdOfBlock, type EventBlock } from './eventBlocks'
+import { Icon } from './Icon'
 import type { Attachment } from './types'
 import { mediaUrl } from './transport'
 import { useNow } from './useNow'
@@ -12,6 +14,7 @@ import { sendMessage } from './api'
 import { toolPresentation } from './toolPresentation'
 import { toolDiff } from './toolDiff'
 import { ToolDiffView } from './ToolDiffView'
+import { UserAvatar, messageDayTime } from './UserAvatar'
 
 interface EventViewProps {
   block: EventBlock
@@ -23,6 +26,19 @@ interface EventViewProps {
   resendConversationId?: string
   /** Le tour a sa ligne repliée, qui porte déjà l'état et la durée. */
   turnFolded?: boolean
+}
+
+const FRESH_MESSAGE_MS = 8000
+
+function isFreshMessage(iso: string | undefined): boolean {
+  const sentAt = iso ? Date.parse(iso) : Number.NaN
+  return Number.isFinite(sentAt) && Date.now() - sentAt < FRESH_MESSAGE_MS
+}
+
+function MessageTime({ iso }: { iso: string }) {
+  const label = messageDayTime(iso)
+  if (label === null) return null
+  return <time className="message-time" dateTime={iso}>{label}</time>
 }
 
 export function ImageGallery({
@@ -224,11 +240,11 @@ function TurnFooter({ block, action, resendConversationId, folded }: {
     : ACTIVITY_LABELS[block.activity ?? 'thinking']
   const showState = !folded
   const hasMeta = showState || block.origin !== undefined || block.subtaskCount !== undefined || action != null
-  if (!block.files && !isError && !hasMeta) return null
+  if ((!block.files || folded) && !isError && !hasMeta) return null
 
   return (
     <footer className="turn-footer">
-      {block.files ? <TurnFiles files={block.files} /> : null}
+      {block.files && !folded ? <TurnFiles files={block.files} /> : null}
       {isError ? (
         <div className="turn-error" role="alert">
           <div>
@@ -290,7 +306,7 @@ const TOOL_ELAPSED_VISIBLE_MS = 3000
 
 const TOOL_OUTPUT_TAIL_LINES = 20
 
-function ToolOutput({ output }: { output: string }) {
+export function ToolOutput({ output }: { output: string }) {
   const [full, setFull] = useState(false)
   const lines = output.replace(/\x1b\[[0-9;]*m/g, '').replace(/\s+$/, '').split('\n')
   const hidden = full ? 0 : Math.max(0, lines.length - TOOL_OUTPUT_TAIL_LINES)
@@ -307,7 +323,7 @@ function ToolOutput({ output }: { output: string }) {
   )
 }
 
-function readableOutput(output: string | undefined): string {
+export function readableOutput(output: string | undefined): string {
   const trimmed = output?.trim() ?? ''
   if (!trimmed.startsWith('[{')) return trimmed
   try {
@@ -369,6 +385,27 @@ function ToolActivity({ block, onImageOpen, onImageLoad }: {
   )
 }
 
+function SupersededReply({ block, onImageOpen, onImageLoad }: {
+  block: Extract<EventBlock, { kind: 'assistant' }>
+  onImageOpen: EventViewProps['onImageOpen']
+  onImageLoad: EventViewProps['onImageLoad']
+}) {
+  const format = useContext(ActionFormatContext)
+  return (
+    <article className="message-row message-row-assistant" data-event-id={eventIdOfBlock(block.id)}>
+      <details className="superseded-reply">
+        <summary>Première version, remplacée par la réponse suivante</summary>
+        {block.supersededReason ? <p className="superseded-reply-reason">{block.supersededReason}</p> : null}
+        <ActionFormatContext.Provider value={{ ...format, todoHeadings: [], followUpHeadings: [] }}>
+          <div className="message-bubble assistant-message">
+            <Markdown scope={block.id} onImageOpen={onImageOpen} onImageLoad={onImageLoad}>{block.text}</Markdown>
+          </div>
+        </ActionFormatContext.Provider>
+      </details>
+    </article>
+  )
+}
+
 function backgroundTaskStatusLabel(status: string, plural: boolean): string {
   const s = plural ? 's' : ''
   switch (status) {
@@ -388,34 +425,52 @@ export const EventView = memo(EventViewImpl)
 
 function EventViewImpl({ block, live = false, onImageOpen, onImageLoad, turnFooterAction, resendConversationId, turnFolded = false }: EventViewProps) {
   switch (block.kind) {
-    case 'user':
+    case 'user': {
+      if (block.kickoff) return null
+      const caption = block.remote
+        ? (block.steering ? 'Depuis l’app Claude · envoyé pendant le tour' : 'Depuis l’app Claude')
+        : block.steering ? (block.queued ? 'En file : traité après l’étape en cours' : 'Envoyé pendant le tour') : null
       return (
-        <article className="message-row message-row-user" data-event-id={eventIdOfBlock(block.id)}>
-          <div className="message-bubble user-message">
-            {block.steering ? (
-              <span className="message-steering-label">
-                {block.queued ? 'En file : traité après l’étape en cours' : 'Ajouté au tour en cours'}
+        <article className={`message-row message-row-user${isFreshMessage(block.createdAt) ? ' is-fresh' : ''}`} data-event-id={eventIdOfBlock(block.id)}>
+          <div className="message-stack">
+            <div className="message-bubble user-message">
+              {block.createdAt && caption === null ? <MessageTime iso={block.createdAt} /> : null}
+              {block.text ? <ConversationMentionText text={block.text} /> : null}
+              <ImageGallery
+                images={block.images}
+                label="Image jointe"
+                onImageOpen={onImageOpen}
+                onImageLoad={onImageLoad}
+              />
+              <AttachmentList attachments={block.attachments} />
+            </div>
+            {caption !== null ? (
+              <span className="message-caption">
+                {block.createdAt ? <MessageTime iso={block.createdAt} /> : null}
+                {block.remote ? (
+                  <span className="message-remote-label" title="Envoyé depuis claude.ai ou l’app mobile Claude">
+                    <Icon name="phone" size={12} />
+                    {caption}
+                  </span>
+                ) : <span>{caption}</span>}
               </span>
             ) : null}
-            {block.text ? <ConversationMentionText text={block.text} /> : null}
-            <ImageGallery
-              images={block.images}
-              label="Image jointe"
-              onImageOpen={onImageOpen}
-              onImageLoad={onImageLoad}
-            />
-            <AttachmentList attachments={block.attachments} />
           </div>
+          <UserAvatar />
         </article>
       )
+    }
 
     case 'assistant':
+      if (block.supersededReason !== undefined) {
+        return <SupersededReply block={block} onImageOpen={onImageOpen} onImageLoad={onImageLoad} />
+      }
       return (
         <article className="message-row message-row-assistant" data-event-id={eventIdOfBlock(block.id)}>
           {/* Le caret de streaming est un ::after du dernier bloc rendu : il
               suit le texte au caractère près au lieu de flotter dessous. */}
           <div className={`message-bubble assistant-message${block.streaming ? ' is-streaming' : ''}`}>
-            <Markdown scope={block.id} onImageOpen={onImageOpen} onImageLoad={onImageLoad}>{block.text}</Markdown>
+            <Markdown scope={block.id} onImageOpen={onImageOpen} onImageLoad={onImageLoad} streaming={block.streaming === true}>{block.text}</Markdown>
             {block.streaming ? null : <CitedFilesAction text={block.text} />}
           </div>
         </article>

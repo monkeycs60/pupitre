@@ -230,6 +230,7 @@ Applique les conventions du dépôt.
   if (!project) throw new Error("projet fixture absent");
 
   const forCodex = inventory.augmentPrompt("$audit-local inspecte ce diff", project.id);
+  expect(forCodex.startsWith("$audit-local inspecte ce diff\n\n[Skills demandés explicitement via Pupitre]")).toBe(true);
   expect(forCodex).toContain("# Audit projet");
   expect(forCodex).not.toContain("Vérifie les invariants métier");
   expect(forCodex).toContain("$audit-local inspecte ce diff");
