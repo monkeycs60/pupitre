@@ -160,6 +160,7 @@ export function ModelConfigSelector({
   placement = 'top',
 }: ModelConfigSelectorProps) {
   const [panel, setPanel] = useState<Panel>(null)
+  const [providersOpen, setProvidersOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
   // Revenir à un provider redonne le réglage qu'on y avait laissé ; à défaut,
   // le réglage par défaut du provider, qui n'est pas son modèle le plus cher.
@@ -231,7 +232,11 @@ export function ModelConfigSelector({
   }
 
   function chooseProvider(provider: Provider) {
-    if (provider === config.provider) return
+    if (provider === config.provider) {
+      setProvidersOpen((open) => !open)
+      return
+    }
+    setProvidersOpen(false)
     const nextEfforts = PROVIDER_EFFORTS[provider] as readonly string[]
     const effort = lastEffortRef.current[provider]
     onConfigChange({
@@ -262,7 +267,7 @@ export function ModelConfigSelector({
 
   return (
     <div className={`model-strip opens-${placement}`} ref={rootRef} onKeyDown={handleKeyDown}>
-      <div className="model-strip-providers" role="radiogroup" aria-label="Provider">
+      <div className={`model-strip-providers${providersOpen ? ' is-open' : ''}`} role="radiogroup" aria-label="Provider">
         {PROVIDERS.map((provider) => {
           const quota = providerQuota(provider, quotas)
           return (
