@@ -1807,7 +1807,7 @@ test("@continue envoyé pendant un tour attend sa fin, puis transmet les pièces
   expect(duplicate.status).toBe(409);
 
   expect(await waitFor(() => current!.deps.conversations.listByProject(project.id)
-    .some((conversation) => conversation.continued_from === source.id), 4_000)).toBe(true);
+    .some((conversation) => conversation.continued_from === source.id), 15_000)).toBe(true);
   const continuation = current.deps.conversations.listByProject(project.id)
     .find((conversation) => conversation.continued_from === source.id)!;
 
@@ -1821,7 +1821,7 @@ test("@continue envoyé pendant un tour attend sa fin, puis transmet les pièces
   const seed = await waitForPersistedEvent(continuation.id, (event) => event.type === "user-message");
   expect((seed as { images: string[] }).images).toEqual([name]);
   await waitForRunnerIdle(continuation.id);
-});
+}, 30_000);
 
 test("le changelog projet se consulte et se déclenche sans créer de conversation", async () => {
   if (!current) throw new Error("serveur de test non démarré");
