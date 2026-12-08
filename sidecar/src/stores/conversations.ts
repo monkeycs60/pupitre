@@ -300,12 +300,14 @@ export class ConversationStore {
 
   unreadCountsByProject(): Record<string, number> {
     const rows = this.db.query(`
-      SELECT project_id, COUNT(*) AS count
-      FROM conversations
-      WHERE deleted_at IS NULL
-        AND archived = 0
-        AND answered_turn > last_read_turn
-      GROUP BY project_id
+      SELECT c.project_id, COUNT(*) AS count
+      FROM conversations c
+      JOIN projects p ON p.id = c.project_id
+      WHERE c.deleted_at IS NULL
+        AND c.archived = 0
+        AND c.answered_turn > c.last_read_turn
+        AND p.removed_at IS NULL
+      GROUP BY c.project_id
     `).all() as Array<{ project_id: string; count: number | bigint }>;
     return Object.fromEntries(rows.map((row) => [row.project_id, Number(row.count)]));
   }
@@ -319,6 +321,7 @@ export class ConversationStore {
       WHERE c.deleted_at IS NULL
         AND c.archived = 0
         AND c.answered_turn > c.last_read_turn
+        AND p.removed_at IS NULL
       ORDER BY c.updated_at DESC
     `).all() as UnreadConversation[];
     return rows.map((row) => ({ ...row, summary: row.summary || row.title }));
@@ -341,6 +344,7 @@ export class ConversationStore {
       JOIN projects p ON p.id = c.project_id
       WHERE c.deleted_at IS NULL
         AND c.archived = 0
+        AND p.removed_at IS NULL
       ORDER BY v.viewed_at DESC
       LIMIT ?
     `).all(limit) as ViewedConversation[];

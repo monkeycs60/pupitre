@@ -168,7 +168,7 @@ test('les passages Jarvis recentrent le fil au clic, pas quand le fil se met à 
     return Response.json({ error: 'route inattendue' }, { status: 404 })
   }) as typeof fetch
   const centered: Element[] = []
-  const original = HTMLElement.prototype.scrollIntoView
+  const ownScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
   HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { centered.push(this) }
   try {
     const events = [
@@ -202,6 +202,51 @@ test('les passages Jarvis recentrent le fil au clic, pas quand le fil se met à 
     rerender(createElement(Chat, { ...props, highlightEventIds: [3] }))
     expect(centered.filter((element) => element.classList.contains('is-jarvis-hit'))).toHaveLength(2)
   } finally {
-    HTMLElement.prototype.scrollIntoView = original
+    if (ownScroll) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', ownScroll)
+    else delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView
   }
+})
+
+test('le catalogue des documents se lit à l’ouverture et à chaque tour terminé, pas à chaque événement', async () => {
+  const documentReads: string[] = []
+  globalThis.fetch = mock(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url.endsWith('/api/presets')) return Response.json([])
+    if (url.startsWith('/api/documents?')) {
+      documentReads.push(url)
+      return Response.json([])
+    }
+    if (url.includes('/api/projects/project-1/git')) {
+      return Response.json({ branches: [], worktrees: [], commits: [], currentBranch: 'main' })
+    }
+    return Response.json({ error: 'route inattendue' }, { status: 404 })
+  }) as typeof fetch
+  const events = [
+    { id: 1, type: 'user-message' as const, text: 'Prépare le rapport', images: [] },
+    { id: 2, type: 'status' as const, state: 'running' as const },
+  ]
+  const props = {
+    events,
+    connection: 'open' as const,
+    retryAt: null,
+    conversation: { id: 'conv-docs', project_id: 'project-1', title: 'Rapport', provider: 'claude', model: 'haiku' } as never,
+    project,
+    quotas,
+    onConversationCreated: () => undefined,
+    reviewStatus: null,
+    onOpenCode: () => undefined,
+  }
+  const { rerender } = render(createElement(Chat, props))
+  await waitFor(() => expect(documentReads).toHaveLength(1))
+
+  const streaming = [...events, { id: 3, type: 'text-delta' as const, text: 'Je ' }, { id: 4, type: 'text-delta' as const, text: 'commence.' }]
+  rerender(createElement(Chat, { ...props, events: streaming }))
+  rerender(createElement(Chat, { ...props, events: [...streaming, { id: 5, type: 'text-final' as const, text: 'Je commence.' }] }))
+  window.dispatchEvent(new CustomEvent('pupitre:turn-complete', { detail: { conversationId: 'autre-conversation' } }))
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(documentReads).toHaveLength(1)
+
+  window.dispatchEvent(new CustomEvent('pupitre:turn-complete', { detail: { conversationId: 'conv-docs' } }))
+  await waitFor(() => expect(documentReads).toHaveLength(2))
+  expect(documentReads[0]).toBe('/api/documents?conversationId=conv-docs')
 })

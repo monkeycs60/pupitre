@@ -687,3 +687,19 @@ test("liste les messages envoyés dans le projet, du plus ancien au plus récent
   expect(sent[1]?.attachments?.[0]?.originalName).toBe("capture.png");
   expect(convs.sentMessagesByProject(projectId, 1).map((event) => event.text)).toEqual(["regarde la capture"]);
 });
+
+test("un projet retiré de Pupitre ne laisse ni non-lu ni conversation récente", () => {
+  const projects = new ProjectStore(db);
+  const removedId = projects.create({ name: "retiré", path: "/tmp/retire" }).id;
+  const kept = convs.create({ projectId, provider: "claude", model: "opus", firstMessage: "gardée" });
+  const gone = convs.create({ projectId: removedId, provider: "claude", model: "opus", firstMessage: "partie" });
+  db.query("UPDATE conversations SET answered_turn = 2, last_read_turn = 0").run();
+  convs.markViewed(kept.id, "2026-12-08T10:00:00.000Z");
+  convs.markViewed(gone.id, "2026-12-08T11:00:00.000Z");
+
+  projects.remove(removedId);
+
+  expect(convs.listUnread().map((row) => row.id)).toEqual([kept.id]);
+  expect(convs.unreadCountsByProject()).toEqual({ [projectId]: 1 });
+  expect(convs.listViewed(8).map((row) => row.id)).toEqual([kept.id]);
+});

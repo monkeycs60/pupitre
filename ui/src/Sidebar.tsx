@@ -905,7 +905,6 @@ export const Sidebar = memo(function Sidebar({
     const updated = { ...conversation, last_read_turn: lastReadTurn }
     setConversations((current) => current.map((item) => item.id === conversation.id ? updated : item))
     onConversationSelect(updated)
-    void markConversationRead(conversation.id, lastReadTurn).catch(() => {})
   }
 
   async function handleConversationPin(conversation: Conversation) {

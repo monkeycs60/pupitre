@@ -101,6 +101,8 @@ test("une copie part de la session source, sans process préchauffé ni reprise 
   const args = lignes(argsFile);
   const at = args.indexOf("-r");
   expect(args.slice(at, at + 3)).toEqual(["-r", "S-source", "--fork-session"]);
+  const deadline = Date.now() + 3_000;
+  while (lancements() < 2 && Date.now() < deadline) await Bun.sleep(10);
   expect(lancements()).toBe(2);
 
   await tour({ cliSessionId: "S-persistant" });

@@ -32,7 +32,7 @@ import type {
   SubtaskStatus,
 } from './types'
 import { ContextGauge } from './ContextGauge'
-import type { ConnectionState } from './useConversationEvents'
+import { useLiveTurnCount, type ConnectionState } from './useConversationEvents'
 import { useNow } from './useNow'
 import { appendDebriefQuestionPrompt } from './debriefQuestion'
 import type { DebriefBlock } from './groupEvents'
@@ -375,17 +375,19 @@ export function Chat({
   const [subtaskStatuses, setSubtaskStatuses] = useState<
     Record<string, SubtaskStatus>
   >({})
+  const conversationId = conversation?.id ?? null
+  const settledTurns = useLiveTurnCount(conversationId)
   useEffect(() => {
     const controller = new AbortController()
-    if (conversation === null) {
+    if (conversationId === null) {
       setConversationDocuments([])
       return () => controller.abort()
     }
-    void listDocuments({ conversationId: conversation.id }, controller.signal)
+    void listDocuments({ conversationId }, controller.signal)
       .then(setConversationDocuments)
       .catch(() => {})
     return () => controller.abort()
-  }, [conversation?.id, events.length])
+  }, [conversationId, settledTurns])
 
   const conversationAssets = useMemo(() => {
     const collected = collectConversationAssets(events)
