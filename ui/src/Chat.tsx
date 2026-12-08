@@ -224,7 +224,7 @@ function ReconnectBanner({ retryAt }: { retryAt: number | null }) {
   )
 }
 
-const THREAD_ENTER_MS = 900
+const THREAD_ENTER_MS = 700
 
 export function Chat({
   events,

@@ -863,7 +863,7 @@ button.titlebar-instance {
   color: var(--text-muted);
   font-size: var(--text-sm);
   white-space: nowrap;
-  animation: rise-in 550ms cubic-bezier(0.2, 0.8, 0.2, 1) 180ms both;
+  animation: rise-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) 100ms both;
 }
 
 .conversation-meta:empty {
@@ -1064,7 +1064,7 @@ button.titlebar-instance {
 /* Au changement de conversation, le titre sort du flou mot à mot. */
 .title-word {
   display: inline-block;
-  animation: word-in 500ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation: word-in 420ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {

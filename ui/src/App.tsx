@@ -643,6 +643,12 @@ function App() {
   const stableStartFromContext = useStableHandler(handleStartFromContext)
   const stableConversationClosed = useStableHandler(handleConversationClosed)
   const handleSidebarRead = useStableHandler(() => setRailReadVersion((current) => current + 1))
+  const stableSectionSelect = useStableHandler((section: ProjectSection | null) => {
+    setMobileNavigationOpen(false)
+    track('project.tab', { tab: section ?? 'conversations' }, selectedProject?.id ?? null)
+    if (section === null) handleConversationsSelect()
+    else openProjectSection(section)
+  })
   const handleRailProjectUpdated = useStableHandler((project: Project) => {
     setSelectedProject((current) => (current?.id === project.id ? project : current))
   })
@@ -1176,12 +1182,7 @@ function App() {
         selectedConversation={selectedConversation}
         nudges={nudges.items}
         activeSection={projectSurface?.section ?? null}
-        onSectionSelect={(section) => {
-          setMobileNavigationOpen(false)
-          track('project.tab', { tab: section ?? 'conversations' }, selectedProject?.id ?? null)
-          if (section === null) handleConversationsSelect()
-          else openProjectSection(section)
-        }}
+        onSectionSelect={stableSectionSelect}
         onProjectSelect={stableProjectSelect}
         onConversationSelect={stableConversationSelect}
         onConversationCreate={stableConversationCreate}

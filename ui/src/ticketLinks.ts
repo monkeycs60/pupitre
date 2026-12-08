@@ -89,6 +89,15 @@ export function ticketLinksIndex(
 
 const EMPTY_INDEX = new Map<string, TicketLinks>()
 
+export function sameTicketLinks(left: Map<string, TicketLinks>, right: Map<string, TicketLinks>): boolean {
+  if (left.size !== right.size) return false
+  for (const [key, links] of right) {
+    const other = left.get(key)
+    if (other === undefined || JSON.stringify(other) !== JSON.stringify(links)) return false
+  }
+  return true
+}
+
 /** Le tableau de bord se lit en base côté sidecar : l'appel est bon marché,
  *  un chargement par projet suffit. */
 export function useTicketLinks(projectId: string | undefined): Map<string, TicketLinks> {
@@ -103,7 +112,9 @@ export function useTicketLinks(projectId: string | undefined): Map<string, Ticke
     let failedAttempts = 0
     const controller = new AbortController()
     const apply = (payload: DashboardPayload) => {
-      if (!ignore) setIndex(ticketLinksIndex(payload))
+      if (ignore) return
+      const next = ticketLinksIndex(payload)
+      setIndex((current) => (sameTicketLinks(current, next) ? current : next))
     }
     const connect = () => {
       if (ignore) return

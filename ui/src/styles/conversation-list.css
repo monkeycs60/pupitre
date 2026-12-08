@@ -1214,8 +1214,8 @@ a.port-chip:hover {
 .sidebar.is-entering .navigation-list > .conv-day-card,
 .sidebar.is-entering .conv-section > .conv-section-label,
 .sidebar.is-entering .conv-section > .navigation-row {
-  animation: slide-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
-  animation-delay: calc(100ms + var(--enter-rank, 0) * 15ms);
+  animation: slide-in 360ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: calc(40ms + var(--enter-rank, 0) * 15ms);
 }
 
 .sidebar.is-entering .conv-day-card > .conv-section-label,

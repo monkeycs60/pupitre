@@ -148,7 +148,7 @@ function RevealedWords({ text }: { text: string }) {
     <>
       {text.split(/(\s+)/u).map((part, index) => {
         if (/^\s+$/u.test(part) || part === '') return part
-        const delay = Math.min(word, 16) * 40
+        const delay = Math.min(word, 10) * 22
         word += 1
         return <span key={index} className="title-word" style={{ animationDelay: `${delay}ms` }}>{part}</span>
       })}

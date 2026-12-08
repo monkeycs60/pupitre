@@ -873,14 +873,14 @@
    le bas, après le titre ; plus haut, hors de vue, les blocs apparaissent
    sans délai. */
 .events-list.is-entering > * {
-  animation: rise-in 550ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: rise-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
-.events-list.is-entering > :nth-last-child(5) { animation-delay: 220ms; }
-.events-list.is-entering > :nth-last-child(4) { animation-delay: 290ms; }
-.events-list.is-entering > :nth-last-child(3) { animation-delay: 360ms; }
-.events-list.is-entering > :nth-last-child(2) { animation-delay: 430ms; }
-.events-list.is-entering > :nth-last-child(1) { animation-delay: 500ms; }
+.events-list.is-entering > :nth-last-child(5) { animation-delay: 60ms; }
+.events-list.is-entering > :nth-last-child(4) { animation-delay: 100ms; }
+.events-list.is-entering > :nth-last-child(3) { animation-delay: 140ms; }
+.events-list.is-entering > :nth-last-child(2) { animation-delay: 180ms; }
+.events-list.is-entering > :nth-last-child(1) { animation-delay: 220ms; }
 
 /* Curseur de l'écriture : un point qui pulse, collé au dernier mot écrit, où
    que le Markdown l'ait posé (paragraphe, liste, bloc de code). */

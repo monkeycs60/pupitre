@@ -1,6 +1,6 @@
 import { ProjectLaunch, ProjectLiveLaunches } from './ProjectLaunch'
 import { track } from './analytics'
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from 'react'
 import {
   listProjectConversations,
   markConversationRead,
@@ -21,6 +21,7 @@ import { useRowFlip } from './useRowFlip'
 import { branchOfWorktree } from './conversationBranch'
 import { Icon } from './Icon'
 import { applicationsForConversation, PortChip } from './PortChip'
+import type { RunningApplication } from './api'
 import { ProjectSectionSwitch } from './ProjectSectionSwitch'
 import type { ProjectSection } from './projectSections'
 import { useRunningApplications } from './runningApplicationsStore'
@@ -69,6 +70,7 @@ function normalizeFilterText(text: string): string {
 }
 
 export function matchesConversationFilter(item: Conversation, terms: string[]): boolean {
+  if (terms.length === 0) return true
   const haystack = normalizeFilterText([item.title, item.summary, item.ticket_key, item.ticket_title, item.created_on_branch, ...(item.worktree_paths ?? [])].filter(Boolean).join(' '))
   return terms.every((term) => haystack.includes(term))
 }
@@ -392,8 +394,264 @@ function ticketStateBadge(links: TicketLinks | undefined): ReactNode {
   return null
 }
 
-const PROJECT_ENTER_MS = 1_200
-const ENTER_STAGGER_LIMIT = 24
+const PROJECT_ENTER_MS = 700
+const FIRST_PAINT_ROW_LIMIT = 30
+const ENTER_STAGGER_LIMIT = 12
+
+interface RowActions {
+  select: (conversation: Conversation) => void
+  pin: (conversation: Conversation) => void
+  archive: (conversation: Conversation, from: 'row' | 'menu') => void
+  toggleMenu: (conversationId: string) => void
+  openMenu: (conversationId: string) => void
+  startRename: (conversation: Conversation) => void
+  yolo: (conversation: Conversation) => void
+  trash: (conversation: Conversation) => void
+  submitRename: (conversation: Conversation) => void
+  setRenameDraft: (value: string) => void
+  closeMenu: () => void
+}
+
+function forwardRowActions(latest: MutableRefObject<RowActions | null>): RowActions {
+  return {
+    select: (conversation) => latest.current?.select(conversation),
+    pin: (conversation) => latest.current?.pin(conversation),
+    archive: (conversation, from) => latest.current?.archive(conversation, from),
+    toggleMenu: (conversationId) => latest.current?.toggleMenu(conversationId),
+    openMenu: (conversationId) => latest.current?.openMenu(conversationId),
+    startRename: (conversation) => latest.current?.startRename(conversation),
+    yolo: (conversation) => latest.current?.yolo(conversation),
+    trash: (conversation) => latest.current?.trash(conversation),
+    submitRename: (conversation) => latest.current?.submitRename(conversation),
+    setRenameDraft: (value) => latest.current?.setRenameDraft(value),
+    closeMenu: () => latest.current?.closeMenu(),
+  }
+}
+
+interface ConversationRowProps {
+  conversation: Conversation
+  kind: 'flat' | 'ticket' | 'live' | 'asking'
+  isSelected: boolean
+  state: ConversationRowState
+  isLanded: boolean
+  time: string
+  activity: string
+  nudge: { title: string; body: string } | null
+  relation: ConversationRelation | null
+  branch: { label: string; title: string } | null
+  ports: RunningApplication[]
+  projectName: string
+  menuOpen: boolean
+  /** Texte en cours de saisie quand cette ligne est renommée, null sinon. */
+  renameDraft: string | null
+  inTrash: boolean
+  enterRank: number | null
+  actions: RowActions
+}
+
+const STRUCTURAL_ROW_PROPS = new Set<keyof ConversationRowProps>(['nudge', 'relation', 'branch', 'ports'])
+
+function sameRowProps(previous: ConversationRowProps, next: ConversationRowProps): boolean {
+  for (const key of Object.keys(next) as Array<keyof ConversationRowProps>) {
+    if (STRUCTURAL_ROW_PROPS.has(key)) {
+      if (previous[key] !== next[key] && JSON.stringify(previous[key]) !== JSON.stringify(next[key])) return false
+    } else if (!Object.is(previous[key], next[key])) {
+      return false
+    }
+  }
+  return true
+}
+
+const ConversationRow = memo(function ConversationRow({
+  conversation, kind, isSelected, state, isLanded, time, activity, nudge, relation, branch, ports,
+  projectName, menuOpen, renameDraft, inTrash, enterRank, actions,
+}: ConversationRowProps) {
+  const portChips = ports.map((application) => (
+    <PortChip key={application.port} application={application} projectName={projectName} inert />
+  ))
+  const relationTitle = relation === null ? undefined : capitalized(relation.text)
+  let className: string
+  let body: ReactNode
+  if (kind === 'live') {
+    className = `conv-card-row conv-row-state-live${isSelected ? ' is-selected' : ''}`
+    body = (
+      <div className="comet no-glow conv-live-comet">
+        <button
+          type="button"
+          className="navigation-main conv-card"
+          aria-current={isSelected || undefined}
+          onClick={() => actions.select(conversation)}
+        >
+          <span className="conv-row-line1">
+            <span className="conv-row-title">{conversation.title}</span>
+            {providerBadge(conversation)}
+            <span className="conv-row-time">{time}</span>
+          </span>
+          <span className="conv-card-step">
+            <span className="shimmer-text is-soft conv-row-activity-label">{activity}</span>
+          </span>
+          {portChips.length > 0 ? <span className="conv-row-line2">{portChips}</span> : null}
+        </button>
+      </div>
+    )
+  } else if (kind === 'asking') {
+    className = `conv-card-row is-waiting conv-row-state-${state}${isSelected ? ' is-selected' : ''}`
+    body = (
+      <button
+        type="button"
+        className="navigation-main conv-card"
+        aria-current={isSelected || undefined}
+        onClick={() => actions.select(conversation)}
+      >
+        <span className="conv-row-line1">
+          <span className="conv-row-title">{conversation.title}</span>
+          {providerBadge(conversation)}
+          <span className="conv-row-time">{time}</span>
+        </span>
+        {nudge ? (
+          <span className="conv-card-todo" title={nudge.body || nudge.title}>
+            <span className="conv-card-box" aria-hidden="true" />
+            <span className="conv-card-todo-text">{nudge.title}</span>
+          </span>
+        ) : null}
+      </button>
+    )
+  } else {
+    const shownTicketKey = kind === 'flat' ? conversation.ticket_key ?? null : null
+    className = `conv-row is-${kind} conv-row-state-${state}${isLanded ? ' is-landed' : ''}${isSelected ? ' is-selected' : ''}`
+    body = (
+      <>
+        {isSelected && kind === 'flat' ? <span className="conv-row-selbg" aria-hidden="true" /> : null}
+        <button
+          type="button"
+          className="navigation-main"
+          aria-current={isSelected || undefined}
+          title={relation?.kind === 'handed-off' ? relationTitle : undefined}
+          onClick={() => actions.select(conversation)}
+        >
+          <span className="conv-row-line1">
+            {conversation.pinned ? <span className="conv-row-pin" title="Épinglée"><Icon name="pin" size={12} /></span> : null}
+            <span className="conv-row-title">{conversation.title}</span>
+            {providerBadge(conversation)}
+            {kind === 'flat' && relation?.kind === 'continues' ? (
+              <span className="conv-row-relation" title={relationTitle}><Icon name="corner-down-right" size={13} /></span>
+            ) : null}
+            {state === 'unread' ? <span className="conv-row-dot" title="Réponse à lire" /> : null}
+            <span className="conv-row-time">{time}</span>
+          </span>
+          {shownTicketKey || branch || portChips.length > 0 ? (
+            <span className="conv-row-line2">
+              {shownTicketKey ? (
+                <span className="conv-row-ticket" title={`${shownTicketKey} · ${conversation.ticket_title ?? ''}`}>{shownTicketKey}</span>
+              ) : null}
+              {branch ? (
+                <span className="conv-row-branch" title={branch.title}>
+                  <Icon name="branch" size={12} /><span>{branch.label}</span>
+                </span>
+              ) : null}
+              {portChips}
+            </span>
+          ) : null}
+          {kind === 'ticket' && relation?.kind === 'continues' ? (
+            <span className="conversation-link"><Icon name="corner-down-right" size={12} /><span>{relation.text}</span></span>
+          ) : null}
+        </button>
+      </>
+    )
+  }
+  return (
+    <div
+      className={`navigation-row ${className}${conversation.pinned ? ' is-pinned' : ''}`}
+      data-conversation-id={conversation.id}
+      style={enterRank === null ? undefined : { '--enter-rank': enterRank } as CSSProperties}
+      onContextMenu={(event) => {
+        // Les actions de la ligne n'apparaissent qu'au survol : au
+        // tactile, l'appui long ouvre leur menu.
+        if (!window.matchMedia?.('(hover: none)').matches) return
+        event.preventDefault()
+        actions.openMenu(conversation.id)
+      }}
+    >
+      {body}
+      <div className="conversation-row-actions">
+        <button
+          type="button"
+          className={`pin-button ${conversation.pinned ? 'is-pinned' : ''}`}
+          onClick={() => actions.pin(conversation)}
+          aria-label={conversation.pinned ? `Désépingler ${conversation.title}` : `Épingler ${conversation.title}`}
+          aria-pressed={conversation.pinned}
+          title={conversation.pinned ? 'Désépingler' : 'Épingler'}
+        >
+          <Icon name="pin" size={14} />
+        </button>
+        {inTrash ? null : (
+          <button
+            type="button"
+            className="pin-button row-archive-button"
+            onClick={() => actions.archive(conversation, 'row')}
+            aria-label={conversation.archived ? `Désarchiver ${conversation.title}` : `Archiver ${conversation.title}`}
+            title={conversation.archived ? 'Désarchiver' : 'Archiver'}
+          >
+            <Icon name={conversation.archived ? 'unarchive' : 'archive'} size={14} />
+          </button>
+        )}
+        <button
+          type="button"
+          className="conversation-more-button"
+          aria-label={`Actions pour ${conversation.title}`}
+          aria-expanded={menuOpen}
+          onClick={() => actions.toggleMenu(conversation.id)}
+        >
+          <Icon name="more" size={15} />
+        </button>
+        {menuOpen ? (
+          <div className="conversation-actions-menu" role="menu">
+            <button type="button" role="menuitem" onClick={() => actions.startRename(conversation)}>Renommer</button>
+            <button type="button" role="menuitem" onClick={() => actions.yolo(conversation)}>
+              {conversation.permission_mode === 'bypassPermissions'
+                ? 'Désactiver YOLO'
+                : 'Activer YOLO'}
+            </button>
+            <button type="button" role="menuitem" onClick={() => actions.archive(conversation, 'menu')}>
+              {conversation.archived ? 'Désarchiver' : 'Archiver'}
+            </button>
+            {inTrash ? (
+              <button type="button" role="menuitem" onClick={() => actions.trash(conversation)}>Restaurer</button>
+            ) : (
+              <button type="button" role="menuitem" className="is-danger" onClick={() => actions.trash(conversation)}>Mettre à la corbeille</button>
+            )}
+          </div>
+        ) : null}
+      </div>
+      {renameDraft === null ? null : (
+        <form className="conversation-rename-form" onSubmit={(event) => { event.preventDefault(); actions.submitRename(conversation) }}>
+          <input
+            value={renameDraft}
+            onChange={(event) => actions.setRenameDraft(event.target.value)}
+            aria-label={`Nouveau titre pour ${conversation.title}`}
+            autoFocus
+            onKeyDown={(event) => { if (event.key === 'Escape') actions.closeMenu() }}
+          />
+          <button type="submit">OK</button>
+        </form>
+      )}
+    </div>
+  )
+}, sameRowProps)
+
+/** Garde l'objet déjà affiché de chaque conversation inchangée : les lignes
+ *  mémoïsées ne se redessinent alors que pour celles qui ont bougé. */
+function reuseUnchangedConversations(previous: Conversation[], next: Conversation[]): Conversation[] {
+  const byId = new Map(previous.map((item) => [item.id, item]))
+  let identical = previous.length === next.length
+  const merged = next.map((item, index) => {
+    const before = byId.get(item.id)
+    const kept = before !== undefined && JSON.stringify(before) === JSON.stringify(item) ? before : item
+    if (kept !== previous[index]) identical = false
+    return kept
+  })
+  return identical ? previous : merged
+}
 
 export const Sidebar = memo(function Sidebar({
   selectedProject,
@@ -416,6 +674,8 @@ export const Sidebar = memo(function Sidebar({
   ticketLinks,
 }: SidebarProps) {
   const [conversations, setConversations] = useState<Conversation[]>([])
+  const conversationsRef = useRef(conversations)
+  conversationsRef.current = conversations
   const [error, setError] = useState<string | null>(null)
   const [conversationScope, setConversationScope] = useState<ConversationScope>('active')
   const projectId = selectedProject?.id ?? null
@@ -539,9 +799,10 @@ export const Sidebar = memo(function Sidebar({
               ? { ...item, last_read_turn: selectedLoadedConversation.answered_turn ?? 0 }
               : item)
             : scopedItems
-          const ordered = pinnedFirst(nextItems)
+          const ordered = reuseUnchangedConversations(conversationsRef.current, pinnedFirst(nextItems))
           conversationListCache.set(listKey, ordered)
           setConversations(ordered)
+          setListPending(false)
           if (shouldMarkSelectedRead) {
             void markConversationRead(
               selectedLoadedConversation.id,
@@ -564,7 +825,9 @@ export const Sidebar = memo(function Sidebar({
         }
       })
       .catch((loadError: unknown) => {
-        if (!ignore) setError(errorMessage(loadError))
+        if (ignore) return
+        setError(errorMessage(loadError))
+        setListPending(false)
       })
     void load()
     const timer = setInterval(() => { void load() }, 60_000)
@@ -859,9 +1122,15 @@ export const Sidebar = memo(function Sidebar({
   const shownProjectId = selectedProject?.id ?? null
   const [listProjectId, setListProjectId] = useState(shownProjectId)
   const [enteringProjectId, setEnteringProjectId] = useState<string | null>(null)
+  const [rowLimit, setRowLimit] = useState<number | null>(null)
+  const [listPending, setListPending] = useState(false)
   if (listProjectId !== shownProjectId) {
     setListProjectId(shownProjectId)
     setEnteringProjectId(shownProjectId)
+    setRowLimit(FIRST_PAINT_ROW_LIMIT)
+    const cachedList = shownProjectId === null ? undefined : conversationListCache.get(`${shownProjectId}:${conversationScope}`)
+    setConversations(cachedList ?? [])
+    setListPending(cachedList === undefined)
   }
   useEffect(() => {
     if (enteringProjectId === null) return
@@ -883,215 +1152,82 @@ export const Sidebar = memo(function Sidebar({
     if (!row) return
     revealedConversationIdRef.current = id
     row.scrollIntoView?.({ block: 'nearest' })
-  }, [selectedConversation?.id, conversationGroups, collapsedGroups, workspaceView])
+  }, [selectedConversation?.id, conversationGroups, collapsedGroups, workspaceView, rowLimit])
+  // Un projet de cent conversations bloque l'affichage le temps de monter
+  // toutes ses lignes : la première image n'en porte que le haut de la liste,
+  // la suite arrive à l'image d'après.
+  useEffect(() => {
+    if (rowLimit === null) return
+    let timer: number | undefined
+    const frame = requestAnimationFrame(() => {
+      timer = window.setTimeout(() => setRowLimit(null), 0)
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
+  }, [rowLimit])
 
   const isConversationOpen = workspaceView === 'conversations' || workspaceView === 'git'
   const selectedId = isConversationOpen ? selectedConversation?.id ?? null : null
 
-  let enterRank = 0
+  let enterCount = 0
+  let rowBudget = rowLimit ?? Infinity
+  function nextEnterRank(): number {
+    return Math.min(enterCount++, ENTER_STAGGER_LIMIT)
+  }
   function enterStyle(): CSSProperties {
-    return { '--enter-rank': Math.min(enterRank++, ENTER_STAGGER_LIMIT) } as CSSProperties
+    return { '--enter-rank': nextEnterRank() } as CSSProperties
   }
 
-  function renderRowActions(conversation: Conversation) {
-    return (
-      <div className="conversation-row-actions">
-        <button
-          type="button"
-          className={`pin-button ${conversation.pinned ? 'is-pinned' : ''}`}
-          onClick={() => void handleConversationPin(conversation)}
-          aria-label={conversation.pinned ? `Désépingler ${conversation.title}` : `Épingler ${conversation.title}`}
-          aria-pressed={conversation.pinned}
-          title={conversation.pinned ? 'Désépingler' : 'Épingler'}
-        >
-          <Icon name="pin" size={14} />
-        </button>
-        {conversationScope !== 'trash' ? (
-          <button
-            type="button"
-            className="pin-button row-archive-button"
-            onClick={() => void handleArchiveToggle(conversation, 'row')}
-            aria-label={conversation.archived ? `Désarchiver ${conversation.title}` : `Archiver ${conversation.title}`}
-            title={conversation.archived ? 'Désarchiver' : 'Archiver'}
-          >
-            <Icon name={conversation.archived ? 'unarchive' : 'archive'} size={14} />
-          </button>
-        ) : null}
-        <button
-          type="button"
-          className="conversation-more-button"
-          aria-label={`Actions pour ${conversation.title}`}
-          aria-expanded={openConversationMenu === conversation.id}
-          onClick={() => {
-            setOpenConversationMenu((current) => current === conversation.id ? null : conversation.id)
-          }}
-        >
-          <Icon name="more" size={15} />
-        </button>
-        {openConversationMenu === conversation.id ? (
-          <div className="conversation-actions-menu" role="menu">
-            <button type="button" role="menuitem" onClick={() => startRename(conversation)}>Renommer</button>
-            <button type="button" role="menuitem" onClick={() => void handleConversationYolo(conversation)}>
-              {conversation.permission_mode === 'bypassPermissions'
-                ? 'Désactiver YOLO'
-                : 'Activer YOLO'}
-            </button>
-            <button type="button" role="menuitem" onClick={() => void handleArchiveToggle(conversation, 'menu')}>
-              {conversation.archived ? 'Désarchiver' : 'Archiver'}
-            </button>
-            {conversationScope === 'trash' ? (
-              <button type="button" role="menuitem" onClick={() => void handleTrashToggle(conversation)}>Restaurer</button>
-            ) : (
-              <button type="button" role="menuitem" className="is-danger" onClick={() => void handleTrashToggle(conversation)}>Mettre à la corbeille</button>
-            )}
-          </div>
-        ) : null}
-      </div>
-    )
+  const rowHandlers: RowActions = {
+    select: handleConversationSelect,
+    pin: (conversation) => void handleConversationPin(conversation),
+    archive: (conversation, from) => void handleArchiveToggle(conversation, from),
+    toggleMenu: (conversationId) => setOpenConversationMenu((current) => current === conversationId ? null : conversationId),
+    openMenu: setOpenConversationMenu,
+    startRename,
+    yolo: (conversation) => void handleConversationYolo(conversation),
+    trash: (conversation) => void handleTrashToggle(conversation),
+    submitRename: (conversation) => void handleRenameSubmit(conversation),
+    setRenameDraft,
+    closeMenu: closeConversationMenu,
   }
+  const rowHandlersRef = useRef<RowActions | null>(null)
+  useLayoutEffect(() => {
+    rowHandlersRef.current = rowHandlers
+  })
+  const rowActions = useMemo(() => forwardRowActions(rowHandlersRef), [])
 
-  function renderRenameForm(conversation: Conversation) {
-    if (renameConversationId !== conversation.id) return null
+  function rowElement(conversation: Conversation, kind: ConversationRowProps['kind'], enterRank: number | null) {
+    const state = kind === 'live' ? 'live' : conversationRowState(conversation, displayedActiveConversationIds)
+    const nudge = kind === 'asking' ? nudgeByConversation.get(conversation.id) : undefined
     return (
-      <form className="conversation-rename-form" onSubmit={(event) => { event.preventDefault(); void handleRenameSubmit(conversation) }}>
-        <input
-          value={renameDraft}
-          onChange={(event) => setRenameDraft(event.target.value)}
-          aria-label={`Nouveau titre pour ${conversation.title}`}
-          autoFocus
-          onKeyDown={(event) => { if (event.key === 'Escape') closeConversationMenu() }}
-        />
-        <button type="submit">OK</button>
-      </form>
-    )
-  }
-
-  function rowShell(conversation: Conversation, className: string, children: ReactNode, style?: CSSProperties) {
-    return (
-      <div
-        className={`navigation-row ${className}${conversation.pinned ? ' is-pinned' : ''}`}
+      <ConversationRow
         key={conversation.id}
-        data-conversation-id={conversation.id}
-        style={style}
-        onContextMenu={(event) => {
-          // Les actions de la ligne n'apparaissent qu'au survol : au
-          // tactile, l'appui long ouvre leur menu.
-          if (!window.matchMedia?.('(hover: none)').matches) return
-          event.preventDefault()
-          setOpenConversationMenu(conversation.id)
-        }}
-      >
-        {children}
-        {renderRowActions(conversation)}
-        {renderRenameForm(conversation)}
-      </div>
+        conversation={conversation}
+        kind={kind}
+        isSelected={selectedId === conversation.id}
+        state={state}
+        isLanded={kind !== 'live' && kind !== 'asking' && state === 'unread' && now - (landedAt.get(conversation.id) ?? -Infinity) < 3_000}
+        time={kind === 'live'
+          ? formatShortDuration(now - (liveSince.get(conversation.id) ?? now))
+          : shortConversationTime(conversation.updated_at)}
+        activity={kind === 'live' ? activityLabel(activeByConversation.get(conversation.id)) : ''}
+        nudge={nudge ? { title: nudge.title, body: nudge.body } : null}
+        relation={kind === 'flat' || kind === 'ticket' ? conversationRelation(conversation, conversations) : null}
+        branch={kind === 'flat' || kind === 'ticket'
+          ? workBranchLabel(conversation, branchOfWorktree(conversation.worktree_path), selectedProject?.detected_trunk)
+          : null}
+        ports={kind === 'asking' ? [] : applicationsForConversation(applications, conversation).slice(0, 2)}
+        projectName={selectedProject?.name ?? ''}
+        menuOpen={openConversationMenu === conversation.id}
+        renameDraft={renameConversationId === conversation.id ? renameDraft : null}
+        inTrash={conversationScope === 'trash'}
+        enterRank={enterRank}
+        actions={rowActions}
+      />
     )
-  }
-
-  function portChipsOf(conversation: Conversation): ReactNode[] {
-    return applicationsForConversation(applications, conversation).slice(0, 2).map((application) => (
-      <PortChip key={application.port} application={application} projectName={selectedProject?.name ?? ''} inert />
-    ))
-  }
-
-  function renderLiveCard(conversation: Conversation, style: CSSProperties) {
-    const isSelected = selectedId === conversation.id
-    const ports = portChipsOf(conversation)
-    return rowShell(conversation, `conv-card-row conv-row-state-live${isSelected ? ' is-selected' : ''}`, (
-      <div className="comet no-glow conv-live-comet">
-        <button
-          type="button"
-          className="navigation-main conv-card"
-          aria-current={isSelected || undefined}
-          onClick={() => handleConversationSelect(conversation)}
-        >
-          <span className="conv-row-line1">
-            <span className="conv-row-title">{conversation.title}</span>
-            {providerBadge(conversation)}
-            <span className="conv-row-time">{formatShortDuration(now - (liveSince.get(conversation.id) ?? now))}</span>
-          </span>
-          <span className="conv-card-step">
-            <span className="shimmer-text is-soft conv-row-activity-label">{activityLabel(activeByConversation.get(conversation.id))}</span>
-          </span>
-          {ports.length > 0 ? <span className="conv-row-line2">{ports}</span> : null}
-        </button>
-      </div>
-    ), style)
-  }
-
-  function renderAskingCard(conversation: Conversation, style: CSSProperties) {
-    const isSelected = selectedId === conversation.id
-    const nudge = nudgeByConversation.get(conversation.id)
-    return rowShell(conversation, `conv-card-row is-waiting conv-row-state-${conversationRowState(conversation, displayedActiveConversationIds)}${isSelected ? ' is-selected' : ''}`, (
-      <button
-        type="button"
-        className="navigation-main conv-card"
-        aria-current={isSelected || undefined}
-        onClick={() => handleConversationSelect(conversation)}
-      >
-        <span className="conv-row-line1">
-          <span className="conv-row-title">{conversation.title}</span>
-          {providerBadge(conversation)}
-          <span className="conv-row-time">{shortConversationTime(conversation.updated_at)}</span>
-        </span>
-        {nudge ? (
-          <span className="conv-card-todo" title={nudge.body || nudge.title}>
-            <span className="conv-card-box" aria-hidden="true" />
-            <span className="conv-card-todo-text">{nudge.title}</span>
-          </span>
-        ) : null}
-      </button>
-    ), style)
-  }
-
-  function renderConversationRow(conversation: Conversation, variant: 'flat' | 'ticket', style?: CSSProperties) {
-    const isSelected = selectedId === conversation.id
-    const state = conversationRowState(conversation, displayedActiveConversationIds)
-    const isLanded = state === 'unread' && now - (landedAt.get(conversation.id) ?? -Infinity) < 3_000
-    const shownTicketKey = variant === 'flat' ? conversation.ticket_key ?? null : null
-    const shownBranch = workBranchLabel(conversation, branchOfWorktree(conversation.worktree_path), selectedProject?.detected_trunk)
-    const ports = portChipsOf(conversation)
-    const relation = conversationRelation(conversation, conversations)
-    const relationTitle = relation === null ? undefined : capitalized(relation.text)
-    return rowShell(conversation, `conv-row is-${variant} conv-row-state-${state}${isLanded ? ' is-landed' : ''}${isSelected ? ' is-selected' : ''}`, (
-      <>
-        {isSelected && variant === 'flat' ? <span className="conv-row-selbg" aria-hidden="true" /> : null}
-        <button
-          type="button"
-          className="navigation-main"
-          aria-current={isSelected || undefined}
-          title={relation?.kind === 'handed-off' ? relationTitle : undefined}
-          onClick={() => handleConversationSelect(conversation)}
-        >
-          <span className="conv-row-line1">
-            {conversation.pinned ? <span className="conv-row-pin" title="Épinglée"><Icon name="pin" size={12} /></span> : null}
-            <span className="conv-row-title">{conversation.title}</span>
-            {providerBadge(conversation)}
-            {variant === 'flat' && relation?.kind === 'continues' ? (
-              <span className="conv-row-relation" title={relationTitle}><Icon name="corner-down-right" size={13} /></span>
-            ) : null}
-            {state === 'unread' ? <span className="conv-row-dot" title="Réponse à lire" /> : null}
-            <span className="conv-row-time">{shortConversationTime(conversation.updated_at)}</span>
-          </span>
-          {shownTicketKey || shownBranch || ports.length > 0 ? (
-            <span className="conv-row-line2">
-              {shownTicketKey ? (
-                <span className="conv-row-ticket" title={`${shownTicketKey} · ${conversation.ticket_title ?? ''}`}>{shownTicketKey}</span>
-              ) : null}
-              {shownBranch ? (
-                <span className="conv-row-branch" title={shownBranch.title}>
-                  <Icon name="branch" size={12} /><span>{shownBranch.label}</span>
-                </span>
-              ) : null}
-              {ports}
-            </span>
-          ) : null}
-          {variant === 'ticket' && relation?.kind === 'continues' ? (
-            <span className="conversation-link"><Icon name="corner-down-right" size={12} /><span>{relation.text}</span></span>
-          ) : null}
-        </button>
-      </>
-    ), style)
   }
 
   function renderMoreRow(group: ConversationGroup, hiddenCount: number, nextCount: number, isExpanded: boolean) {
@@ -1135,6 +1271,7 @@ export const Sidebar = memo(function Sidebar({
       : group.items
     const shownItems = isExpanded ? group.items : compactItems
     const hiddenCount = group.items.length - shownItems.length
+    rowBudget -= isCollapsed ? 1 : shownItems.length
     const counted = group.kind === 'asking' || group.kind === 'unread'
     const isDay = group.kind === 'day'
     const dayDate = isDay ? dayCardDate(group) : null
@@ -1167,10 +1304,10 @@ export const Sidebar = memo(function Sidebar({
             </button>
           )}
         </div>
-        {isCollapsed ? null : shownItems.map((conversation) => (
-          group.kind === 'live' ? renderLiveCard(conversation, enterStyle())
-            : group.kind === 'asking' ? renderAskingCard(conversation, enterStyle())
-            : renderConversationRow(conversation, 'flat', enterStyle())
+        {isCollapsed ? null : shownItems.map((conversation) => rowElement(
+          conversation,
+          group.kind === 'live' ? 'live' : group.kind === 'asking' ? 'asking' : 'flat',
+          nextEnterRank(),
         ))}
         {isCollapsed ? null : renderMoreRow(group, hiddenCount, hiddenCount, isExpanded)}
       </div>
@@ -1210,6 +1347,7 @@ export const Sidebar = memo(function Sidebar({
       : compactPlainItems(group.items, alwaysVisibleConversationIds)
     const shownItems = revealedGroupItems(group.items, compactItems, revealed)
     const hiddenCount = group.items.length - shownItems.length
+    rowBudget -= isCollapsed ? 1 : shownItems.length
     const nextCount = Math.min(GROUP_REVEAL_STEP, hiddenCount)
     const isActive = selectedId !== null && group.items.some((conversation) => conversation.id === selectedId)
     return (
@@ -1253,7 +1391,7 @@ export const Sidebar = memo(function Sidebar({
           ) : null}
           <span className="conv-group-count">{group.items.length}</span>
         </div>
-        {isCollapsed ? null : shownItems.map((conversation) => renderConversationRow(conversation, 'ticket'))}
+        {isCollapsed ? null : shownItems.map((conversation) => rowElement(conversation, 'ticket', null))}
         {isCollapsed ? null : renderMoreRow(group, hiddenCount, nextCount, isExpanded)}
       </div>
     )
@@ -1398,14 +1536,14 @@ export const Sidebar = memo(function Sidebar({
                 onSelect={handleConversationSelect}
               />
             ) : conversations.length === 0 ? (
-              <p className="list-empty">Aucune conversation</p>
+              listPending ? null : <p className="list-empty">Aucune conversation</p>
             ) : conversationGroups.length === 0 ? (
               <p className="list-empty">Aucune conversation ne correspond</p>
             ) : (
               <>
                 {conversationGroups.map((group) => (
-                  group.kind === 'plain' || group.kind === 'context'
-                    ? renderTicketCard(group)
+                  rowBudget <= 0 ? null
+                    : group.kind === 'plain' || group.kind === 'context' ? renderTicketCard(group)
                     : renderSection(group)
                 ))}
                 {conversationScope === 'active' && selectedProject !== null ? (
