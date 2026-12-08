@@ -61,11 +61,13 @@ Les deux instances gardent des historiques séparés. L'outil `read_conversation
 cherche aussi dans l'instance jumelle quand le réglage `peerInstance` est
 renseigné : il essaie l'id puis le titre, et précise sur quelle instance il a
 lu. Une jumelle éteinte rend la recherche incomplète, signalée à l'agent, sans
-bloquer les résultats locaux.
+bloquer les résultats locaux. Les photos jointes aux derniers échanges suivent
+le texte, six au plus et 3,75 Mo chacune.
 
 Chaque sidecar sert en lecture seule, sous `/api/peer/`, la recherche par titre,
-le brief et la discussion complète d'une conversation. Aucune autre route n'y
-répond, ni aucune écriture.
+le brief, la discussion complète et les photos jointes d'une conversation
+(`conversations/<id>/media/<nom>`, refusé pour une image d'une autre
+conversation). Aucune autre route n'y répond, ni aucune écriture.
 
 Sur le VPS, Nginx expose déjà ces routes à l'identité autorisée. Sur le PC, ne
 publier que ce préfixe, jamais tout le port 4820 :

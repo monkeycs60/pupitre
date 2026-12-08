@@ -38,11 +38,14 @@ function text(value: string, isError = false) {
 }
 
 interface ConversationBrief {
+  id?: string;
   title: string;
   summary: string;
   debrief: string | null;
-  exchanges: Array<{ role: string; text: string; attachments?: string[] }>;
+  exchanges: Array<{ role: string; text: string; attachments?: string[]; images?: Array<{ name: string; label: string }> }>;
 }
+
+type ToolContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
 function renderConversationBrief(brief: ConversationBrief, origin?: string): string {
   const lines = [`# ${brief.title}`, ""];
@@ -71,6 +74,8 @@ interface ConversationSource {
 }
 
 const FULL_DISCUSSION_MAX = 120_000;
+const MAX_CONVERSATION_IMAGES = 6;
+const MAX_CONVERSATION_IMAGE_BYTES = 3_750_000;
 
 async function remoteFailure(origin: string, response: Response): Promise<string> {
   const message = await errorMessage(response);
@@ -280,6 +285,7 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
     description: "Lit n’importe quelle conversation Pupitre, tous projets confondus, désignée par son id ou par son titre (celui de la barre latérale). "
       + "Cherche aussi sur l’instance jumelle quand elle est configurée (le Pupitre du VPS, utilisé depuis le téléphone, ou celui du PC). "
       + "Par défaut : titre, résumé, dernier débrief et derniers échanges. `full: true` rend la discussion complète. "
+      + "Les photos jointes aux derniers échanges suivent le texte, six au plus. "
       + "Utilise-le quand l’utilisateur cite une conversation (« @[Titre] », un id ou un nom).",
     inputSchema: {
       conversation: z.string().min(1).describe("Id ou titre de la conversation."),
@@ -297,23 +303,55 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
       }
       const unreachable: string[] = [];
 
-      const read = async (source: ConversationSource, id: string): Promise<string> => {
+      const read = async (source: ConversationSource, id: string, known?: ConversationBrief) => {
+        const conversationUrl = `${baseUrl()}${source.prefix}/conversations/${encodeURIComponent(id)}`;
+        let brief = known;
+        if (!brief) {
+          const response = await fetch(`${conversationUrl}/brief`);
+          if (!response.ok) throw new Error(await errorMessage(response));
+          brief = await response.json() as ConversationBrief;
+        }
+        let body = renderConversationBrief(brief, source.origin);
         if (args.full) {
-          const response = await fetch(`${baseUrl()}${source.prefix}/conversations/${encodeURIComponent(id)}/discussion-document`);
+          const response = await fetch(`${conversationUrl}/discussion-document`);
           if (!response.ok) throw new Error(await errorMessage(response));
           const { contentMd } = await response.json() as { contentMd: string };
-          return truncatedDiscussion(contentMd, source.origin);
+          body = truncatedDiscussion(contentMd, source.origin);
         }
-        const response = await fetch(`${baseUrl()}${source.prefix}/conversations/${encodeURIComponent(id)}/brief`);
-        if (!response.ok) throw new Error(await errorMessage(response));
-        return renderConversationBrief(await response.json() as ConversationBrief, source.origin);
+        const images = brief.exchanges.flatMap((exchange) => exchange.images ?? []);
+        const content: ToolContent[] = [];
+        const joined: string[] = [];
+        const missing: string[] = [];
+        for (const image of images.slice(-MAX_CONVERSATION_IMAGES)) {
+          const response = await fetch(`${conversationUrl}/media/${encodeURIComponent(image.name)}`).catch(() => null);
+          const mimeType = response?.headers.get("content-type")?.split(";", 1)[0]?.trim() ?? "";
+          if (!response?.ok || !mimeType.startsWith("image/")) {
+            missing.push(`${image.label} (indisponible)`);
+            continue;
+          }
+          const bytes = await response.arrayBuffer();
+          if (bytes.byteLength > MAX_CONVERSATION_IMAGE_BYTES) {
+            missing.push(`${image.label} (trop lourde)`);
+            continue;
+          }
+          content.push({ type: "image", data: Buffer.from(bytes).toString("base64"), mimeType });
+          joined.push(image.label);
+        }
+        const notes: string[] = [];
+        if (joined.length > 0) notes.push(`Photos jointes ci-dessous, de la plus ancienne à la plus récente : ${joined.join(", ")}.`);
+        if (images.length > MAX_CONVERSATION_IMAGES) {
+          notes.push(`${images.length - MAX_CONVERSATION_IMAGES} photos plus anciennes ne sont pas jointes.`);
+        }
+        if (missing.length > 0) notes.push(`Photos non jointes : ${missing.join(", ")}.`);
+        const textBody = notes.length > 0 ? `${body}\n\n${notes.join("\n")}` : body;
+        return { content: [{ type: "text" as const, text: textBody }, ...content] };
       };
 
       for (const source of sources) {
         const direct = await fetch(`${baseUrl()}${source.prefix}/conversations/${encodeURIComponent(reference)}/brief`);
         if (direct.ok) {
-          if (args.full) return text(await read(source, reference));
-          return text(renderConversationBrief(await direct.json() as ConversationBrief, source.origin));
+          const brief = await direct.json() as ConversationBrief;
+          return await read(source, brief.id ?? reference, brief);
         }
         if (direct.status === 404) continue;
         if (!source.origin) throw new Error(await errorMessage(direct));
@@ -338,7 +376,7 @@ export function createPupitreServer(context: PupitreServerContext | null = null)
 
       const exact = matches.filter((item) => item.title.trim().toLowerCase() === reference.toLowerCase());
       const chosen = exact.length === 1 ? exact[0] : matches.length === 1 ? matches[0] : null;
-      if (chosen) return text(await read(chosen.source, chosen.id));
+      if (chosen) return await read(chosen.source, chosen.id);
       const warning = unreachable.length > 0 ? `\n\nRecherche incomplète : ${unreachable.join(" ; ")}.` : "";
       if (matches.length === 0) return text(`Aucune conversation Pupitre ne correspond à « ${reference} ».${warning}`, true);
       return text([

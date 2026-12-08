@@ -2,8 +2,10 @@ export const PEER_INSTANCE_KEY = "peerInstance";
 
 const PEER_PREFIX = "/api/peer/";
 const PEER_TIMEOUT_MS = 5_000;
+const PEER_IMAGE_TIMEOUT_MS = 30_000;
 const LABEL_MAX_LENGTH = 60;
-const SHARED_PATH = /^(?:conversation-references|conversations\/[^/]+\/(?:brief|discussion-document))$/;
+const SHARED_PATH = /^(?:conversation-references|conversations\/[^/]+\/(?:brief|discussion-document|media\/[^/]+))$/;
+const IMAGE_PATH = /^conversations\/[^/]+\/media\/[^/]+$/;
 
 export interface PeerInstance {
   url: string;
@@ -62,18 +64,27 @@ export function peerReadPath(pathname: string): string | null {
   return isSharedPath(shared) ? `/api/${shared}` : null;
 }
 
+export type PeerAnswer =
+  | { status: number; body: unknown }
+  | { image: ArrayBuffer; contentType: string };
+
 export async function fetchFromPeer(
   peer: PeerInstance,
   sharedPath: string,
   search: string,
   fetcher: typeof fetch = fetch,
-): Promise<{ status: number; body: unknown }> {
+): Promise<PeerAnswer> {
   if (!isSharedPath(sharedPath)) throw new Error("chemin non partagé");
+  const image = IMAGE_PATH.test(sharedPath);
   const response = await fetcher(`${peer.url}${PEER_PREFIX}${sharedPath}${search}`, {
-    headers: { accept: "application/json" },
+    headers: { accept: image ? "image/*, application/json" : "application/json" },
     redirect: "error",
-    signal: AbortSignal.timeout(PEER_TIMEOUT_MS),
+    signal: AbortSignal.timeout(image ? PEER_IMAGE_TIMEOUT_MS : PEER_TIMEOUT_MS),
   });
+  const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.trim() ?? "";
+  if (image && response.ok && contentType.startsWith("image/")) {
+    return { image: await response.arrayBuffer(), contentType };
+  }
   const body: unknown = await response.json().catch(() => ({ error: `réponse illisible (${response.status})` }));
   return { status: response.status, body };
 }

@@ -193,10 +193,43 @@ async function readConversationThrough(fetchHandler: (url: URL) => Response, arg
     env: { PATH: process.env.PATH ?? "", PUPITRE_PORT: String(server.port), PUPITRE_CONVERSATION_ID: "pupitre-1" },
   }));
   return await client.callTool({ name: "read_conversation", arguments: args }) as {
-    content: Array<{ type: string; text?: string }>;
+    content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
     isError?: boolean;
   };
 }
+
+test("read_conversation joint les photos des derniers échanges, même lues sur la jumelle", async () => {
+  const requested: string[] = [];
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+  const result = await readConversationThrough((url) => {
+    requested.push(url.pathname);
+    if (url.pathname === "/api/remote/info") return Response.json({ label: "le Pupitre du VPS" });
+    if (url.pathname === "/api/remote/conversations/conv-vps/brief") {
+      return Response.json({
+        id: "conv-vps",
+        title: "Poubelle jaune",
+        summary: "",
+        debrief: null,
+        exchanges: [{
+          role: "user",
+          text: "Voici le bac",
+          attachments: ["bac.png", "rue.png"],
+          images: [{ name: "a.png", label: "bac.png" }, { name: "b.png", label: "rue.png" }],
+        }],
+      });
+    }
+    if (url.pathname === "/api/remote/conversations/conv-vps/media/a.png") {
+      return new Response(png, { headers: { "content-type": "image/png" } });
+    }
+    return Response.json({ error: "conversation inconnue" }, { status: 404 });
+  }, { conversation: "conv-vps" });
+
+  expect(result.isError).toBeFalsy();
+  expect(result.content[0]?.text).toContain("Photos jointes ci-dessous, de la plus ancienne à la plus récente : bac.png.");
+  expect(result.content[0]?.text).toContain("Photos non jointes : rue.png (indisponible).");
+  expect(result.content.slice(1)).toEqual([{ type: "image", data: Buffer.from(png).toString("base64"), mimeType: "image/png" }]);
+  expect(requested).toContain("/api/remote/conversations/conv-vps/media/b.png");
+});
 
 test("read_conversation lit sur l'instance jumelle une conversation absente de ce Pupitre", async () => {
   const requested: string[] = [];

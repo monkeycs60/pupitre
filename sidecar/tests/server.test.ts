@@ -1122,11 +1122,18 @@ test("les routes partagées avec l'instance jumelle restent en lecture et renden
     model: "sonnet-5.5",
     firstMessage: "Abri à vélos",
   });
+  const photo = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+  const upload = await fetch(`${current.baseUrl}/api/media`, {
+    method: "POST",
+    headers: { "content-type": "image/jpeg", "x-file-name": "velos.jpg" },
+    body: photo,
+  });
+  const { name } = await upload.json() as { name: string };
   conversations.appendEvent(conversation.id, {
     type: "user-message",
     text: "Voici les vélos",
-    images: ["photo-1.jpg"],
-    attachments: [{ name: "photo-1.jpg", originalName: "velos.jpg", mimeType: "image/jpeg", size: 10 }],
+    images: [name],
+    attachments: [{ name, originalName: "velos.jpg", mimeType: "image/jpeg", size: photo.length }],
   });
 
   const references = await fetch(`${current.baseUrl}/api/peer/conversation-references?q=Abri`);
@@ -1138,7 +1145,17 @@ test("les routes partagées avec l'instance jumelle restent en lecture et renden
     role: "user",
     text: "Voici les vélos",
     attachments: ["velos.jpg"],
+    images: [{ name, label: "velos.jpg" }],
   });
+
+  const image = await fetch(`${current.baseUrl}/api/peer/conversations/${conversation.id}/media/${name}`);
+  expect(image.status).toBe(200);
+  expect(image.headers.get("content-type")).toBe("image/jpeg");
+  expect(new Uint8Array(await image.arrayBuffer())).toEqual(photo);
+  const other = conversations.create({ projectId: project.id, provider: "claude", model: "sonnet-5.5", firstMessage: "Autre" });
+  expect((await fetch(`${current.baseUrl}/api/peer/conversations/${other.id}/media/${name}`)).status).toBe(404);
+  expect((await fetch(`${current.baseUrl}/api/peer/conversations/${conversation.id}/media/..%2Fpupitre.db`)).status).toBe(404);
+  expect((await fetch(`${current.baseUrl}/api/peer/media/${name}`)).status).toBe(404);
 
   const document = await fetch(`${current.baseUrl}/api/peer/conversations/${conversation.id}/discussion-document`);
   expect((await document.json() as { contentMd: string }).contentMd).toContain("- velos.jpg");
@@ -1165,6 +1182,9 @@ test("l'instance jumelle se configure, relaie ses lectures et se signale injoign
       if (url.pathname === "/api/peer/conversation-references") {
         return Response.json([{ id: "conv-vps", title: "Abri à vélos", project_name: "Maison", updated_at: "2026-12-07" }]);
       }
+      if (url.pathname === "/api/peer/conversations/conv-vps/media/photo.png") {
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), { headers: { "content-type": "image/png" } });
+      }
       return Response.json({ error: "conversation inconnue" }, { status: 404 });
     },
   });
@@ -1178,10 +1198,16 @@ test("l'instance jumelle se configure, relaie ses lectures et se signale injoign
     const found = await fetch(`${current.baseUrl}/api/remote/conversation-references?q=Abri&limit=8`);
     expect(await found.json()).toEqual([expect.objectContaining({ id: "conv-vps" })]);
     expect((await fetch(`${current.baseUrl}/api/remote/conversations/inconnue/brief`)).status).toBe(404);
+    const photo = await fetch(`${current.baseUrl}/api/remote/conversations/conv-vps/media/photo.png`);
+    expect(photo.headers.get("content-type")).toBe("image/png");
+    expect(new Uint8Array(await photo.arrayBuffer())).toEqual(new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+    expect((await fetch(`${current.baseUrl}/api/remote/conversations/conv-vps/media/absente.png`)).status).toBe(404);
     expect((await fetch(`${current.baseUrl}/api/remote/settings`)).status).toBe(404);
     expect(requested).toEqual([
       "/api/peer/conversation-references?q=Abri&limit=8",
       "/api/peer/conversations/inconnue/brief",
+      "/api/peer/conversations/conv-vps/media/photo.png",
+      "/api/peer/conversations/conv-vps/media/absente.png",
     ]);
   } finally {
     peer.stop(true);

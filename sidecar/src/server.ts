@@ -472,6 +472,26 @@ function attachmentNames(event: Extract<AppEvent, { type: "user-message" }>): st
   ];
 }
 
+const MODEL_IMAGE_TYPES: Record<string, string> = {
+  ".gif": "image/gif",
+  ".jpeg": "image/jpeg",
+  ".jpg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+};
+
+function attachedImages(event: Extract<AppEvent, { type: "user-message" }>): Array<{ name: string; label: string }> {
+  const attachments = event.attachments ?? [];
+  const labels = new Map(attachments.map((item) => [item.name, item.originalName || item.name]));
+  const names = [
+    ...event.images,
+    ...attachments.filter((item) => item.mimeType.startsWith("image/")).map((item) => item.name),
+  ];
+  return [...new Set(names)]
+    .filter((name) => extname(name).toLowerCase() in MODEL_IMAGE_TYPES)
+    .map((name) => ({ name, label: labels.get(name) ?? name }));
+}
+
 function discussionDocument(
   title: string,
   ticketInstruction: string | null,
@@ -2442,6 +2462,9 @@ export function createServer(deps: ServerDeps) {
           if (!isSharedPath(sharedPath)) throw new HttpError(404, "route distante inconnue");
           try {
             const answer = await fetchFromPeer(peer, sharedPath, url.search);
+            if ("image" in answer) {
+              return new Response(answer.image, { headers: { "content-type": answer.contentType } });
+            }
             return json(answer.body, answer.status);
           } catch (error) {
             throw new HttpError(502, `${peer.label} injoignable : ${error instanceof Error ? error.message : String(error)}`);
@@ -3650,10 +3673,21 @@ export function createServer(deps: ServerDeps) {
             }
           }
           const exchanges = deps.conversations.listEvents(conversation.id)
-            .flatMap<Array<{ role: "user" | "assistant"; text: string; attachments?: string[] }>>((event) => {
+            .flatMap<Array<{
+              role: "user" | "assistant";
+              text: string;
+              attachments?: string[];
+              images?: Array<{ name: string; label: string }>;
+            }>>((event) => {
               if (event.type === "user-message") {
                 const attachments = attachmentNames(event);
-                return [{ role: "user" as const, text: event.text.slice(0, 2_000), ...(attachments.length > 0 ? { attachments } : {}) }];
+                const images = attachedImages(event);
+                return [{
+                  role: "user" as const,
+                  text: event.text.slice(0, 2_000),
+                  ...(attachments.length > 0 ? { attachments } : {}),
+                  ...(images.length > 0 ? { images } : {}),
+                }];
               }
               if (event.type === "text-final") {
                 return [{ role: "assistant" as const, text: event.text.slice(0, 2_000) }];
@@ -3671,6 +3705,27 @@ export function createServer(deps: ServerDeps) {
             exchanges,
           });
         }
+        const conversationMedia = pathname.match(/^\/api\/conversations\/([^/]+)\/media\/([^/]+)$/);
+        if (request.method === "GET" && conversationMedia) {
+          let conversationId: string;
+          let name: string;
+          try {
+            conversationId = decodeURIComponent(conversationMedia[1] ?? "");
+            name = decodeURIComponent(conversationMedia[2] ?? "");
+          } catch {
+            throw new HttpError(400, "identifiant invalide");
+          }
+          if (!deps.conversations.get(conversationId)) throw new HttpError(404, "conversation inconnue");
+          const attached = deps.conversations.listEvents(conversationId).some((event) =>
+            event.type === "user-message" && attachedImages(event).some((image) => image.name === name));
+          if (!attached) throw new HttpError(404, "photo absente de cette conversation");
+          const file = Bun.file(deps.media.absolutePath(name));
+          if (!(await file.exists())) throw new HttpError(404, "photo introuvable");
+          return new Response(file, {
+            headers: { "content-type": MODEL_IMAGE_TYPES[extname(name).toLowerCase()] ?? "application/octet-stream" },
+          });
+        }
+
         if (request.method === "GET" && conversationDebriefsId !== null) {
           if (!deps.conversations.get(conversationDebriefsId)) {
             throw new HttpError(404, "conversation inconnue");
