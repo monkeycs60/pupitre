@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { getConversationOutcome, getFleet } from './api'
 import { reconnectDelayMs } from './backoff'
+import { wakeLoops } from './idleLoops'
 import { webSocketUrl } from './transport'
 import type { FleetItem } from './types'
 
@@ -181,6 +182,7 @@ export function useFleet(onSettled?: (item: FleetHistoryItem) => void): FleetSta
       // Un nouvel état dans ce hook re-rend App, donc tout l'arbre : il ne suit
       // que les entrées et sorties d'agents et leurs titres.
       if (JSON.stringify(snapshot) === JSON.stringify(activeRef.current)) return
+      wakeLoops()
       publishLiveFleet(snapshot)
       if (fleetMembershipKey(snapshot) === fleetMembershipKey(activeRef.current)) {
         activeRef.current = snapshot
