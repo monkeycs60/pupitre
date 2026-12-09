@@ -1,11 +1,14 @@
 import { expect, test } from 'bun:test'
 import {
   cleanEnv,
+  connectionsCommand,
+  failureCaptureDir,
   parseOptions,
   promotionChecks,
   parseVersion,
   releaseDirectoryName,
   releasesToPrune,
+  screenshotCommand,
   selectRollbackRelease,
   terminateProcessGroup,
 } from './promote'
@@ -88,4 +91,20 @@ test('un arbre modifié vérifie aussi les types de HEAD, qui n’est pas ce qui
 test('--skip-checks est explicite', () => {
   expect(parseOptions([]).skipChecks).toBe(false)
   expect(parseOptions(['--skip-checks']).skipChecks).toBe(true)
+})
+
+test('une promotion refusée range sa capture sous le SHA et l’heure', () => {
+  const directory = failureCaptureDir('cb1cc11a', new Date('2026-12-08T17:25:19.041Z'))
+  expect(directory.endsWith('/.local/opt/pupitre/promote-failures/cb1cc11a-20261208-172519')).toBe(true)
+})
+
+test('la capture d’écran passe par spectacle sous Linux et screencapture sous macOS, sans fenêtre ni bruit', () => {
+  expect(screenshotCommand('linux', '/x/ecran.png')).toEqual(['spectacle', '--background', '--nonotify', '--fullscreen', '--output', '/x/ecran.png'])
+  expect(screenshotCommand('darwin', '/x/ecran.png')).toEqual(['screencapture', '-x', '/x/ecran.png'])
+  expect(screenshotCommand('win32', '/x/ecran.png')).toBeNull()
+})
+
+test('le diagnostic liste les connexions du port de la stable', () => {
+  expect(connectionsCommand('linux', '4820')).toEqual(['ss', '-tanp', '( sport = :4820 or dport = :4820 )'])
+  expect(connectionsCommand('darwin', '4820')).toEqual(['lsof', '-nP', '-iTCP:4820'])
 })

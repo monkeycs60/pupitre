@@ -363,6 +363,78 @@ function startupSummary(startup: { sidecar: number; window: number }): string {
   return `sidecar prêt en ${startup.sidecar} s, fenêtre en ${startup.window} s`
 }
 
+export function failureCaptureDir(sha: string, date = new Date()): string {
+  return join(installRoot, 'promote-failures', releaseDirectoryName(sha, date))
+}
+
+export function screenshotCommand(platform: NodeJS.Platform, file: string): string[] | null {
+  if (platform === 'darwin') return ['screencapture', '-x', file]
+  if (platform === 'linux') return ['spectacle', '--background', '--nonotify', '--fullscreen', '--output', file]
+  return null
+}
+
+export function connectionsCommand(platform: NodeJS.Platform, port: string): string[] {
+  return platform === 'darwin'
+    ? ['lsof', '-nP', `-iTCP:${port}`]
+    : ['ss', '-tanp', `( sport = :${port} or dport = :${port} )`]
+}
+
+function commandOutput(command: string[]): string {
+  try {
+    const result = Bun.spawnSync(command, { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
+    return `$ ${command.join(' ')}\n${result.stdout.toString()}${result.stderr.toString()}`.trimEnd()
+  } catch (error) {
+    return `$ ${command.join(' ')}\n${error instanceof Error ? error.message : String(error)}`
+  }
+}
+
+async function takeScreenshot(file: string): Promise<boolean> {
+  const command = screenshotCommand(process.platform, file)
+  if (!command) return false
+  try {
+    const child = Bun.spawn(command, { env: cleanEnv(process.env), stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
+    const timer = setTimeout(() => child.kill(), 15_000)
+    await child.exited
+    clearTimeout(timer)
+  } catch {
+    return false
+  }
+  // spectacle rend la main avant d'avoir fini d'écrire le fichier : attendre une taille stable.
+  let previous = -1
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const size = existsSync(file) ? Bun.file(file).size : 0
+    if (size > 0 && size === previous) return true
+    previous = size
+    await Bun.sleep(250)
+  }
+  return previous > 0
+}
+
+export async function captureFailedLaunch(sha: string, origin: string, launchedPid: number | null): Promise<string | null> {
+  try {
+    const directory = failureCaptureDir(sha)
+    mkdirSync(directory, { recursive: true })
+    const screenshot = await takeScreenshot(join(directory, 'ecran.png'))
+    const health = await fetchJson<Health>(`${origin}/api/health`)
+    const port = new URL(origin).port || '80'
+    const windowState = launchedPid === null ? 'jamais lancée' : processGroupAlive(launchedPid) ? 'vivante' : 'disparue'
+    writeFileSync(join(directory, 'diagnostic.txt'), [
+      `promotion refusée : ${sha}, ${new Date().toISOString()}`,
+      `capture d'écran : ${screenshot ? 'ecran.png' : 'impossible'}`,
+      `fenêtre lancée (pid ${launchedPid ?? '-'}) : ${windowState}`,
+      `santé : ${JSON.stringify(health)}`,
+      '',
+      commandOutput(['pgrep', '-af', 'pupitre|WebKit']),
+      '',
+      commandOutput(connectionsCommand(process.platform, port)),
+      '',
+    ].join('\n'))
+    return directory
+  } catch {
+    return null
+  }
+}
+
 function pruneReleases(current: string): void {
   for (const release of releasesToPrune(availableReleases(), current)) {
     rmSync(join(releasesDir, release), { recursive: true, force: true })
@@ -518,6 +590,8 @@ async function promote(options: PromotionOptions): Promise<void> {
       rmSync(currentLink, { force: true })
       throw error
     }
+    const capture = await captureFailedLaunch(sha, options.stableOrigin, launchedPid)
+    report('capture', capture ? 'done' : 'failed', capture ?? 'capture de la fenêtre impossible')
     report('rollback', 'running', `restauration automatique de ${previousRelease}`)
     const runningHealth = await fetchJson<Health>(`${options.stableOrigin}/api/health`)
     if (runningHealth) await stopStable(options.stableOrigin, false, true)
@@ -526,7 +600,7 @@ async function promote(options: PromotionOptions): Promise<void> {
     }
     const previousPath = join(releasesDir, previousRelease)
     const previousVersion = parseVersion(readFileSync(join(previousPath, 'VERSION.json'), 'utf8'))
-    const cause = error instanceof Error ? error.message : String(error)
+    const cause = `${error instanceof Error ? error.message : String(error)}${capture ? ` (capture dans ${capture})` : ''}`
     activateRelease(previousPath)
     launchStable()
     try {
