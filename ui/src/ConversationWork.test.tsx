@@ -61,13 +61,18 @@ const ownCommits: CodeConversationCommits = {
   ticket: null,
 }
 
+/** Le libellé de la barre est découpé en morceaux que le mobile masque : on le lit en entier. */
+const barLabel = (text: string) => (_content: string, element: Element | null) => (
+  element?.matches('.conversation-work-toggle > strong, .conversation-work-pending') === true && element.textContent === text
+)
+
 test('tient sur une ligne repliée : commits, dépôt et pushes à relire', async () => {
   serve({ commits: ownCommits, pushes: [push('a'.repeat(40), 'Rapports natifs')] })
   render(createElement(ConversationWork, { projectId: 'p1', conversationId: 'conversation-1' }))
 
-  expect(await screen.findByText('2 commits sur pupitre')).toBeTruthy()
-  expect(await screen.findByText('· 1 push à relire')).toBeTruthy()
-  const toggle = screen.getByText('2 commits sur pupitre').closest('button')!
+  expect(await screen.findByText(barLabel('2 commits sur pupitre'))).toBeTruthy()
+  expect(await screen.findByText(barLabel('· 1 push à relire'))).toBeTruthy()
+  const toggle = screen.getByText(barLabel('2 commits sur pupitre')).closest('button')!
   expect(toggle.getAttribute('aria-expanded')).toBe('false')
   expect(document.querySelectorAll('.conversation-work-row')).toHaveLength(0)
   expect(document.querySelectorAll('section.conversation-work')).toHaveLength(1)
@@ -79,7 +84,7 @@ test('déplie une seule liste où les pushes rejoignent leurs commits', async ()
     pushes: [push('a'.repeat(40), 'Rapports natifs'), push('c'.repeat(40), 'Push hors liste')],
   })
   render(createElement(ConversationWork, { projectId: 'p1', conversationId: 'conversation-1' }))
-  fireEvent.click((await screen.findByText('2 commits sur pupitre')).closest('button')!)
+  fireEvent.click((await screen.findByText(barLabel('2 commits sur pupitre'))).closest('button')!)
 
   await screen.findByText('Push hors liste')
   const rows = [...document.querySelectorAll('.conversation-work-row')]
@@ -94,7 +99,7 @@ test('acquitte un push sans toucher aux autres, puis tous d’un coup', async ()
   serve({ pushes: [push('aaaaaaaa', 'premier'), push('bbbbbbbb', 'second'), push('cccccccc', 'troisième')] }, calls)
   render(createElement(ConversationWork, { projectId: 'p1', conversationId: 'conversation-1' }))
 
-  fireEvent.click((await screen.findByText('3 pushes à relire')).closest('button')!)
+  fireEvent.click((await screen.findByText(barLabel('3 pushes à relire'))).closest('button')!)
   fireEvent.click(await screen.findByRole('button', { name: 'Acquitter le push premier' }))
   await waitFor(() => expect(screen.queryByText('premier')).toBeNull())
   expect(screen.getByText('second')).toBeTruthy()
@@ -113,7 +118,7 @@ test('déplie le diff d’un push sous sa ligne, puis le replie', async () => {
     ].join('\n'),
   })
   render(createElement(ConversationWork, { projectId: 'p1', conversationId: 'conversation-1' }))
-  fireEvent.click((await screen.findByText('2 pushes à relire')).closest('button')!)
+  fireEvent.click((await screen.findByText(barLabel('2 pushes à relire'))).closest('button')!)
   fireEvent.click((await screen.findByText('premier')).closest('button')!)
 
   await screen.findByText('lib/new.js')
@@ -206,10 +211,10 @@ test('se recharge dès la fin du tour, sans attendre le prochain relevé', async
 
   const view = render(createElement(ConversationWork, { projectId: 'p1', conversationId: 'conversation-1', turnRunning: true }))
   await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(2))
-  expect(screen.queryByText('1 commit sur repo')).toBeNull()
+  expect(screen.queryByText(barLabel('1 commit sur repo'))).toBeNull()
 
   commits = [commit('d', 'option --version')]
   view.rerender(createElement(ConversationWork, { projectId: 'p1', conversationId: 'conversation-1', turnRunning: false }))
 
-  expect(await screen.findByText('1 commit sur repo')).toBeTruthy()
+  expect(await screen.findByText(barLabel('1 commit sur repo'))).toBeTruthy()
 })

@@ -168,6 +168,21 @@ describe('bloc pupitre-ui', () => {
     expect(screen.getByRole('link', { name: 'Vinted' }).getAttribute('href')).toBe('https://www.vinted.fr/catalog?search_text=Dune%20Frank%20Herbert')
   })
 
+  test('un bouton compte points forts et faibles et les déplie sur un écran étroit', () => {
+    render(<Markdown>{fence({ type: 'list', items: [{ title: 'Dune', description: 'Un classique.', pros: ['Univers immense', 'Personnages'], cons: ['Début lent'] }] })}</Markdown>)
+    const toggle = screen.getByRole('button', { name: /Points forts et faibles/u })
+    expect(toggle.textContent).toBe('+2−1Points forts et faibles')
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(toggle.closest('.pui-proscons')?.classList.contains('is-open')).toBe(true)
+  })
+
+  test('le bouton nomme seulement les points présents', () => {
+    render(<Markdown>{fence({ type: 'list', items: [{ title: 'Dune', description: 'Un classique.', cons: ['Début lent'] }] })}</Markdown>)
+    expect(screen.getByRole('button', { name: /Points faibles/u }).textContent).toBe('−1Points faibles')
+  })
+
   test('des cartes illustrées ouvrent leur lien et gardent leur badge', () => {
     render(<Markdown>{fence({ type: 'cards', items: [{ title: 'X4: Foundations', body: 'Pour bâtir un empire.', image: 'https://img.dev/x4.jpg', href: 'https://store.dev/x4', badge: 'Coup de cœur' }] })}</Markdown>)
     const card = screen.getByRole('link', { name: /X4: Foundations/u })

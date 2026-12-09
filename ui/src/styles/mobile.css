@@ -308,8 +308,17 @@
     width: 100%;
   }
 
-  .conversation-work-detail {
+  .conversation-work-detail,
+  .conversation-work-scope,
+  .conversation-work-pending-noun {
     display: none;
+  }
+
+  .conversation-work-toggle strong {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   /* --- Composer --------------------------------------------------------------- */

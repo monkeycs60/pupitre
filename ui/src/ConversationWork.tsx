@@ -234,13 +234,15 @@ export function ConversationWork({ projectId, conversationId, onSendReview, turn
   if (!own && !ticket && pushes.length === 0) return null
 
   const title = own
-    ? `${plural(commits!.total, 'commit')} sur ${repositories.length === 1 ? repositoryName(repositories[0]!.repositoryLabel) : plural(repositories.length, 'dépôt')}`
+    ? plural(commits!.total, 'commit')
     : ticket
       ? ticketTitle(ticket.key, Math.max(ticket.branchCommits, ticket.total), ticket.total)
       : null
+  const scope = own
+    ? ` sur ${repositories.length === 1 ? repositoryName(repositories[0]!.repositoryLabel) : plural(repositories.length, 'dépôt')}`
+    : null
   const detail = ticket ? authorsLabel(ticket.conversations.map((item) => item.title)) : null
   const pending = pushes.length
-  const pendingLabel = pending > 0 ? `${pending} ${pending > 1 ? 'pushes' : 'push'} à relire` : null
   const multiRepository = new Set(entries.map((entry) => entry.repository)).size > 1
 
   return (
@@ -253,8 +255,12 @@ export function ConversationWork({ projectId, conversationId, onSendReview, turn
           <span className={`conversation-work-glyph${ticket ? ' is-ticket' : ''}`} aria-hidden="true">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><g stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"><circle cx="4.5" cy="3.5" r="1.5" /><circle cx="4.5" cy="12.5" r="1.5" /><circle cx="11.5" cy="5.5" r="1.5" /><path d="M4.5 5v6M11.5 7c0 3-7 2-7 4" /></g></svg>
           </span>
-          {title ? <strong>{title}</strong> : null}
-          {pendingLabel ? <span className="conversation-work-pending">{title ? `· ${pendingLabel}` : pendingLabel}</span> : null}
+          {title ? <strong>{title}{scope ? <span className="conversation-work-scope">{scope}</span> : null}</strong> : null}
+          {pending > 0 ? (
+            <span className="conversation-work-pending">
+              {title ? '· ' : ''}{pending} <span className="conversation-work-pending-noun">{pending > 1 ? 'pushes' : 'push'} </span>à relire
+            </span>
+          ) : null}
           {detail ? <span className="conversation-work-detail">{detail}</span> : null}
           <span className="conversation-work-chevron" aria-hidden="true" />
         </button>

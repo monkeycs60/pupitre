@@ -222,9 +222,16 @@ function ShopLinks({ query }: { query: string }) {
 }
 
 function ProsCons({ pros, cons }: { pros: string[]; cons: string[] }) {
+  const [open, setOpen] = useState(false)
   if (pros.length === 0 && cons.length === 0) return null
   return (
-    <span className="pui-proscons">
+    <span className={`pui-proscons${open ? ' is-open' : ''}`}>
+      <button type="button" className="pui-proscons-toggle" aria-expanded={open} onClick={() => setOpen((current) => !current)}>
+        {pros.length > 0 ? <span className="pui-proscons-count is-pro">+{pros.length}</span> : null}
+        {cons.length > 0 ? <span className="pui-proscons-count is-con">−{cons.length}</span> : null}
+        <span>{pros.length > 0 && cons.length > 0 ? 'Points forts et faibles' : pros.length > 0 ? 'Points forts' : 'Points faibles'}</span>
+        <span className="pui-proscons-chevron" aria-hidden="true" />
+      </button>
       {pros.length > 0 ? (
         <ul className="pui-pros" aria-label="Points forts">
           {pros.map((point) => <li key={point}>{point}</li>)}
