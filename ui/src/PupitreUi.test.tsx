@@ -173,6 +173,7 @@ describe('bloc pupitre-ui', () => {
     const card = screen.getByRole('link', { name: /X4: Foundations/u })
     expect(card.getAttribute('href')).toBe('https://store.dev/x4')
     expect(card.querySelector('.pui-info-cover .pui-chip')?.textContent).toBe('Coup de cœur')
+    expect(card.querySelector('.pui-info-text .pui-card-badge')?.textContent).toBe('Coup de cœur')
   })
 
   test('un histogramme dessine une colonne par valeur et bascule en tableau', () => {

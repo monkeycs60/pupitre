@@ -105,8 +105,8 @@ function Title({ title, detail, aside }: { title: string | null; detail?: string
   )
 }
 
-function BadgeChip({ badge }: { badge: Badge }) {
-  return <span className={`pui-chip is-${badge.tone}`}>{badge.label}</span>
+function BadgeChip({ badge, className }: { badge: Badge; className?: string }) {
+  return <span className={`pui-chip is-${badge.tone}${className ? ` ${className}` : ''}`}>{badge.label}</span>
 }
 
 function MaybeLink({ href, className, children }: { href: string | null; className?: string; children: ReactNode }) {
@@ -321,7 +321,7 @@ function Cards({ spec }: { spec: CardsSpec }) {
                   {item.shop && item.href ? <ExternalLink href={item.href}>{item.title}</ExternalLink> : item.title}
                   {item.href ? <span className="pui-card-arrow" aria-hidden="true"> ↗</span> : null}
                 </strong>
-                {!withImages && item.badge ? <BadgeChip badge={item.badge} /> : null}
+                {item.badge ? <BadgeChip badge={item.badge} className={withImages ? 'pui-card-badge' : undefined} /> : null}
                 <Ratings ratings={item.ratings} />
                 {item.body ? <span className="pui-card-body">{item.body}</span> : null}
                 {item.tags.length > 0 ? (

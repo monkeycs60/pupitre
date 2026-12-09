@@ -795,6 +795,10 @@
   padding: var(--space-3);
 }
 
+.pui-info-text > .pui-chip {
+  justify-self: start;
+}
+
 .pui-card-title {
   color: var(--text-strong);
   font-weight: 600;
@@ -1343,9 +1347,58 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .pui-donut-ring {
+    justify-self: center;
+  }
+}
+
+/* --- Composant étroit (téléphone, panneau réduit) ----------------------- */
+
+.pui-list,
+.pui-choice,
+.pui-cards,
+.pui-stats {
+  container: pui / inline-size;
+}
+
+.pui-card-badge {
+  display: none;
+}
+
+@container pui (max-width: 520px) {
+  .pui-list.is-rich .pui-item,
+  .pui-list.is-rich .pui-item:has(> .pui-item-image),
+  .pui-list.is-rich .pui-item:has(> .ui-image-button) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2) var(--space-3);
+  }
+
   .pui-list.is-rich .pui-item:has(> .pui-item-image),
   .pui-list.is-rich .pui-item:has(> .ui-image-button) {
     grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  /* Ses enfants deviennent des cases de la grille de la fiche : seul le titre partage la ligne de l'image. */
+  .pui-list.is-rich .pui-item-main {
+    display: contents;
+  }
+
+  .pui-list.is-rich .pui-item-main > :not(.pui-item-head),
+  .pui-list.is-rich .pui-item-aside {
+    grid-column: 1 / -1;
+  }
+
+  .pui-list.is-rich .pui-item:has(> .pui-item-image) .pui-item-head,
+  .pui-list.is-rich .pui-item:has(> .ui-image-button) .pui-item-head {
+    align-self: center;
+  }
+
+  .pui-list.is-rich .pui-item-aside {
+    grid-auto-flow: column;
+    justify-content: start;
+    align-items: center;
+    gap: var(--space-3);
+    padding-top: 0;
   }
 
   .pui-item-image,
@@ -1370,13 +1423,57 @@
     max-height: 76px;
   }
 
-  .pui-item-aside {
-    grid-column: 2;
-    justify-items: start;
+  .pui-option-main {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--space-2) var(--space-3);
   }
 
-  .pui-donut-ring {
-    justify-self: center;
+  .pui-option.has-image .pui-option-main {
+    grid-template-columns: auto 48px minmax(0, 1fr);
+  }
+
+  .pui-option-main > .option-mark,
+  .pui-option-main > .pui-option-image {
+    grid-row: 1 / span 2;
+  }
+
+  .pui-option-image {
+    width: 48px;
+    height: 48px;
+  }
+
+  .pui-option-side {
+    grid-row: 2;
+    grid-column: -2;
+  }
+
+  .pui-card-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+
+  .pui-card-grid.has-images .pui-info-card {
+    grid-template-columns: 88px minmax(0, 1fr);
+    grid-template-rows: none;
+    align-items: start;
+  }
+
+  .pui-card-grid.has-images .pui-info-cover {
+    aspect-ratio: 1;
+    margin: var(--space-3) 0 var(--space-3) var(--space-3);
+    border-radius: var(--r-sm);
+  }
+
+  .pui-info-cover .pui-chip {
+    display: none;
+  }
+
+  .pui-card-badge {
+    display: inline-flex;
+  }
+
+  .pui-stat-grid {
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   }
 }
 
