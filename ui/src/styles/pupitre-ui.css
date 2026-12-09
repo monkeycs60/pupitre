@@ -501,6 +501,23 @@
   white-space: pre-line;
 }
 
+.pui .pui-read-more {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  color: var(--accent-bright);
+  background: none;
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.pui .pui-read-more:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .pui-item-meta {
   color: var(--text-faint);
   font-size: var(--text-sm);
@@ -1524,6 +1541,17 @@
 
   .pui-proscons:not(.is-open) > ul {
     display: none;
+  }
+
+  .pui-list.is-rich .pui-item-description:not(.is-open) {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+  }
+
+  .pui-list.is-rich .pui-read-more {
+    margin-top: calc(var(--space-1) - var(--space-2));
   }
 
   .pui-stat-grid {

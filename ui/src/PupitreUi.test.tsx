@@ -178,6 +178,25 @@ describe('bloc pupitre-ui', () => {
     expect(toggle.closest('.pui-proscons')?.classList.contains('is-open')).toBe(true)
   })
 
+  test('« Lire la suite » apparaît seulement quand la description dépasse, et la déplie', () => {
+    const scrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight')
+    const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { configurable: true, get() { return this.textContent === 'Long texte.' ? 200 : 60 } })
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get() { return 60 } })
+    try {
+      render(<Markdown>{fence({ type: 'list', items: [{ title: 'Dune', description: 'Long texte.' }, { title: 'Hyperion', description: 'Court.' }] })}</Markdown>)
+      const more = screen.getByRole('button', { name: 'Lire la suite' })
+      expect(screen.getAllByRole('button', { name: 'Lire la suite' })).toHaveLength(1)
+      fireEvent.click(more)
+      expect(more.textContent).toBe('Réduire')
+      expect(more.getAttribute('aria-expanded')).toBe('true')
+      expect(screen.getByText('Long texte.').classList.contains('is-open')).toBe(true)
+    } finally {
+      if (scrollHeight) Object.defineProperty(HTMLElement.prototype, 'scrollHeight', scrollHeight)
+      if (clientHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', clientHeight)
+    }
+  })
+
   test('le bouton nomme seulement les points présents', () => {
     render(<Markdown>{fence({ type: 'list', items: [{ title: 'Dune', description: 'Un classique.', cons: ['Début lent'] }] })}</Markdown>)
     expect(screen.getByRole('button', { name: /Points faibles/u }).textContent).toBe('−1Points faibles')

@@ -321,6 +321,24 @@
     text-overflow: ellipsis;
   }
 
+  /* Seule la première ligne du bandeau partage sa hauteur avec la croix. */
+  .context-band-actions {
+    flex: 1 1 100%;
+    gap: 8px;
+    margin-right: -40px;
+  }
+
+  .context-band-action {
+    flex: 1 1 0;
+    justify-content: center;
+    min-width: 0;
+    padding: 0 10px;
+  }
+
+  .context-band-action > .icon {
+    display: none;
+  }
+
   /* --- Composer --------------------------------------------------------------- */
 
   .composer-area {

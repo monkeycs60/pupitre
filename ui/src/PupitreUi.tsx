@@ -1,4 +1,4 @@
-import { useContext, useRef, useState } from 'react'
+import { useCallback, useContext, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { TaskSelectionContext, TaskToggleContext } from './taskToggle'
 import type { TaskAction } from './taskToggle'
@@ -221,6 +221,33 @@ function ShopLinks({ query }: { query: string }) {
   )
 }
 
+/** Sur un écran étroit, le CSS coupe la description à trois lignes : le lien n'apparaît que si du texte est caché. */
+function Description({ text }: { text: string }) {
+  const [open, setOpen] = useState(false)
+  const [overflows, setOverflows] = useState(false)
+  const ref = useCallback((element: HTMLSpanElement | null) => {
+    if (element === null) return undefined
+    const measure = () => {
+      if (!element.classList.contains('is-open')) setOverflows(element.scrollHeight > element.clientHeight + 1)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <>
+      <span ref={ref} className={`pui-item-description${open ? ' is-open' : ''}`}>{text}</span>
+      {overflows || open ? (
+        <button type="button" className="pui-read-more" aria-expanded={open} onClick={() => setOpen((current) => !current)}>
+          {open ? 'Réduire' : 'Lire la suite'}
+        </button>
+      ) : null}
+    </>
+  )
+}
+
 function ProsCons({ pros, cons }: { pros: string[]; cons: string[] }) {
   const [open, setOpen] = useState(false)
   if (pros.length === 0 && cons.length === 0) return null
@@ -288,7 +315,7 @@ function List({ spec, onImageOpen }: { spec: ListSpec; onImageOpen?: OpenImage }
             <span className="pui-item-main">
               <ItemHeader item={item} index={index} ranked={spec.ranked} />
               <Ratings ratings={item.ratings} />
-              {item.description ? <span className="pui-item-description">{item.description}</span> : null}
+              {item.description ? <Description text={item.description} /> : null}
               {item.bullets.length > 0 ? <ul className="pui-item-bullets">{item.bullets.map((bullet) => <li key={bullet}>{bullet}</li>)}</ul> : null}
               <ProsCons pros={item.pros} cons={item.cons} />
               {item.meta.length > 0 ? <span className="pui-item-meta">{item.meta.join(' · ')}</span> : null}
