@@ -73,6 +73,24 @@ test('le jeton tapé reste du texte jusqu’à l’espace, puis devient une past
   expect(field().querySelector('.token.is-skill')?.textContent).toBe('$deploy')
 })
 
+test('une pastille posée reste dans le DOM pendant la frappe, son entrée ne se rejoue pas', async () => {
+  render(createElement(Harness))
+  type('relis $deploy ')
+  const pill = field().querySelector('.token.is-skill')
+  expect(pill?.className).toContain('is-new')
+  const removed: Node[] = []
+  const observer = new MutationObserver((records) => records.forEach((record) => removed.push(...record.removedNodes)))
+  observer.observe(field(), { childList: true })
+  type('puis @browser et la suite')
+  input('deleteContentBackward')
+  await Promise.resolve()
+  observer.disconnect()
+  expect(current).toBe('relis $deploy puis @browser et la suit')
+  expect(field().querySelector('.token.is-skill')).toBe(pill)
+  expect(removed).not.toContain(pill)
+  expect(removed.filter((node) => node instanceof HTMLElement && node.classList.contains('token'))).toEqual([])
+})
+
 test('Tab valide le jeton en cours sans quitter le champ', () => {
   render(createElement(Harness))
   type('/btw')

@@ -376,16 +376,17 @@
   font: 500 11px var(--font-mono);
 }
 
-/* La marge de -1 px et le retrait de 1 px gardent l'anneau des comètes, qui
-   déborde des cartes d'1 px, hors de la zone rognée par le défilement. */
+/* La marge de -3 px et le retrait de 3 px gardent hors de la zone rognée par
+   le défilement l'anneau des comètes (1 px hors des cartes) et le contour de
+   focus (2 px à 1 px des cartes). */
 .activity-board-scroll {
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
   gap: 14px;
   min-height: 0;
-  margin: -1px;
-  padding: 1px;
+  margin: -3px;
+  padding: 3px;
   overflow-y: auto;
 }
 

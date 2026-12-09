@@ -212,7 +212,14 @@ function renderPieces(root: HTMLElement, pieces: readonly ComposerPiece[], anima
   const last = pieces.at(-1)
   if (last?.kind === 'pill') nodes.push(scaffold('img', 'composer-separator'))
   if (last !== undefined && (last.kind === 'pill' || last.text.endsWith('\n'))) nodes.push(scaffold('br', 'composer-tail'))
-  root.replaceChildren(...nodes)
+  // Une pastille sortie du DOM, même réinsérée aussitôt, rejoue son animation
+  // d'entrée : les autres nœuds s'insèrent autour d'elle.
+  const wanted = new Set(nodes)
+  for (const node of Array.from(root.childNodes)) if (!wanted.has(node)) node.remove()
+  nodes.forEach((node, index) => {
+    const at = root.childNodes[index] ?? null
+    if (at !== node) root.insertBefore(node, at)
+  })
 }
 
 export function ComposerField({
