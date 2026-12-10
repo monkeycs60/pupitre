@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import {
   beforeMuteWord,
+  CHIME_LEAD_SAMPLES,
+  chimePcm,
   createDiffereEngine,
   heardStopWord,
   heardUnmute,
@@ -1033,4 +1035,16 @@ test('une demande jamais partie est annoncée, puis complétée par « oui, rée
   await h.pause(3000)
   expect(h.turns.at(-1)?.text).toBe('Vérifie le ticket Oui, réessaie.')
   await h.engine.stop()
+})
+
+test('les deux notes du micro montent à la réouverture et descendent à la coupure', () => {
+  const zeroCrossings = (pcm: Int16Array) => pcm.reduce((count, sample, i) => count + (i > 0 && (pcm[i - 1]! < 0) !== (sample < 0) ? 1 : 0), 0)
+  const rising = chimePcm(true).subarray(CHIME_LEAD_SAMPLES)
+  const half = rising.length / 2
+  expect(zeroCrossings(rising.subarray(half))).toBeGreaterThan(zeroCrossings(rising.subarray(0, half)) * 1.4)
+  const falling = chimePcm(false).subarray(CHIME_LEAD_SAMPLES)
+  expect(zeroCrossings(falling.subarray(0, half))).toBeGreaterThan(zeroCrossings(falling.subarray(half)) * 1.4)
+  const peak = Math.max(...rising.map(Math.abs))
+  expect(peak / 0x7fff).toBeCloseTo(0.12, 2)
+  expect(Math.abs(rising[half - 1]!) / 0x7fff).toBeLessThan(0.002)
 })

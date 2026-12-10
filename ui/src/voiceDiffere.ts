@@ -157,54 +157,86 @@ export interface DiffereAudioPlayer {
   close(): void
 }
 
-class WebAudioPlayer implements DiffereAudioPlayer {
-  private context = new AudioContext()
-  private sources = new Set<AudioBufferSourceNode>()
+const CHIME_RATE = 44_100
+/** Le démarrage d'un élément audio avale une vingtaine de millisecondes : sans ce silence, la première note est tronquée. */
+export const CHIME_LEAD_SAMPLES = Math.round(0.03 * CHIME_RATE)
 
-  async play(wavBase64: string) {
-    if (this.context.state === 'suspended') await this.context.resume()
+export function chimePcm(rising: boolean): Int16Array {
+  const notes = rising ? [440, 660] : [660, 440]
+  const length = Math.round(CHIME_NOTE_S * CHIME_RATE)
+  const attack = Math.round(0.01 * CHIME_RATE)
+  const pcm = new Int16Array(CHIME_LEAD_SAMPLES + length * notes.length)
+  notes.forEach((frequency, note) => {
+    for (let i = 0; i < length; i++) {
+      const gain = i < attack ? 0.12 * i / attack : 0.12 * (0.001 / 0.12) ** ((i - attack) / (length - attack))
+      pcm[CHIME_LEAD_SAMPLES + note * length + i] = Math.round(Math.sin(2 * Math.PI * frequency * i / CHIME_RATE) * gain * 0x7fff)
+    }
+  })
+  return pcm
+}
+
+/**
+ * WebKitGTK sort l'audio d'un AudioContext avec un tampon d'une trentaine de ms : une sortie
+ * Bluetooth le rend muet, sans erreur. Un élément audio garde le tampon par défaut.
+ */
+class ElementAudioPlayer implements DiffereAudioPlayer {
+  private voice = new Audio()
+  private bell = new Audio()
+  private chimes = new Map<boolean, string>()
+  private finish: (() => void) | null = null
+  private closed = false
+
+  play(wavBase64: string) {
+    this.stop()
+    if (this.closed) return Promise.resolve()
     const bytes = Uint8Array.from(atob(wavBase64), (char) => char.charCodeAt(0))
-    const buffer = await this.context.decodeAudioData(bytes.buffer)
-    const source = this.context.createBufferSource()
-    source.buffer = buffer
-    source.connect(this.context.destination)
-    this.sources.add(source)
-    await new Promise<void>((resolve) => {
-      source.onended = () => {
-        this.sources.delete(source)
-        resolve()
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }))
+    const voice = this.voice
+    return new Promise<void>((resolve, reject) => {
+      const settle = (error?: Error) => {
+        if (this.finish !== finish) return
+        this.finish = null
+        voice.onended = null
+        voice.onerror = null
+        URL.revokeObjectURL(url)
+        if (error) reject(error)
+        else resolve()
       }
-      source.start()
+      const finish = () => settle()
+      this.finish = finish
+      voice.onended = finish
+      voice.onerror = () => settle(new Error(`lecture impossible (code ${voice.error?.code ?? '?'})`))
+      voice.src = url
+      voice.play().catch((error: unknown) => settle(error instanceof Error ? error : new Error('lecture refusée')))
     })
   }
 
   chime(rising: boolean) {
-    const context = this.context
-    if (context.state === 'closed') return
-    if (context.state === 'suspended') void context.resume()
-    const start = context.currentTime + 0.01
-    const notes = rising ? [440, 660] : [660, 440]
-    notes.forEach((frequency, i) => {
-      const at = start + i * CHIME_NOTE_S
-      const tone = context.createOscillator()
-      const gain = context.createGain()
-      tone.frequency.value = frequency
-      gain.gain.setValueAtTime(0, at)
-      gain.gain.linearRampToValueAtTime(0.12, at + 0.01)
-      gain.gain.exponentialRampToValueAtTime(0.001, at + CHIME_NOTE_S)
-      tone.connect(gain).connect(context.destination)
-      tone.start(at)
-      tone.stop(at + CHIME_NOTE_S)
-    })
+    if (this.closed) return
+    let url = this.chimes.get(rising)
+    if (!url) {
+      url = URL.createObjectURL(wavOf(chimePcm(rising), CHIME_RATE))
+      this.chimes.set(rising, url)
+    }
+    this.bell.src = url
+    void this.bell.play().catch(() => undefined)
   }
 
   stop() {
-    for (const source of this.sources) source.stop()
+    this.voice.pause()
+    this.finish?.()
   }
 
   close() {
     this.stop()
-    if (this.context.state !== 'closed') void this.context.close().catch(() => undefined)
+    this.closed = true
+    for (const element of [this.voice, this.bell]) {
+      element.pause()
+      element.removeAttribute('src')
+      element.load()
+    }
+    for (const url of this.chimes.values()) URL.revokeObjectURL(url)
+    this.chimes.clear()
   }
 }
 
@@ -218,7 +250,7 @@ const defaultDeps: DiffereDeps = {
   agents: (callId) => listVoiceAgents(callId, true),
   cancel: cancelConversation,
   speak: speakVoice,
-  player: () => new WebAudioPlayer(),
+  player: () => new ElementAudioPlayer(),
   now: () => Date.now(),
 }
 
