@@ -8,6 +8,7 @@ import type { ConversationStore } from "../stores/conversations";
 import type { IntegrationStore, ProjectIntegration } from "../stores/integrations";
 import type { ProjectStore } from "../stores/projects";
 import type { TicketStore } from "../stores/tickets";
+import { codeReviewSince } from "../ticket-audits";
 import { discoverRepositories } from "../git-repositories";
 
 export const INTEGRATIONS_POLL_MS = 5 * 60 * 1000;
@@ -306,7 +307,7 @@ export class IntegrationsRefresher {
         labels: task.labels,
         updatedAt: task.updatedAt,
         assignedToMe: assignedToMe || previous?.payload.assignedToMe === true,
-        previousClickUpStatus: previous?.status ?? null,
+        codeReviewSince: codeReviewSince(task.status, previous, new Date().toISOString()),
       },
     });
   }

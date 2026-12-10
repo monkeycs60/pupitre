@@ -44,8 +44,8 @@ export class TicketAuditService {
   private shouldStart(ticket: Ticket): boolean {
     return ticket.source === "clickup"
       && ticket.payload.assignedToMe === true
-      && normalizeStatus(ticket.status) === "code review"
-      && normalizeStatus(ticket.payload.previousClickUpStatus) !== "code review";
+      && isCodeReviewStatus(ticket.status)
+      && typeof ticket.payload.codeReviewSince === "string";
   }
 
   private reserve(ticketId: string): boolean {
@@ -89,6 +89,17 @@ export class TicketAuditService {
 
 function normalizeStatus(value: unknown): string {
   return typeof value === "string" ? value.trim().toLocaleLowerCase("fr") : "";
+}
+
+function isCodeReviewStatus(value: unknown): boolean {
+  return normalizeStatus(value) === "code review";
+}
+
+export function codeReviewSince(status: string, previous: Ticket | null, now: string): string | null {
+  if (!isCodeReviewStatus(status)) return null;
+  if (!isCodeReviewStatus(previous?.status)) return now;
+  const since = previous?.payload.codeReviewSince;
+  return typeof since === "string" ? since : null;
 }
 
 function auditPrompt(

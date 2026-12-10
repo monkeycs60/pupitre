@@ -18,7 +18,7 @@ test("la relecture démarre en YOLO et conserve l'interdiction d'écrire au prem
   const tickets = new TicketStore(db);
   const ticket = tickets.upsert(project.id, {
     key: "TECH-42", source: "clickup", title: "Corriger le formulaire", status: "code review",
-    externalUrl: null, payload: { assignedToMe: true, previousClickUpStatus: "in progress" },
+    externalUrl: null, payload: { assignedToMe: true, codeReviewSince: "2026-12-10T13:00:00.000Z" },
   });
   tickets.upsertRef(ticket.id, { kind: "mr", ref: "reactor!42", payload: {} });
   const conversations = new ConversationStore(db);

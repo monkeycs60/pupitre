@@ -10,6 +10,9 @@ import { ConversationStore } from "../src/stores/conversations";
 import { IntegrationStore } from "../src/stores/integrations";
 import { ProjectStore } from "../src/stores/projects";
 import { TicketStore } from "../src/stores/tickets";
+import { SettingsStore } from "../src/stores/settings";
+import { TicketAuditService } from "../src/ticket-audits";
+import type { ConversationRunner } from "../src/runner";
 
 let projectId: string;
 let integrations: IntegrationStore;
@@ -490,4 +493,75 @@ test("une demande pendant un refresh en cours rejoue le projet une seule fois ap
   await Promise.all([first, second, third]);
 
   expect(calls).toBe(2);
+});
+
+test("la relecture part quand la MR arrive plusieurs relèves après le passage en code review", async () => {
+  let tasks: ClickUpTask[] = [{ ...task, status: "in progress" }];
+  let mergeRequests: GitLabMergeRequest[] = [];
+  const refresher = makeRefresher({
+    clickUpClient: () => ({ ...fakeClickUp(), assignedTasks: async () => tasks }) as any,
+    gitLabClient: () => ({
+      ...fakeGitLab(),
+      openMergeRequests: async (id: number) => (id === 290 ? mergeRequests : []),
+    }) as any,
+  });
+  const projects = new ProjectStore(db);
+  const started: string[] = [];
+  const runner = {
+    runTurn: async (conversationId: string) => {
+      started.push(conversationId);
+      return { state: "done", cancelled: false };
+    },
+  } as unknown as ConversationRunner;
+  const audits = new TicketAuditService(db, tickets, conversations, projects, new SettingsStore(db), refresher, runner);
+  refresher.subscribe((id) => audits.scan(id));
+  const ticket = () => tickets.findByKey(projectId, "TECH-24657")!;
+
+  await refresher.refreshProject(projectId);
+  tasks = [{ ...task, status: "code review" }];
+  await refresher.refreshProject(projectId);
+  const since = ticket().payload.codeReviewSince;
+  await refresher.refreshProject(projectId);
+  const startedWithoutMergeRequest = started.length;
+
+  mergeRequests = [{ ...mine, sourceBranch: "request/TECH-24657" }];
+  integrations.upsert(projectId, "clickup", {
+    config: { teamId: "1", listIds: ["a"] },
+    branchPattern: "^(issue|maintenance|feature|request)/(TECH-\\d+)",
+  });
+  await refresher.refreshProject(projectId);
+  for (let attempt = 0; attempt < 20 && started.length === 0; attempt++) await Bun.sleep(10);
+
+  expect(startedWithoutMergeRequest).toBe(0);
+  expect(started).toHaveLength(1);
+  expect(conversations.get(started[0]!)?.title).toBe("Relecture TECH-24657");
+  expect(typeof since).toBe("string");
+  expect(ticket().payload.codeReviewSince).toBe(since);
+});
+
+test("un ticket déjà en code review sans entrée observée ne déclenche pas de relecture", async () => {
+  tickets.upsert(projectId, {
+    key: "TECH-24657", source: "clickup", title: "Leviers", status: "code review",
+    externalUrl: null, payload: { assignedToMe: true },
+  });
+  const refresher = makeRefresher({
+    clickUpClient: () => ({ ...fakeClickUp(), assignedTasks: async () => [{ ...task, status: "code review" }] }) as any,
+  });
+  const started: string[] = [];
+  const runner = {
+    runTurn: async (conversationId: string) => {
+      started.push(conversationId);
+      return { state: "done", cancelled: false };
+    },
+  } as unknown as ConversationRunner;
+  const audits = new TicketAuditService(db, tickets, conversations, new ProjectStore(db), new SettingsStore(db), refresher, runner);
+  refresher.subscribe((id) => audits.scan(id));
+
+  await refresher.refreshProject(projectId);
+  await Bun.sleep(30);
+
+  const refreshed = tickets.findByKey(projectId, "TECH-24657")!;
+  expect(refreshed.payload.codeReviewSince).toBeNull();
+  expect(tickets.refsByTicket(refreshed.id).some((ref) => ref.kind === "mr")).toBe(true);
+  expect(started).toEqual([]);
 });
