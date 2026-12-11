@@ -15,10 +15,11 @@ import {
 import type { Provider, QuotaSnapshot, QuotaState, QuotaWindow } from './types'
 import { useNow } from './useNow'
 import { HelpLink } from './HelpLink'
-import { PROVIDER_LABELS, PROVIDER_SHORT_LABELS } from './modelOptions'
+import { PROVIDER_LABELS } from './modelOptions'
 import { QUOTA_PROVIDERS } from './quotaProviders'
 
-const PROVIDER_NAMES = PROVIDER_LABELS
+// Une jauge mesure l'abonnement, pas le harnais : sous `reasonix`, c'est le quota OpenCode Go.
+const PROVIDER_NAMES: Record<Provider, string> = { ...PROVIDER_LABELS, reasonix: 'OpenCode Go' }
 
 /* Seuil réellement critique : la couleur d'alerte n'apparaît qu'à partir
    de 90 % d'usage, jamais avant. */
@@ -208,7 +209,7 @@ function QuotaRing({ provider, state, now, status, error, onActivate }: {
         <span className="quota-ring-value" aria-hidden="true">{used === null ? '–' : Math.round(used)}</span>
       </button>
       <span className="quota-ring-label">
-        <strong aria-hidden="true">{PROVIDER_SHORT_LABELS[provider]}</strong>
+        <strong aria-hidden="true">{PROVIDER_NAMES[provider]}</strong>
         <span role={status === 'error' ? 'status' : undefined} aria-hidden={status === 'error' ? undefined : true}>{detail}</span>
       </span>
       <QuotaTooltip provider={provider} state={state} now={now} id={tooltipId} />

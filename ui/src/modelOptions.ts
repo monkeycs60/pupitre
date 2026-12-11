@@ -4,26 +4,15 @@ import type { ConversationSpeed, PresetPermissionMode, Provider } from './types'
 export const PROVIDERS = ['codex', 'claude', 'grok', 'reasonix'] as const satisfies readonly Provider[]
 
 /**
- * Nom affiché d'un provider. Il nomme l'abonnement consommé, pas le binaire
- * lancé : `reasonix` consomme l'abonnement OpenCode Go (base_url
- * `https://opencode.ai/zen/go`, clé `OPENCODE_API_KEY`), d'où « OpenCode Go
- * (Reasonix) » — l'abonnement d'abord, le CLI entre parenthèses pour qui lit
- * les journaux.
+ * Nom affiché d'un provider : celui du harnais qui exécute le tour. Sous
+ * `reasonix` passent l'abonnement OpenCode Go (`go41`) et le modèle local
+ * `qwen4-local`.
  */
 export const PROVIDER_LABELS: Record<Provider, string> = {
   codex: 'Codex',
   claude: 'Claude',
   grok: 'Grok',
-  reasonix: 'OpenCode Go (Reasonix)',
-}
-
-/**
- * Variante pour les colonnes à largeur bornée : la barre de quotas compacte
- * n'accorde que 44 px au nom du provider, qui y serait tronqué.
- */
-export const PROVIDER_SHORT_LABELS: Record<Provider, string> = {
-  ...PROVIDER_LABELS,
-  reasonix: 'OpenCode Go',
+  reasonix: 'Reasonix',
 }
 
 export const PROVIDER_MODELS = {
@@ -50,7 +39,7 @@ export const PROVIDER_DEFAULTS = {
   codex: { model: 'gpt-6.1-sol', effort: 'high' },
   claude: { model: 'opus-5.5', effort: 'medium' },
   grok: { model: 'grok-4.6', effort: 'high' },
-  reasonix: { model: 'go41', effort: 'high' },
+  reasonix: { model: 'qwen4-local', effort: 'high' },
 } as const satisfies Record<Provider, { model: string; effort: string }>
 
 /**

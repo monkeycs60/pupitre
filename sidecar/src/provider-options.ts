@@ -18,5 +18,5 @@ export const DEFAULTS_BY_PROVIDER = {
   claude: { model: "opus-5.5", effort: "medium" },
   codex: { model: "gpt-6.1-sol", effort: "high" },
   grok: { model: "grok-4.6", effort: "high" },
-  reasonix: { model: "go41", effort: "high" },
+  reasonix: { model: "qwen4-local", effort: "high" },
 } as const satisfies Record<Provider, { model: string; effort: string }>;

@@ -98,7 +98,7 @@ test('confirme une passation Claude après une sélection dans le même sélecte
   expect(screen.queryByRole('button', { name: 'Réglages du tour' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Modèle' }))
   fireEvent.click(screen.getByRole('menuitemradio', { name: 'Fable 5.2' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Passer à claude' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Passer à Claude' }))
 
   await waitFor(() => expect(handoffs).toEqual([nextConversation]))
   expect(handoffPayload).toEqual({

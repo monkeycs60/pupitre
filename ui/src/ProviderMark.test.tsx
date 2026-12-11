@@ -34,12 +34,12 @@ test('utilise le monogramme Grok officiel sans conteneur', () => {
   unmount()
 })
 
-test('utilise le logo OpenCode officiel pour l’abonnement OpenCode Go', () => {
+test('Reasonix garde le logo OpenCode officiel, celui de son abonnement OpenCode Go', () => {
   const { container, unmount } = render(createElement(ProviderMark, { provider: 'reasonix' }))
   const mark = container.firstElementChild
   // Cadré au plus près du tracé du logo officiel : ni rogné, ni flottant.
   expect(mark?.getAttribute('viewBox')).toBe('128 96 256 320')
-  expect(mark?.getAttribute('aria-label')).toBe('OpenCode Go (Reasonix)')
+  expect(mark?.getAttribute('aria-label')).toBe('Reasonix')
   const paths = mark?.querySelectorAll('path')
   expect(paths).toHaveLength(2)
   // Cadre creusé à la règle pair-impair, puis carré intérieur.

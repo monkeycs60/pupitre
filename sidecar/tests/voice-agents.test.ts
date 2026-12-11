@@ -196,7 +196,7 @@ test("un modèle dicté seul déduit son provider et garde l’effort xhigh", as
 test("un provider seul reçoit son modèle par défaut, un effort seul garde Opus 5.5", async () => {
   expect(await launched({ provider: "codex" })).toMatchObject({ provider: "codex", model: "gpt-6.1-sol", effort: "xhigh", speed: "standard" });
   expect(await launched({ effort: "low" })).toMatchObject({ ...opus, effort: "low" });
-  expect(await launched({ provider: "reasonix" })).toMatchObject({ provider: "reasonix", model: "go41", effort: "high", speed: "standard" });
+  expect(await launched({ provider: "reasonix" })).toMatchObject({ provider: "reasonix", model: "qwen4-local", effort: "high", speed: "standard" });
 });
 
 test.each([

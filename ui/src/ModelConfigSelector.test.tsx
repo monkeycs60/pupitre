@@ -34,7 +34,7 @@ test('les quatre providers sont proposés, seul le provider courant est coché',
   render(selector())
 
   const providers = screen.getAllByRole('radio')
-  expect(providers.map((button) => button.getAttribute('aria-label'))).toEqual(['Codex', 'Claude', 'Grok', 'OpenCode Go (Reasonix)'])
+  expect(providers.map((button) => button.getAttribute('aria-label'))).toEqual(['Codex', 'Claude', 'Grok', 'Reasonix'])
   expect(providers.filter((button) => button.getAttribute('aria-checked') === 'true'))
     .toEqual([screen.getByRole('radio', { name: 'Claude' })])
 })
@@ -51,7 +51,7 @@ test('changer de provider applique le modèle et l’effort par défaut du provi
 test('chaque provider arrive sur son réglage par défaut, pas son modèle le plus cher', () => {
   const expected: Array<{ label: string; provider: Provider; model: string; effort: string }> = [
     { label: 'Grok', provider: 'grok', model: 'grok-4.6', effort: 'high' },
-    { label: 'OpenCode Go (Reasonix)', provider: 'reasonix', model: 'go41', effort: 'high' },
+    { label: 'Reasonix', provider: 'reasonix', model: 'qwen4-local', effort: 'high' },
   ]
 
   for (const { label, provider, model, effort } of expected) {

@@ -62,13 +62,13 @@ Une commande nommée du projet, lancée sans conversation ni quota, suivie dans 
 ### Providers
 
 **Provider** :
-L'abonnement consommé, pas le binaire : le CLI n'est que le moyen de l'atteindre. Le nom affiché dit l'abonnement, la clé interne garde le nom du CLI, d'où les parenthèses quand les deux diffèrent.
+Le harnais qui exécute le tour et l'abonnement qu'il consomme. Le nom affiché dit le harnais : « Reasonix » couvre à la fois l'abonnement OpenCode Go et le modèle local `qwen4-local`. Les jauges de quota, elles, nomment l'abonnement.
 _Avoid_ : moteur, agent (l'agent est le tour, pas l'abonnement)
 
 **OpenCode Go** :
-L'abonnement consommé par la clé interne `reasonix` : quota lu sur `opencode.ai/zen/go/v1/usage` avec `OPENCODE_API_KEY`, modèles servis par `opencode.ai/zen/go` (dont `go41`), tours exécutés par le CLI `reasonix`. Affiché « OpenCode Go (Reasonix) », et « OpenCode Go » seul là où la place manque.
-La même clé lance aussi `qwen4-local`, un Qwen4 35B servi sur le PC par llama.cpp (`http://127.0.0.1:8080/v1`, service `qwen4`) : il ne consomme aucun abonnement ni quota. Le sidecar démarre ce service quand un tour le choisit, l'arrête après 30 min sans requête, et la jauge prend la taille de contexte annoncée par `/props`.
-_Avoid_ : ReasonX, Zen, Reasonix seul (c'est le CLI, pas l'abonnement)
+L'abonnement consommé par la clé interne `reasonix` : quota lu sur `opencode.ai/zen/go/v1/usage` avec `OPENCODE_API_KEY`, modèles servis par `opencode.ai/zen/go` (dont `go41`), tours exécutés par le CLI `reasonix`. Affiché « OpenCode Go » dans la barre de quotas seulement ; ailleurs, le provider s'affiche « Reasonix ».
+La même clé lance aussi `qwen4-local`, modèle par défaut de Reasonix : un Qwen4 35B servi sur le PC par llama.cpp (`http://127.0.0.1:8080/v1`, service `qwen4`) : il ne consomme aucun abonnement ni quota. Le sidecar démarre ce service quand un tour le choisit, l'arrête après 30 min sans requête, et la jauge prend la taille de contexte annoncée par `/props`.
+_Avoid_ : ReasonX, Zen, OpenCode Go pour nommer le provider (il sert aussi Qwen4 local)
 
 **Claude, Codex, Grok** :
 Les trois autres abonnements. Leur CLI porte le même nom, d'où l'absence de parenthèses — sauf la marque de Codex, qui nomme l'abonnement (ChatGPT) là où la réglette nomme le CLI.

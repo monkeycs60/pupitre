@@ -380,7 +380,7 @@ function providerBadge(conversation: Conversation): ReactNode {
   if (conversation.provider === 'claude') return null
   return (
     <span className={`conv-row-provider is-${conversation.provider}`} title={PROVIDER_LABELS[conversation.provider]}>
-      {PROVIDER_LABELS[conversation.provider].replace(/ \(.*\)$/, '')}
+      {PROVIDER_LABELS[conversation.provider]}
     </span>
   )
 }

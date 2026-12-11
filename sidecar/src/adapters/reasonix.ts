@@ -287,7 +287,7 @@ function runReasonixProcess(opts: TurnOptions, emit: EmitFn, contextWindowTokens
 
     const run = async () => {
       const init = await request("initialize", { protocolVersion: 1, clientCapabilities: {} });
-      if (init.error) throw new Error(init.error.message ?? "initialisation OpenCode Go impossible");
+      if (init.error) throw new Error(init.error.message ?? "initialisation Reasonix impossible");
 
       const mcpServers = opts.pupitre ? [acpPupitreMcpServer(opts.pupitre)] : [];
       const resumed = opts.cliSessionId
@@ -298,7 +298,7 @@ function runReasonixProcess(opts: TurnOptions, emit: EmitFn, contextWindowTokens
       } else {
         const created = await request("session/new", { cwd: opts.cwd, mcpServers });
         if (typeof created.result?.sessionId !== "string") {
-          throw new Error(created.error?.message ?? "session OpenCode Go impossible à ouvrir");
+          throw new Error(created.error?.message ?? "session Reasonix impossible à ouvrir");
         }
         sessionId = created.result.sessionId;
       }
@@ -360,11 +360,11 @@ function runReasonixProcess(opts: TurnOptions, emit: EmitFn, contextWindowTokens
       }
       if (finished) return;
       if (outcome.error) {
-        finish({ type: "status", state: "error", error: outcome.error.message ?? "échec OpenCode Go" });
+        finish({ type: "status", state: "error", error: outcome.error.message ?? "échec Reasonix" });
       } else if (outcome.result?.stopReason === "cancelled") {
         finish({ type: "status", state: "error", error: "annulé" });
       } else if (outcome.result?.stopReason === "refusal") {
-        finish({ type: "status", state: "error", error: "OpenCode Go a refusé la demande" });
+        finish({ type: "status", state: "error", error: "Reasonix a refusé la demande" });
       } else {
         finish({ type: "status", state: "done" });
       }

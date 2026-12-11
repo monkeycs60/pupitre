@@ -6,7 +6,7 @@ import { ImageGallery, readableOutput, ToolOutput } from './EventView'
 import { formatShortDuration } from './formatActiveDuration'
 import { Icon } from './Icon'
 import Markdown from './Markdown'
-import { PROVIDER_SHORT_LABELS } from './modelOptions'
+import { PROVIDER_LABELS } from './modelOptions'
 import { toolDiff } from './toolDiff'
 import { ToolDiffView } from './ToolDiffView'
 import { toolGroupSummary, toolPresentation } from './toolPresentation'
@@ -188,7 +188,7 @@ function LiveTurn({ work, live, provider, conversationId, onImageOpen, onImageLo
       <section className="turn-live-card" aria-label="Travail en cours">
         <header className="turn-live-head">
           <span className="live-dot" aria-hidden="true" />
-          <span className="turn-live-title">{provider ? PROVIDER_SHORT_LABELS[provider] : 'L’agent'} travaille</span>
+          <span className="turn-live-title">{provider ? PROVIDER_LABELS[provider] : 'L’agent'} travaille</span>
           <LiveElapsed live={live} />
           {failedCount > 0 ? <span className="tool-activity-failed">{failedCount} en échec</span> : null}
           <span className="turn-live-actions">

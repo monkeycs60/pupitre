@@ -6,6 +6,7 @@ import {
 } from './api'
 import { ConfigPanel, type ConversationConfig } from './ConfigPanel'
 import { estimatedReingestionTokens } from './modelSwitch'
+import { PROVIDER_LABELS } from './modelOptions'
 import type {
   AppEvent,
   Conversation,
@@ -116,7 +117,7 @@ export function SwitchModelModal({
           {isHandoff ? (
             <p className="switch-warning">
               Pupitre générera avec <code>{conversation.model}</code> un débrief versionné, l’épinglera
-              dans ce fil, puis initialisera une conversation {config.provider} avec ce contexte.
+              dans ce fil, puis initialisera une conversation {PROVIDER_LABELS[config.provider]} avec ce contexte.
               Les deux fils resteront liés.
             </p>
           ) : (
@@ -141,7 +142,7 @@ export function SwitchModelModal({
             <button type="submit" className="primary-button" disabled={isSubmitting}>
               {isSubmitting
                 ? isHandoff ? 'Passation…' : 'Application…'
-                : isHandoff ? `Passer à ${config.provider}` : 'Appliquer'}
+                : isHandoff ? `Passer à ${PROVIDER_LABELS[config.provider]}` : 'Appliquer'}
             </button>
           </footer>
         </form>

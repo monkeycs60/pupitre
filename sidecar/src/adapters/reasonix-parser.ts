@@ -64,11 +64,11 @@ export function parseReasonixLine(line: string): AppEvent[] {
       }
       output.push(event.subtype === "success" && event.is_error !== true
         ? { type: "status", state: "done" }
-        : { type: "status", state: "error", error: String(event.result ?? event.subtype ?? "échec OpenCode Go") });
+        : { type: "status", state: "error", error: String(event.result ?? event.subtype ?? "échec Reasonix") });
       return output;
     }
     case "error":
-      return [{ type: "status", state: "error", error: String(event.message ?? "erreur OpenCode Go") }];
+      return [{ type: "status", state: "error", error: String(event.message ?? "erreur Reasonix") }];
     default:
       return [];
   }
