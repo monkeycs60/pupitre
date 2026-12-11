@@ -3,6 +3,7 @@ import { createInterface } from "node:readline";
 import type { AppEvent } from "../events";
 import { killGroup, spawnGroup } from "../process-group";
 import { acpPupitreMcpServer } from "../pupitre";
+import { ensureLocalModel } from "../local-models";
 import { parseReasonixAcpMessage } from "./reasonix-acp-parser";
 import type { EmitFn, TurnOptions } from "./types";
 
@@ -134,7 +135,16 @@ export function reasonixUsageWithContext(current: UsageEvent, previous: UsageEve
  * `session/resume`, qui ne rejoue pas l'historique, et les précisions passent
  * par l'extension `_reasonix.io/session/steer`.
  */
-export function runReasonixTurn(opts: TurnOptions, emit: EmitFn): Promise<void> {
+export async function runReasonixTurn(opts: TurnOptions, emit: EmitFn): Promise<void> {
+  const unavailable = await ensureLocalModel(opts.model, emit, opts.signal);
+  if (unavailable) {
+    emit({ type: "status", state: "error", error: unavailable });
+    return;
+  }
+  return runReasonixProcess(opts, emit);
+}
+
+function runReasonixProcess(opts: TurnOptions, emit: EmitFn): Promise<void> {
   return new Promise((resolve) => {
     emit({ type: "status", state: "running" });
     if (opts.signal?.aborted) {

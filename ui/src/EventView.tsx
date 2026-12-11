@@ -137,6 +137,7 @@ const ACTIVITY_LABELS = {
 
 const PROVIDER_PHASE_LABELS: Record<string, string> = {
   starting: 'démarrage',
+  local_model_starting: 'démarrage du modèle local',
   ticket_context: 'chargement du contexte du ticket',
   planning: 'planification',
   implementing: 'implémentation',
