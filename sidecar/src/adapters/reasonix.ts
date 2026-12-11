@@ -5,6 +5,7 @@ import { killGroup, spawnGroup } from "../process-group";
 import { acpPupitreMcpServer } from "../pupitre";
 import { ensureLocalModel, holdLocalModel, localContextWindow } from "../local-models";
 import { parseReasonixAcpMessage } from "./reasonix-acp-parser";
+import { syncReasonixContextWindow } from "./reasonix-config";
 import type { EmitFn, TurnOptions } from "./types";
 
 interface RpcMessage {
@@ -150,7 +151,9 @@ export async function runReasonixTurn(opts: TurnOptions, emit: EmitFn): Promise<
       emit({ type: "status", state: "error", error: unavailable });
       return;
     }
-    await runReasonixProcess(opts, emit, await localContextWindow(opts.model));
+    const contextWindowTokens = await localContextWindow(opts.model);
+    if (contextWindowTokens) syncReasonixContextWindow(opts.model, contextWindowTokens);
+    await runReasonixProcess(opts, emit, contextWindowTokens);
   } finally {
     release();
   }
