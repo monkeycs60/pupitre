@@ -113,6 +113,22 @@ export function reasonixEffort(model: string, effort: string): string {
   return EFFORT_BY_MODEL[model]?.[effort] ?? effort;
 }
 
+type UsageEvent = Extract<AppEvent, { type: "usage" }>;
+
+/**
+ * Reasonix cumule l'usage de tous les appels au modèle d'un tour. Le contexte
+ * réellement envoyé est celui du dernier appel : l'écart entre deux relevés
+ * successifs, prompt et réponse compris.
+ */
+export function reasonixUsageWithContext(current: UsageEvent, previous: UsageEvent | null): UsageEvent {
+  const prompt = current.inputTokens - (previous?.inputTokens ?? 0);
+  const completion = current.outputTokens - (previous?.outputTokens ?? 0);
+  if (prompt <= 0) {
+    return previous?.contextTokens ? { ...current, contextTokens: previous.contextTokens } : current;
+  }
+  return { ...current, contextTokens: prompt + Math.max(completion, 0) };
+}
+
 /**
  * Un tour = un process `reasonix acp`. La session est reprise par
  * `session/resume`, qui ne rejoue pas l'historique, et les précisions passent
@@ -140,7 +156,7 @@ export function runReasonixTurn(opts: TurnOptions, emit: EmitFn): Promise<void> 
     let lastPhase = "";
     const toolInputs = new Map<string, unknown>();
     let commitHintSent = false;
-    let usage: AppEvent | null = null;
+    let usage: UsageEvent | null = null;
     let stderr = "";
     let killTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -216,7 +232,7 @@ export function runReasonixTurn(opts: TurnOptions, emit: EmitFn): Promise<void> 
       if (finished || !prompting) return;
       for (const event of parseReasonixAcpMessage(message)) {
         if (event.type === "usage") {
-          usage = event;
+          usage = reasonixUsageWithContext(event, usage);
         } else if (event.type === "turn-phase") {
           // ReasonX garde `starting` pendant toute la première réflexion, et `waiting_*`
           // alors que answerPermission a déjà répondu.
