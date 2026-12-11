@@ -10,7 +10,7 @@ export const MODELS_BY_PROVIDER = {
   claude: ["fable-5.2", "opus-5.5", "sonnet-5.5", "haiku-5.5"],
   codex: ["gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna"],
   grok: ["grok-4.6", "grok-4.5"],
-  reasonix: ["go41"],
+  reasonix: ["go41", "qwen4-local"],
 } as const satisfies Record<Provider, readonly string[]>;
 export const SPEEDS = ["standard", "fast"] as const;
 

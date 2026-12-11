@@ -27,7 +27,7 @@ const MODEL_CONTEXT_WINDOWS: Partial<Record<Provider, Record<string, number>>> =
     'grok-4.6': 500_000,
     'grok-4.5': 500_000,
   },
-  reasonix: { go41: 1_000_000 },
+  reasonix: { go41: 1_000_000, 'qwen4-local': 131_072 },
 }
 
 const FALLBACK_CONTEXT_WINDOWS: Record<Provider, number> = {

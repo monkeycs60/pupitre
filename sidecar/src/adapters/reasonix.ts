@@ -101,6 +101,19 @@ export function reasonixPermissionAllowed(
 }
 
 /**
+ * Le serveur llama.cpp de Qwen4 n'accepte que `none`, `low`, `high` et `xhigh`,
+ * et Reasonix refuse tout cran absent de `supported_efforts` : `disabled` et
+ * `max` de l'échelle Pupitre y feraient échouer le réglage.
+ */
+const EFFORT_BY_MODEL: Record<string, Record<string, string>> = {
+  "qwen4-local": { disabled: "none", max: "xhigh" },
+};
+
+export function reasonixEffort(model: string, effort: string): string {
+  return EFFORT_BY_MODEL[model]?.[effort] ?? effort;
+}
+
+/**
  * Un tour = un process `reasonix acp`. La session est reprise par
  * `session/resume`, qui ne rejoue pas l'historique, et les précisions passent
  * par l'extension `_reasonix.io/session/steer`.
@@ -256,7 +269,7 @@ export function runReasonixTurn(opts: TurnOptions, emit: EmitFn): Promise<void> 
       emit({ type: "session", provider: "reasonix", cliSessionId: activeSession, model: opts.model });
 
       if (opts.effort) {
-        await request("session/set_config_option", { sessionId: activeSession, configId: "effort", value: opts.effort });
+        await request("session/set_config_option", { sessionId: activeSession, configId: "effort", value: reasonixEffort(opts.model, opts.effort) });
       }
       const toolApproval = TOOL_APPROVAL_BY_PERMISSION_MODE[opts.permissionMode];
       if (toolApproval) {

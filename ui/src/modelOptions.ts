@@ -30,7 +30,7 @@ export const PROVIDER_MODELS = {
   claude: ['fable-5.2', 'opus-5.5', 'sonnet-5.5', 'haiku-5.5'],
   codex: ['gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-luna'],
   grok: ['grok-4.6', 'grok-4.5'],
-  reasonix: ['go41'],
+  reasonix: ['go41', 'qwen4-local'],
 } as const satisfies Record<Provider, readonly string[]>
 
 export const PROVIDER_EFFORTS = {
@@ -90,6 +90,7 @@ export const MODEL_LABELS: Record<string, string> = {
   'grok-4.6': 'Grok 4.6',
   'grok-4.5': 'Grok 4.5',
   go41: 'GO 4.1',
+  'qwen4-local': 'Qwen4 35B local',
 }
 
 /** Modèles dont un lancement par inadvertance entame fortement le quota. */
@@ -147,6 +148,7 @@ export const MODEL_HINTS: Record<string, string> = {
   'grok-4.6': 'le plus capable',
   'grok-4.5': 'génération précédente',
   go41: 'DeepSeek V4.1 Flash',
+  'qwen4-local': 'sur le PC, sans filtre',
 }
 
 /** Un échange représentatif, utilisé uniquement pour comparer les tarifs API. */
