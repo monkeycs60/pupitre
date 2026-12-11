@@ -67,7 +67,7 @@ _Avoid_ : moteur, agent (l'agent est le tour, pas l'abonnement)
 
 **OpenCode Go** :
 L'abonnement consommé par la clé interne `reasonix` : quota lu sur `opencode.ai/zen/go/v1/usage` avec `OPENCODE_API_KEY`, modèles servis par `opencode.ai/zen/go` (dont `go41`), tours exécutés par le CLI `reasonix`. Affiché « OpenCode Go (Reasonix) », et « OpenCode Go » seul là où la place manque.
-La même clé lance aussi `qwen4-local`, un Qwen4 35B servi sur le PC par llama.cpp (`http://127.0.0.1:8080/v1`, service `systemctl --user start qwen4`) : il ne consomme aucun abonnement ni quota.
+La même clé lance aussi `qwen4-local`, un Qwen4 35B servi sur le PC par llama.cpp (`http://127.0.0.1:8080/v1`, service `qwen4`) : il ne consomme aucun abonnement ni quota. Le sidecar démarre ce service quand un tour le choisit, l'arrête après 30 min sans requête, et la jauge prend la taille de contexte annoncée par `/props`.
 _Avoid_ : ReasonX, Zen, Reasonix seul (c'est le CLI, pas l'abonnement)
 
 **Claude, Codex, Grok** :

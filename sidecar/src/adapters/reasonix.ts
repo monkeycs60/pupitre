@@ -3,7 +3,7 @@ import { createInterface } from "node:readline";
 import type { AppEvent } from "../events";
 import { killGroup, spawnGroup } from "../process-group";
 import { acpPupitreMcpServer } from "../pupitre";
-import { ensureLocalModel } from "../local-models";
+import { ensureLocalModel, holdLocalModel, localContextWindow } from "../local-models";
 import { parseReasonixAcpMessage } from "./reasonix-acp-parser";
 import type { EmitFn, TurnOptions } from "./types";
 
@@ -121,13 +121,20 @@ type UsageEvent = Extract<AppEvent, { type: "usage" }>;
  * réellement envoyé est celui du dernier appel : l'écart entre deux relevés
  * successifs, prompt et réponse compris.
  */
-export function reasonixUsageWithContext(current: UsageEvent, previous: UsageEvent | null): UsageEvent {
+export function reasonixUsageWithContext(
+  current: UsageEvent,
+  previous: UsageEvent | null,
+  contextWindowTokens: number | null = null,
+): UsageEvent {
+  const window = contextWindowTokens ? { contextWindowTokens } : {};
   const prompt = current.inputTokens - (previous?.inputTokens ?? 0);
   const completion = current.outputTokens - (previous?.outputTokens ?? 0);
   if (prompt <= 0) {
-    return previous?.contextTokens ? { ...current, contextTokens: previous.contextTokens } : current;
+    return previous?.contextTokens
+      ? { ...current, contextTokens: previous.contextTokens, ...window }
+      : { ...current, ...window };
   }
-  return { ...current, contextTokens: prompt + Math.max(completion, 0) };
+  return { ...current, contextTokens: prompt + Math.max(completion, 0), ...window };
 }
 
 /**
@@ -136,15 +143,20 @@ export function reasonixUsageWithContext(current: UsageEvent, previous: UsageEve
  * par l'extension `_reasonix.io/session/steer`.
  */
 export async function runReasonixTurn(opts: TurnOptions, emit: EmitFn): Promise<void> {
-  const unavailable = await ensureLocalModel(opts.model, emit, opts.signal);
-  if (unavailable) {
-    emit({ type: "status", state: "error", error: unavailable });
-    return;
+  const release = holdLocalModel(opts.model);
+  try {
+    const unavailable = await ensureLocalModel(opts.model, emit, opts.signal);
+    if (unavailable) {
+      emit({ type: "status", state: "error", error: unavailable });
+      return;
+    }
+    await runReasonixProcess(opts, emit, await localContextWindow(opts.model));
+  } finally {
+    release();
   }
-  return runReasonixProcess(opts, emit);
 }
 
-function runReasonixProcess(opts: TurnOptions, emit: EmitFn): Promise<void> {
+function runReasonixProcess(opts: TurnOptions, emit: EmitFn, contextWindowTokens: number | null): Promise<void> {
   return new Promise((resolve) => {
     emit({ type: "status", state: "running" });
     if (opts.signal?.aborted) {
@@ -242,7 +254,7 @@ function runReasonixProcess(opts: TurnOptions, emit: EmitFn): Promise<void> {
       if (finished || !prompting) return;
       for (const event of parseReasonixAcpMessage(message)) {
         if (event.type === "usage") {
-          usage = reasonixUsageWithContext(event, usage);
+          usage = reasonixUsageWithContext(event, usage, contextWindowTokens);
         } else if (event.type === "turn-phase") {
           // ReasonX garde `starting` pendant toute la première réflexion, et `waiting_*`
           // alors que answerPermission a déjà répondu.

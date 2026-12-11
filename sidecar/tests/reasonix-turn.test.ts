@@ -22,3 +22,11 @@ test("le contexte d'un tour Reasonix est celui de son dernier appel au modèle",
   const repeated = reasonixUsageWithContext({ type: "usage", inputTokens: 14_097, outputTokens: 120 }, second);
   expect(repeated.contextTokens).toBe(7_152);
 });
+
+test("la fenêtre lue sur llama-server accompagne chaque relevé d'usage", () => {
+  const first = reasonixUsageWithContext({ type: "usage", inputTokens: 7_004, outputTokens: 61 }, null, 65_536);
+  expect(first).toEqual({ type: "usage", inputTokens: 7_004, outputTokens: 61, contextTokens: 7_065, contextWindowTokens: 65_536 });
+  const repeated = reasonixUsageWithContext({ type: "usage", inputTokens: 7_004, outputTokens: 61 }, first, 65_536);
+  expect(repeated.contextWindowTokens).toBe(65_536);
+  expect(reasonixUsageWithContext({ type: "usage", inputTokens: 10, outputTokens: 1 }, null)).not.toHaveProperty("contextWindowTokens");
+});
