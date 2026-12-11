@@ -54,7 +54,7 @@ export function restLoops(win: Window = window, periodMs = LOOP_PERIOD_MS) {
   let frozen = false
   let nextWakeAt = 0
   let awakeUntil = 0
-  let timer: ReturnType<typeof setTimeout> | undefined
+  let timer: number | undefined
   const play = () => {
     timer = undefined
     if (frozen) return
